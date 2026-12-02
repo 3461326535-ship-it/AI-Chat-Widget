@@ -50,6 +50,19 @@ class LISUN_Online_Chat_Engine {
         return count(self::$products);
     }
 
+    /**
+     * Public accessor for the loaded product catalogue.
+     *
+     * RAG needs the raw catalogue (to match declared standards) but
+     * $products is private and load_products() returns void.
+     *
+     * @return array<int,array>
+     */
+    public static function get_all_products() {
+        self::load_products();
+        return self::$products;
+    }
+
     public static function search_products($query, $top_k = 5) {
         self::load_products();
         $top_k = (int) get_option('lisun_online_search_top_k', 5);

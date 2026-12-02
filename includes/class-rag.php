@@ -68,6 +68,13 @@ class LISUN_Online_Chat_RAG {
             ? self::search_products_semantic($query, $top_k)
             : [];
 
+        // 5c. Exact standard match.
+        // When the customer names a standard ("UL 94", "IEC 60598"), match it
+        // directly against the standards each product declares. This is
+        // deterministic and immune to embedding drift / stale chunk content —
+        // see search_by_standard() for the UL 94 vs ZRS-3H case.
+        $standard_results = self::search_by_standard($query, $top_k);
+
         // 6. Merge with source-aware ranking.
         //
         // Scores from different retrieval paths are NOT on the same scale:
@@ -92,6 +99,7 @@ class LISUN_Online_Chat_RAG {
             }
         };
 
+        $pushTier($standard_results, 0);           // exact standard match — strongest
         $pushTier($semantic_product_results, 1);   // product vectors — best for "which model"
         $pushTier($semantic_results, 1);           // chunk vectors — best for "what spec"
         $pushTier($product_results, 2);            // catalogue keyword match
@@ -287,8 +295,129 @@ class LISUN_Online_Chat_RAG {
      * Delegates to LISUN_Online_Chat_Engine for the actual search logic.
      * Returns results in the unified format with constructed product URLs.
      */
+    /**
+     * Match products by an explicitly named standard (e.g. "UL 94", "IEC 60598").
+     *
+     * Business feedback (Cherry, 2026-07): asking "what about UL 94 tester"
+     * returned ZRS-3H (glow-wire, IEC 60695-2-x) and claimed no UL 94 tester
+     * existed — while HVR-LS explicitly declares UL 94 in its catalogue entry.
+     *
+     * Why retrieval missed it: the knowledge_chunks for that product were built
+     * from post_content, which on the test site predates the UL 94 standard row.
+     * products.json has it, but chunk vectors do not. Keyword search also failed
+     * because "UL 94" is two tokens and FULLTEXT scores the phrase poorly.
+     *
+     * So: parse standard numbers out of the query, then match them against the
+     * standards declared in products.json. This is exact, deterministic and does
+     * not depend on embedding quality.
+     *
+     * @param string $query
+     * @param int    $top_k
+     * @return array Unified result shape (source_type "product")
+     */
+    private static function search_by_standard($query, $top_k) {
+        $standards = self::extract_standards($query);
+        if (empty($standards)) return [];
+
+        // Engine::$products is private; use the public accessor.
+        $products = LISUN_Online_Chat_Engine::get_all_products();
+        if (empty($products) || !is_array($products)) return [];
+
+        $site_url = get_site_url();
+        $hits = [];
+
+        foreach ($products as $p) {
+            $haystack = ($p['searchText'] ?? '') . ' ' . ($p['nameEn'] ?? '') . ' ' . ($p['nameCn'] ?? '');
+            $matched = [];
+            $declared = 0;
+            foreach ($standards as $std) {
+                if (!preg_match($std['regex'], $haystack)) continue;
+                $matched[] = $std['label'];
+                // Distinguish "this product IS the tester for the standard"
+                // from "this product merely mentions the standard".
+                //
+                // In the catalogue only a product's Standards block reads
+                //   "<CODE>:<year> Standard for Tests for ..."
+                // or          "<CODE> Standard for ..."
+                // Application notes instead read
+                //   "meeting UL 94:2024 ... requirements" / "(per UL 94)"
+                // which describe a use case, not the instrument's own scope.
+                // Testing spheres / test fingers mention UL 94 like that, which
+                // is why a naive match ranked them above the actual flame tester.
+                if (preg_match(
+                    '/' . preg_quote($std['label'], '/') . '\s*(?::\s*\d{4})?\s*(?:Standard|Tests?|Test\s+Methods?)/i',
+                    $haystack
+                )) {
+                    $declared++;
+                }
+            }
+            if (empty($matched)) continue;
+
+            $code = $p['code'] ?? '';
+            $hits[] = [
+                'content'      => ($p['nameEn'] ?? '') . ': ' . mb_substr($p['descriptionCn'] ?? '', 0, 800)
+                                . "\nDeclared standards: " . implode(', ', $matched),
+                'source_url'   => $code ? self::find_product_url($code, $site_url) : $site_url,
+                'source_title' => ($p['nameEn'] ?? '') . ($code ? ' (' . $code . ')' : ''),
+                'source_type'  => 'product',
+                // Products whose standards block actually declares the standard
+                // outrank products that only mention it in passing.
+                'score'        => $declared > 0 ? 0.95 : 0.80,
+                '_std_match'   => $matched,
+                '_std_declared'=> $declared,
+            ];
+        }
+
+        // Declared > merely-mentioned; then more standards matched; then code.
+        usort($hits, function ($a, $b) {
+            if (($b['_std_declared'] ?? 0) !== ($a['_std_declared'] ?? 0)) {
+                return ($b['_std_declared'] ?? 0) <=> ($a['_std_declared'] ?? 0);
+            }
+            return count($b['_std_match']) <=> count($a['_std_match']);
+        });
+
+        return array_slice($hits, 0, $top_k);
+    }
+
+    /**
+     * Extract standard references from free text.
+     *
+     * Handles the forms customers actually type:
+     *   UL 94 / UL94 / UL-94 / UL 94:2024
+     *   IEC 60598 / IEC60598-1 / IEC 60695-11-5
+     *   GB/T 5169.15 / EN 55015 / ISO 11452-4 / CIE S 025
+     *
+     * @param string $query
+     * @return array<int,array{label:string,regex:string}>
+     */
+    private static function extract_standards($query) {
+        $found = [];
+        $pattern = '/\b(IEC|ISO|UL|EN|GB\/?T?|CIE|ANSI|DIN|JIS|CISPR|IEEE|BS|ASTM)\s*[-]?\s*(\d[\d.\-]{0,12}(?:[A-Z]{1,3}\d{0,3})?)/i';
+
+        if (preg_match_all($pattern, $query, $m, PREG_SET_ORDER)) {
+            foreach ($m as $hit) {
+                $org   = strtoupper(str_replace('/', '', $hit[1]));
+                $num   = $hit[2];
+                $label = $org . ' ' . $num;
+
+                // Build a tolerant regex for the product's standards list:
+                // "UL 94" must also match "UL 94:2024" and "UL94".
+                $numEsc = preg_quote($num, '/');
+                $orgEsc = preg_quote($org, '/');
+                // GB/T -> also accept GB
+                $orgAlt = $org === 'GBT' ? '(?:GB\/?T?|GBT)' : $orgEsc;
+
+                $found[$label] = [
+                    'label' => $label,
+                    'regex' => '/\b' . $orgAlt . '\s*[-]?\s*' . $numEsc . '\b/i',
+                ];
+            }
+        }
+
+        return array_values($found);
+    }
+
     private static function search_products_json($query, $top_k) {
-        // Use existing product search
         $sources = LISUN_Online_Chat_Engine::search_products($query, $top_k);
         $results = [];
         $site_url = get_site_url();
