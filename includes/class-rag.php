@@ -68,9 +68,44 @@ class LISUN_Online_Chat_RAG {
             ? self::search_products_semantic($query, $top_k)
             : [];
 
-        // 6. Merge all results and rank by score desc (keyword + semantic together)
-        $results = array_merge($script_results, $ft_results, $semantic_results, $product_results, $semantic_product_results);
-        usort($results, function($a, $b) { return $b['score'] <=> $a['score']; });
+        // 6. Merge with source-aware ranking.
+        //
+        // Scores from different retrieval paths are NOT on the same scale:
+        //   · FULLTEXT / LIKE  — BM25-ish, normalised upward, easily reaches 0.9+
+        //   · Semantic         — true cosine similarity, 0.6-0.8 is already strong
+        //   · products.json    — keyword overlap ratio
+        //
+        // Sorting them together (the previous behaviour) let keyword hits bury
+        // every semantic hit, which is exactly why the bot recommended products
+        // that merely *mentioned* the query string (IEC probe kits for an LED
+        // luminaire question) and then hallucinated model numbers.
+        //
+        // We therefore rank by TIER first, then by score inside the tier.
+        // Tier 1 = semantic (retrieval actually understood the question)
+        // Tier 2 = keyword / product-catalogue (fallback signal)
+        // Tier 3 = sales scripts (never a product answer)
+        $tiered = [];
+        $pushTier = function (array $rows, int $tierNo) use (&$tiered) {
+            foreach ($rows as $r) {
+                $r['_tier'] = $tierNo;
+                $tiered[] = $r;
+            }
+        };
+
+        $pushTier($semantic_product_results, 1);   // product vectors — best for "which model"
+        $pushTier($semantic_results, 1);           // chunk vectors — best for "what spec"
+        $pushTier($product_results, 2);            // catalogue keyword match
+        $pushTier($ft_results, 2);                 // FULLTEXT chunks
+        $pushTier($script_results, 3);             // canned sales scripts
+
+        usort($tiered, function ($a, $b) {
+            $ta = $a['_tier'] ?? 9;
+            $tb = $b['_tier'] ?? 9;
+            if ($ta !== $tb) return $ta <=> $tb;
+            return ($b['score'] ?? 0) <=> ($a['score'] ?? 0);
+        });
+
+        $results = $tiered;
 
         // 7. Parent-child resolution: if a result is a child chunk, fetch its parent
         $resolved = [];

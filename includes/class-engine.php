@@ -426,8 +426,22 @@ class LISUN_Online_Chat_Engine {
             ];
         }
 
+        // ★ Post-generation model-number gate.
+        // The prompt already whitelists retrieved model numbers, but a model can
+        // still slip in a fabricated code. Business feedback showed customers were
+        // quoted LSG-5060 / ZRS-3HN / D-UV-2 / XD-80X — none of which exist in the
+        // 730-product catalogue. Rather than shipping a wrong part number, strip
+        // any unrecognised code and fall back to a safe clarifying reply.
+        $answer = $result['response'];
+        $unverified = self::find_unverified_models($answer, $context);
+        if (!empty($unverified)) {
+            error_log('[lisun online chat] Blocked unverified model number(s) in reply: '
+                . implode(', ', $unverified) . ' | query: ' . mb_substr($query, 0, 120));
+            $answer = self::sanitise_unverified_models($answer, $unverified);
+        }
+
         return [
-            'response' => $result['response'],
+            'response' => $answer,
             'source'   => $result['source'],
             'sources'  => array_map(function($s) {
                 return [
@@ -442,13 +456,117 @@ class LISUN_Online_Chat_Engine {
         ];
     }
 
+    /**
+     * Find model numbers in the reply that are NOT supported by retrieved context.
+     *
+     * @param string $answer  Generated reply
+     * @param string $context Retrieved context (ground truth for this turn)
+     * @return string[] Model codes that appear invented
+     */
+    private static function find_unverified_models($answer, $context) {
+        $inAnswer = self::extract_model_numbers($answer);
+        if (empty($inAnswer)) return [];
+        $inContext = array_map('strtoupper', self::extract_model_numbers($context));
+
+        $bad = [];
+        foreach ($inAnswer as $m) {
+            if (!in_array(strtoupper($m), $inContext, true)) $bad[] = $m;
+        }
+        return $bad;
+    }
+
+    /**
+     * Replace unsupported model numbers with a neutral phrase.
+     *
+     * We keep the rest of the sentence intact so the reply still reads naturally;
+     * the claim about a specific (invented) part is what we remove.
+     *
+     * @param string   $answer
+     * @param string[] $badModels
+     * @return string
+     */
+    private static function sanitise_unverified_models($answer, array $badModels) {
+        $text = $answer;
+        foreach ($badModels as $m) {
+            // Consume a preceding article so we don't produce "the the suitable model"
+            $pattern = '/(?:\b(?:the|a|an)\s+)?\b' . preg_quote($m, '/') . '\b/i';
+            $text = preg_replace($pattern, 'the suitable model', $text);
+        }
+        $text = preg_replace('/\b(the|a|an)\s+(the suitable model)/i', '$2', $text);
+        $text = preg_replace('/(the suitable model)(\s+model)/i', '$1', $text);
+        $text = rtrim($text) . "\n\nLet me confirm the exact model for your requirement before quoting.";
+        return $text;
+    }
+
     private static function build_system_prompt($context, $profile_context, $is_profile, $consult_type = '') {
         $prompt = self::get_system_prompt($consult_type);
         if ($context) $prompt .= "\n\nReference data (use for accuracy, but do NOT cite sources in your reply):\n{$context}";
+
+        // ★ Model-number grounding.
+        // Business feedback (2026-07/08): the bot invented model numbers that do
+        // not exist (LSG-5060, ZRS-3HN, D-UV-2, XD-80X) or mixed up the model of an
+        // existing product.  Root cause is retrieval handing the model the wrong
+        // context, but a prompt-level whitelist stops the worst case: a fabricated
+        // part number reaching the customer.
+        $allowed = self::extract_model_numbers($context);
+        if ($allowed) {
+            $prompt .= "\n\nALLOWED MODEL NUMBERS (from retrieved catalogue data):\n"
+                     . implode(', ', $allowed)
+                     . "\nOnly mention model numbers from this list. Never invent a model number."
+                     . " If none of these fit the customer's requirement, describe the product type"
+                     . " and ask a clarifying question instead of guessing a model.";
+        } else {
+            $prompt .= "\n\nNo specific model number was retrieved for this question."
+                     . " Do NOT invent or guess a model number — describe the product category instead.";
+        }
+
         if ($profile_context) $prompt .= "\n\n{$profile_context}\nDo NOT re-ask for collected info.";
         if ($is_profile) $prompt .= "\n\nUser is sharing contact info. Acknowledge warmly.";
         else $prompt .= "\n\nRedirect pricing questions to contact details. Never disclose prices.";
         return $prompt;
+    }
+
+    /**
+     * Extract real model numbers from retrieved context.
+     *
+     * Matches the catalogue's naming convention, e.g. LSG-1890B, ESD61000-2,
+     * EMI-9KB, GDJS-015B, LSBCI-40, HVR-LS.  Deliberately conservative: a token
+     * must contain at least one digit and one letter, and be 4-24 chars.
+     *
+     * @param string $context
+     * @return string[]
+     */
+    private static function extract_model_numbers($context) {
+        if (empty($context)) return [];
+        $models = [];
+
+        // Pattern A: PREFIX + optional separator + digits + optional suffix
+        //   LSG-1890B / ESD61000-2 / GDJS-015B / LSBCI-40 / EMI-9KB / D-UV-2
+        if (preg_match_all('/\b([A-Z]{1,10}-?[0-9][A-Z0-9-]{0,14}[A-Z0-9])\b/', $context, $m)) {
+            foreach ($m[1] as $cand) {
+                // Must look like a product code, not a standard (IEC 60598, ISO 11452-4)
+                if (preg_match('/^(IEC|ISO|GB|EN|UL|CIE|ANSI|DIN|JIS|CISPR|IEEE)/i', $cand)) continue;
+                if (preg_match('/^\d/', $cand)) continue;
+                if (strlen($cand) < 4 || strlen($cand) > 24) continue;
+                // Reject bare unit-like tokens (e.g. "5V", "30KV", "220V")
+                if (preg_match('/^[A-Z]{0,3}\d+[A-Z]{0,3}$/', $cand) && !preg_match('/[A-Z]{2,}/', $cand)) continue;
+                $models[$cand] = true;
+            }
+        }
+
+        // Pattern B: multi-segment codes with letters after a separator
+        //   HVR-LS / KWB-054D / D-UV-2 / ESD61000-2A
+        if (preg_match_all('/\b([A-Z]{1,8}(?:-[A-Z0-9]{1,8}){1,3})\b/', $context, $m2)) {
+            foreach ($m2[1] as $cand) {
+                if (preg_match('/^(IEC|ISO|GB|EN|UL|CIE|ANSI)/i', $cand)) continue;
+                // Require at least one letter inside a segment after the first
+                if (!preg_match('/-[A-Z0-9]*[A-Z]/', $cand)) continue;
+                if (strlen($cand) < 4 || strlen($cand) > 24) continue;
+                $models[$cand] = true;
+            }
+        }
+
+        return array_slice(array_keys($models), 0, 40);
     }
 
     /**
