@@ -16,7 +16,7 @@ class LISUN_Online_Chat_Engine {
     public static function load_products() {
         if (self::$loaded) return;
 
-        // Try transient cache first (5 min TTL) — avoids file I/O + JSON parse on every chat request
+        // Try transient cache first (5 min TTL) 鈥?avoids file I/O + JSON parse on every chat request
         $cache = get_transient('lisun_products_cache');
         if ($cache && is_array($cache) && isset($cache['products'], $cache['index'])) {
             self::$products = $cache['products'];
@@ -87,7 +87,7 @@ class LISUN_Online_Chat_Engine {
         }
         // IDF weighting: rare, specific terms (e.g. "ppfd") must outweigh
         // generic terms (e.g. "tester") that show up in dozens of products.
-        // Otherwise "ppfd tester" returns a wall of generic "… Tester" products
+        // Otherwise "ppfd tester" returns a wall of generic "鈥?Tester" products
         // (all tied at 0.5) and buries the actual PPFD meters.
         $idf = self::compute_idf($query_tokens);
         $idf_sum = array_sum($idf);
@@ -220,20 +220,19 @@ class LISUN_Online_Chat_Engine {
      * Messages like "hi", "yes", "ok", "Pre-sales Inquiry" etc.
      * trigger useless searches and pollute the system prompt.
      *
-     * Context-dependent queries like "more info" are NOT blocked here —
-     * they're only trivial when there's no prior conversation substance.
+     * Context-dependent queries like "more info" are NOT blocked here 鈥?     * they're only trivial when there's no prior conversation substance.
      */
     public static function is_trivial_query($message, $history = []) {
         $msg = trim($message);
 
-        // Very short messages (≤3 chars with no context)
+        // Very short messages (鈮? chars with no context)
         if (mb_strlen($msg) <= 3) {
             // Allow if history has substance (products/standards discussed)
             if (!empty($history) && self::history_has_substance($history)) return false;
             return true;
         }
 
-        // Greetings / acknowledgments — always trivial
+        // Greetings / acknowledgments 鈥?always trivial
         $always_trivial = [
             '/^(hi|hello|hey|good\s*(morning|afternoon|evening)|how\s*are\s*you|welcome)\b/i',
             '/^(yes|no|ok|okay|yep|nope|thanks|thank\s*you|bye|goodbye)\b/i',
@@ -285,7 +284,7 @@ class LISUN_Online_Chat_Engine {
     }
 
     public static function generate_response($query, $history, $profile_context, $consult_type = '', $images = [], $documents = [], $profile = [], $stage_result = null) {
-        // Store for use by build_system_prompt() → stage analyzer
+        // Store for use by build_system_prompt() 鈫?stage analyzer
         self::$current_history = $history;
         self::$current_profile = $profile;
 
@@ -329,7 +328,7 @@ class LISUN_Online_Chat_Engine {
             }
         }
 
-        // ★ Image embedding search: when user uploads a product image,
+        // 鈽?Image embedding search: when user uploads a product image,
         // use vision to describe it and find matching products from our catalog
         if (!empty($images)) {
             $img_embed_result = LISUN_Online_Chat_Image_Embedding::match_user_image($images[0], 3);
@@ -383,13 +382,13 @@ class LISUN_Online_Chat_Engine {
                     . "READ the document contents carefully. "
                     . "If it is a purchase order, RFQ, spec sheet, or technical document, "
                     . "extract ALL line items, model numbers, quantities, parameters, and requirements. "
-                    . "Respond to what the document ACTUALLY contains — do NOT give generic templates "
+                    . "Respond to what the document ACTUALLY contains 鈥?do NOT give generic templates "
                     . "or ask the user to repeat information that is clearly in the document. "
                     . "If the text appears garbled or incomplete, tell the user the document "
                     . "could not be fully read and ask them to describe key requirements directly. -->\n"
                     . implode("\n\n", $doc_parts) . "\n"
                     . "</context>\n\n";
-                // Prepend document context (highest priority — above image matches and RAG)
+                // Prepend document context (highest priority 鈥?above image matches and RAG)
                 $context = $document_context . $context;
                 error_log('[lisun online chat] Document context built from ' . count($doc_parts) . ' document(s)');
             }
@@ -398,7 +397,7 @@ class LISUN_Online_Chat_Engine {
         // Build system prompt (includes product context + profile context)
         $system_prompt = self::build_system_prompt($context, $profile_context, $is_profile, $consult_type);
 
-        // ★ Inject stage-aware instruction (three-stage state machine + follow-up quota)
+        // 鈽?Inject stage-aware instruction (three-stage state machine + follow-up quota)
         if ($stage_result && is_array($stage_result) && !empty($stage_result['stage'])) {
             $stage_instruction = LISUN_Online_Chat_Stage_Analyzer::build_stage_instruction($stage_result, $consult_type);
             if (!empty($stage_instruction)) {
@@ -406,7 +405,7 @@ class LISUN_Online_Chat_Engine {
             }
         }
 
-        // Build messages history (without system — each provider handles that separately)
+        // Build messages history (without system 鈥?each provider handles that separately)
         $messages = [];
         $recent = array_slice($history, -20);
         foreach ($recent as $msg) {
@@ -439,10 +438,10 @@ class LISUN_Online_Chat_Engine {
             ];
         }
 
-        // ★ Post-generation model-number gate.
+        // 鈽?Post-generation model-number gate.
         // The prompt already whitelists retrieved model numbers, but a model can
         // still slip in a fabricated code. Business feedback showed customers were
-        // quoted LSG-5060 / ZRS-3HN / D-UV-2 / XD-80X — none of which exist in the
+        // quoted LSG-5060 / ZRS-3HN / D-UV-2 / XD-80X 鈥?none of which exist in the
         // 730-product catalogue. Rather than shipping a wrong part number, strip
         // any unrecognised code and fall back to a safe clarifying reply.
         $answer = $result['response'];
@@ -470,22 +469,154 @@ class LISUN_Online_Chat_Engine {
     }
 
     /**
-     * Find model numbers in the reply that are NOT supported by retrieved context.
+     * Find model numbers in the reply that do not exist in the product catalogue.
+     *
+     * Ground truth is the catalogue (730 real SKUs), not just this turn's
+     * retrieved context. The model may legitimately name a real product that
+     * retrieval did not surface this time; blocking that produced awkward
+     * replacements like "the suitable model wavelength range".
+     *
+     * What we DO block is a code that exists nowhere in the catalogue 鈥?that is
+     * the fabrication the business reported (LSG-5060, ZRS-3HN, D-UV-2, XD-80X).
      *
      * @param string $answer  Generated reply
-     * @param string $context Retrieved context (ground truth for this turn)
+     * @param string $context Retrieved context (kept for signature compatibility)
      * @return string[] Model codes that appear invented
      */
-    private static function find_unverified_models($answer, $context) {
+    private static function find_unverified_models($answer, $context = '') {
         $inAnswer = self::extract_model_numbers($answer);
         if (empty($inAnswer)) return [];
-        $inContext = array_map('strtoupper', self::extract_model_numbers($context));
 
+        $known = self::known_catalogue_codes();
         $bad = [];
         foreach ($inAnswer as $m) {
-            if (!in_array(strtoupper($m), $inContext, true)) $bad[] = $m;
+            if (isset($known[strtoupper($m)])) continue;
+            // Punctuation-insensitive second pass: the model sometimes writes
+            // "ESD-61000-2" for catalogue code "ESD61000-2". Both normalise to
+            // the same key, so an existing product is never blocked on hyphenation.
+            if (isset($known[self::normalise_code($m)])) continue;
+            $bad[] = $m;
         }
         return $bad;
+    }
+
+    /**
+     * Normalise a code for punctuation-insensitive comparison.
+     *
+     * @param string $code
+     * @return string Upper-case, alphanumeric only
+     */
+    private static function normalise_code($code) {
+        return preg_replace('/[^A-Z0-9]/', '', strtoupper((string) $code));
+    }
+
+    /**
+     * All real product codes from products.json, upper-cased for lookup.
+     *
+     * Also includes codes embedded in product names ("Foo (LSG-1890B)") so a
+     * code mentioned only inside a name still counts as real.
+     *
+     * @return array<string,bool>
+     */
+    private static function known_catalogue_codes() {
+        static $codes = null;
+        if ($codes !== null) return $codes;
+
+        $codes = [];
+        $products = self::get_all_products();
+        foreach ((array) $products as $p) {
+            $code = trim((string) ($p['code'] ?? ''));
+            if ($code !== '') {
+                $codes[strtoupper($code)] = true;
+                $codes[self::normalise_code($code)] = true;
+
+                // Composite SKUs such as "LPCE-2(LMS-9000CUV)" or "LSG-1890B/2"
+                // are also valid when a customer or the model names one part.
+                $parts = preg_split('/[()\[\]\/,;+]+/', $code);
+                foreach ((array) $parts as $seg) {
+                    $seg = trim($seg);
+                    if (strlen($seg) < 4) continue;
+                    $codes[strtoupper($seg)] = true;
+                    $codes[self::normalise_code($seg)] = true;
+                }
+            }
+
+            // Codes embedded in the human-readable name
+            foreach (self::extract_model_numbers($code) as $c) {
+                $codes[strtoupper($c)] = true;
+                $codes[self::normalise_code($c)] = true;
+            }
+            foreach (self::extract_model_numbers((string) ($p['nameEn'] ?? '')) as $c) {
+                $codes[strtoupper($c)] = true;
+                $codes[self::normalise_code($c)] = true;
+            }
+        }
+        return $codes;
+    }
+
+    /**
+     * Resolve a model string to the real catalogue spelling.
+     *
+     * Tries, in order:
+     *   1. exact match
+     *   2. punctuation/case-insensitive match
+     *   3. parent SKU — strip a trailing variant letter(s), e.g.
+     *      "ESD61000-2A" → "ESD61000-2" (the catalogue lists only the base SKU,
+     *      while sales talk about 2A/2C variants)
+     *
+     * @param string $model
+     * @return string|null Catalogue spelling, or null when nothing matches
+     */
+    private static function resolve_catalogue_code($model) {
+        $map = self::catalogue_code_map();
+
+        $raw = strtoupper(trim((string) $model));
+        if ($raw !== '' && isset($map[$raw])) return $map[$raw];
+
+        $norm = self::normalise_code($model);
+        if ($norm === '') return null;
+        if (isset($map[$norm])) return $map[$norm];
+
+        // Strip trailing variant letters (1–3) and retry.
+        $trimmed = rtrim($norm, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ');
+        if ($trimmed !== '' && $trimmed !== $norm && isset($map[$trimmed])) {
+            return $map[$trimmed];
+        }
+
+        return null;
+    }
+
+    /**
+     * Map of normalised code → original catalogue spelling.
+     *
+     * @return array<string,string>
+     */
+    private static function catalogue_code_map() {
+        static $map = null;
+        if ($map !== null) return $map;
+
+        $map = [];
+        $products = self::get_all_products();
+        foreach ((array) $products as $p) {
+            $code = trim((string) ($p['code'] ?? ''));
+            if ($code === '') continue;
+
+            $map[self::normalise_code($code)] = $code;
+
+            foreach (preg_split('/[()\[\]\/,;+]+/', $code) ?: [] as $seg) {
+                $seg = trim($seg);
+                if (strlen($seg) < 4) continue;
+                if (!isset($map[self::normalise_code($seg)])) $map[self::normalise_code($seg)] = $seg;
+            }
+
+            foreach (self::extract_model_numbers($code) as $c) {
+                if (!isset($map[self::normalise_code($c)])) $map[self::normalise_code($c)] = $c;
+            }
+            foreach (self::extract_model_numbers((string) ($p['nameEn'] ?? '')) as $c) {
+                if (!isset($map[self::normalise_code($c)])) $map[self::normalise_code($c)] = $c;
+            }
+        }
+        return $map;
     }
 
     /**
@@ -501,13 +632,33 @@ class LISUN_Online_Chat_Engine {
     private static function sanitise_unverified_models($answer, array $badModels) {
         $text = $answer;
         foreach ($badModels as $m) {
-            // Consume a preceding article so we don't produce "the the suitable model"
-            $pattern = '/(?:\b(?:the|a|an)\s+)?\b' . preg_quote($m, '/') . '\b/i';
-            $text = preg_replace($pattern, 'the suitable model', $text);
+            // If a parent SKU exists in the catalogue (e.g. "ESD61000-2A" →
+            // "ESD61000-2"), substitute the real base model instead of dropping
+            // the model entirely. Falls back to a neutral phrase.
+            $resolved = self::resolve_catalogue_code($m);
+            $replacement = $resolved !== null ? $resolved : 'suitable model';
+
+            $q = preg_quote($m, '/');
+
+            // 1) Determiner + model → keep the determiner.
+            $text = preg_replace(
+                '/\b(the|a|an|our|your|this|these|those)\s+' . $q . '\b/i',
+                '$1 ' . $replacement,
+                $text
+            );
+
+            // 2) Bare occurrence.
+            $text = preg_replace('/\b' . $q . '\b/i', $replacement, $text);
         }
-        $text = preg_replace('/\b(the|a|an)\s+(the suitable model)/i', '$2', $text);
-        $text = preg_replace('/(the suitable model)(\s+model)/i', '$1', $text);
-        $text = rtrim($text) . "\n\nLet me confirm the exact model for your requirement before quoting.";
+
+        // Tidy artefacts produced by the substitution.
+        $text = preg_replace('/\b(the|a|an|our|your)\s+\1\b/i', '$1', $text);
+        $text = preg_replace('/\bsuitable model\s+model\b/i', 'suitable model', $text);
+        $text = preg_replace('/(\b[A-Za-z0-9-]+)\s+\1\b/', '$1', $text);
+
+        if ($badModels) {
+            $text = rtrim($text) . "\n\nLet me confirm the exact model for your requirement before quoting.";
+        }
         return $text;
     }
 
@@ -515,7 +666,7 @@ class LISUN_Online_Chat_Engine {
         $prompt = self::get_system_prompt($consult_type);
         if ($context) $prompt .= "\n\nReference data (use for accuracy, but do NOT cite sources in your reply):\n{$context}";
 
-        // ★ Model-number grounding.
+        // 鈽?Model-number grounding.
         // Business feedback (2026-07/08): the bot invented model numbers that do
         // not exist (LSG-5060, ZRS-3HN, D-UV-2, XD-80X) or mixed up the model of an
         // existing product.  Root cause is retrieval handing the model the wrong
@@ -530,7 +681,7 @@ class LISUN_Online_Chat_Engine {
                      . " and ask a clarifying question instead of guessing a model.";
         } else {
             $prompt .= "\n\nNo specific model number was retrieved for this question."
-                     . " Do NOT invent or guess a model number — describe the product category instead.";
+                     . " Do NOT invent or guess a model number 鈥?describe the product category instead.";
         }
 
         if ($profile_context) $prompt .= "\n\n{$profile_context}\nDo NOT re-ask for collected info.";
@@ -579,7 +730,22 @@ class LISUN_Online_Chat_Engine {
             }
         }
 
-        return array_slice(array_keys($models), 0, 40);
+        // Non-maximal suppression: drop any candidate that is a substring of a
+        // longer candidate. Without this, "XD-WAT-CI3000" also yields "CI3000",
+        // and the short fragment fails the catalogue check, corrupting the reply
+        // into "XD-WAT-the recommended model".
+        $keys = array_keys($models);
+        usort($keys, fn($a, $b) => strlen($b) <=> strlen($a));
+        $kept = [];
+        foreach ($keys as $cand) {
+            $shadowed = false;
+            foreach ($kept as $long) {
+                if (stripos($long, $cand) !== false) { $shadowed = true; break; }
+            }
+            if (!$shadowed) $kept[] = $cand;
+        }
+
+        return array_slice($kept, 0, 40);
     }
 
     /**

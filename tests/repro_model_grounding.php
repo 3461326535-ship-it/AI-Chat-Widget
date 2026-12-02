@@ -7,8 +7,12 @@
  */
 $GLOBALS['__options'] = [];
 function get_option($n, $d = false) { return $GLOBALS['__options'][$n] ?? $d; }
+function get_transient($n) { return false; }
+function set_transient($n, $v, $t) { return true; }
 
 $root = dirname(__DIR__);
+if (!defined('LISUN_ONLINE_CHAT_DIR')) define('LISUN_ONLINE_CHAT_DIR', $root . '/');
+
 require_once $root . '/includes/class-llm.php';
 require_once $root . '/includes/class-engine.php';
 

@@ -86,6 +86,7 @@ if (file_exists($lisun_vendor_autoload)) {
 /* ── Autoload ── */
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-validator.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-llm.php';
+require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-vector-codec.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-session.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-bridge.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-settings.php';
