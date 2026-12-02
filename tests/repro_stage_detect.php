@@ -1,0 +1,89 @@
+<?php
+/**
+ * 问题复现脚本：验证 stage-analyzer 的信息检测与追问配额缺陷
+ * 用法: php tests/repro_stage_detect.php
+ *
+ * 说明：本脚本通过桩函数模拟 WordPress 环境，只验证算法逻辑，
+ * 不需要真实的 WordPress 安装。
+ */
+
+// ── WordPress 桩函数 ──
+$GLOBALS['__options'] = [];
+function get_option($name, $default = false) {
+    return array_key_exists($name, $GLOBALS['__options']) ? $GLOBALS['__options'][$name] : $default;
+}
+function set_test_option($name, $value) { $GLOBALS['__options'][$name] = $value; }
+
+$root = dirname(__DIR__);
+require_once $root . '/includes/class-stage-analyzer.php';
+
+function call_private($class, $method, $args) {
+    $r = new ReflectionMethod($class, $method);
+    return $r->invokeArgs(null, $args);
+}
+
+$fail = 0;
+function check($label, $ok, $detail = '') {
+    global $fail;
+    if (!$ok) $fail++;
+    echo sprintf("  %s %s%s\n", $ok ? '✅' : '❌', $label, $detail ? " — {$detail}" : '');
+}
+
+echo str_repeat('=', 72), "\n";
+echo "LISUN AI Chat — 已复现缺陷登记（真实代码行为）\n";
+echo str_repeat('=', 72), "\n\n";
+
+// ── BUG-001：助手消息被计入"客户已提供的信息" ──
+echo "[BUG-001] 助手消息被计入客户信息\n";
+$history = [
+    ['role' => 'user', 'content' => 'What do you recommend?'],
+    ['role' => 'assistant', 'content' => 'For LED luminaire testing per IEC 60598, I recommend the LSG-1800B. What is your voltage range?'],
+];
+$combined = call_private('LISUN_Online_Chat_Stage_Analyzer', 'build_combined_text', [$history, []]);
+$c = call_private('LISUN_Online_Chat_Stage_Analyzer', 'detect_collected', [$combined, 1]);
+echo "  用户原话: What do you recommend?\n";
+echo "  检出: " . implode(', ', $c) . "\n";
+check('不应把 AI 自述当作客户信息', empty($c), $c ? '实际检出 ' . implode(',', $c) : '');
+
+// ── BUG-002：country 正则匹配任意两字母 ──
+echo "\n[BUG-002] country 正则 /\\b([A-Z]{2})\\b/ 误匹配\n";
+$probe = ['CE marked', 'UL listed', 'OK', 'PI 12345', 'AI technology', 'MOQ 1 set'];
+$falsePos = [];
+foreach ($probe as $p) {
+    if (preg_match('/\b([A-Z]{2})\b/', $p)) $falsePos[] = $p;
+}
+echo "  测试样本: " . implode(' | ', $probe) . "\n";
+check('不应把非国家代码缩写识别为国家', empty($falsePos), '误判 ' . count($falsePos) . ' 例');
+
+// ── BUG-003：核心信息达标后仍可能继续追问 ──
+echo "\n[BUG-003] 核心信息齐备时是否停止追问\n";
+set_test_option('lisun_online_stage_max_questions', 1);
+set_test_option('lisun_online_stage_core_threshold', 2);
+
+$caseA = LISUN_Online_Chat_Stage_Analyzer::analyze([], [
+    ['role' => 'user', 'content' => 'I need to test LED luminaires per IEC 60598, 220V 50Hz'],
+]);
+echo "  输入含 EUT + 标准 + 参数\n";
+echo "  → stage={$caseA['stage']} locked=" . ($caseA['locked'] ? 'yes' : 'no') . " core_count={$caseA['core_count']}\n";
+check('核心信息齐备应锁定并直接推荐', $caseA['locked'] === true, $caseA['locked'] ? '' : '仍会追问');
+
+// ── BUG-004：配额耗尽后 pending 队列是否清空 ──
+echo "\n[BUG-004] 配额耗尽后的 pending 队列\n";
+$caseB = LISUN_Online_Chat_Stage_Analyzer::analyze(
+    ['conversationStage' => 1, 'stageQuestionsAsked' => 1, 'stagePendingQuestions' => ['parameters']],
+    [['role' => 'user', 'content' => 'I need to test something']]
+);
+echo "  stageQuestionsAsked=1, max=1, pending=[parameters]\n";
+echo "  → locked=" . ($caseB['locked'] ? 'yes' : 'no') . " pending=" . json_encode($caseB['pending']) . "\n";
+check('配额耗尽时不应继续排队提问', $caseB['locked'] === true || empty($caseB['pending']));
+
+// ── BUG-005：纯联系方式询问不在配额管控内 ──
+echo "\n[BUG-005] 联系方式收集不受配额约束\n";
+$src = file_get_contents($root . '/includes/class-stage-analyzer.php');
+$hasContactItem = (bool) preg_match("/'(name|contact|phone|email)'\s*=>/i", $src);
+check('阶段项中未定义联系方式槽位（AI 可无限次索要）', !$hasContactItem, $hasContactItem ? '已定义' : '确实缺失，与截图现象一致');
+
+// ── 汇总 ──
+echo "\n" . str_repeat('-', 72), "\n";
+echo $fail === 0 ? "全部通过\n" : "复现失败项：{$fail} 个（这些即待修复缺陷）\n";
+exit($fail > 0 ? 1 : 0);
