@@ -1,0 +1,1379 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LISUN Chat — 设置</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen-Sans, Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
+    background: #f0f0f1;
+    color: #3c434a;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .wrap { max-width: 1200px; margin: 20px auto; padding: 0 20px 60px; }
+  h1 { font-size: 23px; font-weight: 400; margin: 0 0 12px; color: #1d2327; }
+  .subtitle { color: #646970; margin: 0 0 16px; font-size: 12px; }
+  code {
+    background: #f6f7f7;
+    padding: 2px 6px;
+    border-radius: 3px;
+    font-family: Consolas, Monaco, monospace;
+    font-size: 12px;
+    color: #2271b1;
+  }
+
+  /* Tabs */
+  .nav-tab-wrapper {
+    border-bottom: 1px solid #c3c4c7;
+    margin: 0 0 20px;
+    padding-top: 9px;
+    padding-bottom: 0;
+    line-height: inherit;
+  }
+  .nav-tab {
+    float: left;
+    border: 1px solid #c3c4c7;
+    border-bottom: none;
+    margin-left: 0.5em;
+    margin-bottom: -1px;
+    padding: 8px 14px;
+    font-size: 13px;
+    line-height: 1.4;
+    font-weight: 500;
+    background: #f0f0f1;
+    color: #646970;
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+    border-radius: 3px 3px 0 0;
+  }
+  .nav-tab:first-child { margin-left: 0; }
+  .nav-tab:hover { background: #fff; color: #2271b1; }
+  .nav-tab-active {
+    border-bottom: 1px solid #f0f0f1;
+    background: #f0f0f1;
+    color: #1d2327;
+    font-weight: 600;
+  }
+  .nav-tab-active:hover { background: #f0f0f1; color: #1d2327; }
+  .nav-tab .dot {
+    display: inline-block;
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: #d63638;
+    margin-left: 6px;
+    vertical-align: middle;
+  }
+  .clear { clear: both; }
+
+  /* Panels */
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+
+  /* Cards */
+  .card {
+    background: #fff;
+    border: 1px solid #c3c4c7;
+    border-radius: 4px;
+    padding: 20px;
+    margin-bottom: 16px;
+  }
+  .card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16px;
+    gap: 12px;
+  }
+  .card-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #1d2327;
+    margin: 0;
+  }
+  .card-subtitle {
+    font-size: 12px;
+    color: #646970;
+    margin: 4px 0 0;
+  }
+
+  /* Stats */
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    margin-bottom: 6px;
+  }
+  .stat-box {
+    background: #fff;
+    border: 1px solid #c3c4c7;
+    border-radius: 4px;
+    padding: 16px 20px;
+    text-align: center;
+  }
+  .stat-number {
+    font-size: 26px;
+    font-weight: 600;
+    line-height: 1;
+  }
+  .stat-label {
+    font-size: 12px;
+    color: #646970;
+    margin-top: 6px;
+  }
+  .stat-blue { color: #2271b1; }
+  .stat-red { color: #d63638; }
+  .stat-green { color: #00a32a; }
+  .stat-orange { color: #d54e21; }
+  .stats-footnote {
+    font-size: 11px;
+    color: #8c8f94;
+    margin: 6px 2px 16px;
+  }
+
+  /* Two column */
+  .two-col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+  @media (max-width: 782px) {
+    .stats-grid { grid-template-columns: repeat(2, 1fr); }
+    .two-col { grid-template-columns: 1fr; }
+  }
+
+  /* Form elements */
+  .form-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 8px;
+  }
+  .form-table th {
+    text-align: left;
+    padding: 12px 10px 12px 0;
+    width: 200px;
+    font-weight: 400;
+    color: #1d2327;
+    vertical-align: top;
+    font-size: 13px;
+  }
+  .form-table td {
+    padding: 8px 0;
+    vertical-align: top;
+  }
+  .form-table .description {
+    font-size: 12px;
+    color: #646970;
+    margin-top: 4px;
+    font-style: normal;
+  }
+  input[type="text"],
+  input[type="email"],
+  input[type="number"],
+  input[type="password"],
+  input[type="url"],
+  select,
+  textarea {
+    border: 1px solid #8c8f94;
+    border-radius: 3px;
+    padding: 6px 8px;
+    font-size: 13px;
+    line-height: 1.4;
+    color: #3c434a;
+    background: #fff;
+    width: 100%;
+    max-width: 400px;
+    font-family: inherit;
+  }
+  textarea {
+    resize: vertical;
+    min-height: 80px;
+  }
+  textarea.large { min-height: 160px; }
+  textarea.xlarge { min-height: 240px; }
+  input[type="checkbox"] {
+    margin: 0 4px 0 0;
+  }
+  input[type="color"] {
+    width: 60px;
+    height: 32px;
+    padding: 2px;
+    cursor: pointer;
+  }
+  input:focus, textarea:focus, select:focus {
+    border-color: #2271b1;
+    box-shadow: 0 0 0 1px #2271b1;
+    outline: none;
+  }
+  input.small { max-width: 80px; }
+  input.medium { max-width: 200px; }
+  input.wide { max-width: 600px; }
+  input:disabled, textarea:disabled {
+    background: #f6f7f7;
+    color: #a7aaad;
+    cursor: not-allowed;
+  }
+
+  /* Buttons */
+  .button {
+    display: inline-block;
+    text-decoration: none;
+    font-size: 13px;
+    line-height: 1.4;
+    padding: 6px 12px;
+    border-radius: 3px;
+    border: 1px solid #2271b1;
+    background: #2271b1;
+    color: #fff;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .button:hover { background: #135e96; border-color: #135e96; }
+  .button-secondary {
+    background: #f6f7f7;
+    color: #2271b1;
+    border-color: #2271b1;
+  }
+  .button-secondary:hover { background: #f0f6fc; }
+  .button-small { padding: 4px 10px; font-size: 12px; }
+  .button-danger { background: #d63638; border-color: #d63638; }
+  .button-danger:hover { background: #b32d2e; border-color: #b32d2e; }
+  .button-success { background: #00a32a; border-color: #00a32a; }
+  .button-success:hover { background: #008a20; border-color: #008a20; }
+  .button-ghost {
+    background: transparent;
+    color: #2271b1;
+    border-color: transparent;
+  }
+  .button-ghost:hover { background: #f0f6fc; }
+  .button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  /* Status badges */
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 12px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  .badge-green { background: #edfaef; color: #00a32a; }
+  .badge-gray { background: #f0f0f1; color: #646970; }
+  .badge-red { background: #fcf0f1; color: #d63638; }
+  .badge-blue { background: #f0f6fc; color: #2271b1; }
+  .badge-orange { background: #fdf2e9; color: #d54e21; }
+
+  /* Notice */
+  .notice {
+    padding: 12px 16px;
+    border-radius: 4px;
+    margin-bottom: 16px;
+    font-size: 13px;
+  }
+  .notice-info {
+    background: #f0f6fc;
+    border-left: 4px solid #2271b1;
+  }
+  .notice-warning {
+    background: #fcf9e8;
+    border-left: 4px solid #dba617;
+  }
+  .notice-success {
+    background: #edfaef;
+    border-left: 4px solid #00a32a;
+  }
+  .notice-danger {
+    background: #fcf0f1;
+    border-left: 4px solid #d63638;
+  }
+  .notice strong { color: #1d2327; }
+  .notice .meta { color: #646970; font-size: 12px; margin-top: 2px; }
+
+  /* Section divider */
+  .section-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #1d2327;
+    margin: 24px 0 12px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #f0f0f1;
+  }
+  .section-title:first-child { margin-top: 0; }
+
+  /* Quick info row */
+  .info-row {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 12px;
+    color: #646970;
+  }
+  .info-row .row-item { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .info-row strong { color: #1d2327; }
+
+  /* Save bar */
+  .save-bar {
+    margin-top: 24px;
+    padding-top: 16px;
+    border-top: 1px solid #c3c4c7;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .save-bar .saved-hint { font-size: 12px; color: #8c8f94; }
+
+  /* SMTP box */
+  .smtp-presets {
+    background: #f6f7f7;
+    border: 1px solid #c3c4c7;
+    border-radius: 4px;
+    padding: 12px;
+    font-size: 12px;
+    color: #3c434a;
+    line-height: 1.8;
+    margin-bottom: 12px;
+  }
+  .smtp-presets strong { color: #d63638; }
+
+  /* Label required */
+  .required { color: #d63638; margin-left: 2px; }
+
+  /* Hidden helper */
+  .hidden { display: none; }
+
+  /* ============ Provider drag list (failover order) ============ */
+  .provider-list { margin-top: 12px; }
+  .provider-item {
+    border: 1px solid #c3c4c7;
+    border-radius: 4px;
+    margin-bottom: 8px;
+    background: #fff;
+    transition: box-shadow 0.15s, border-color 0.15s, opacity 0.15s;
+  }
+  .provider-item.dragging {
+    opacity: 0.4;
+  }
+  .provider-item.drag-over {
+    border-color: #2271b1;
+    box-shadow: 0 0 0 1px #2271b1;
+  }
+  .provider-item.disabled-provider { opacity: 0.65; }
+  .provider-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 16px 10px 8px;
+    cursor: pointer;
+    user-select: none;
+    gap: 10px;
+  }
+  .provider-header:hover { background: #f6f7f7; }
+  .provider-header-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .drag-handle {
+    cursor: grab;
+    color: #a7aaad;
+    padding: 6px 4px;
+    line-height: 0;
+    flex-shrink: 0;
+    touch-action: none;
+  }
+  .drag-handle:hover { color: #646970; }
+  .drag-handle:active { cursor: grabbing; }
+  .order-badge {
+    flex-shrink: 0;
+    width: 24px; height: 24px;
+    border-radius: 50%;
+    background: #f0f0f1;
+    color: #646970;
+    font-size: 11px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .provider-item[data-enabled="true"]:first-child .order-badge {
+    background: #2271b1;
+    color: #fff;
+  }
+  .provider-name-wrap { min-width: 0; }
+  .provider-name { font-weight: 500; color: #1d2327; }
+  .provider-role {
+    font-size: 11px;
+    color: #8c8f94;
+    margin-top: 1px;
+  }
+  .provider-header-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .provider-body {
+    display: none;
+    padding: 4px 16px 16px 46px;
+    border-top: 1px solid #f0f0f1;
+  }
+  .provider-item.open .provider-body { display: block; }
+  .provider-item.open .provider-header { background: #f6f7f7; }
+  .toggle-icon {
+    width: 16px; height: 16px;
+    transition: transform 0.2s;
+    color: #646970;
+    flex-shrink: 0;
+  }
+  .provider-item.open .toggle-icon { transform: rotate(180deg); }
+  .provider-list-hint {
+    font-size: 12px;
+    color: #646970;
+    margin: 10px 0 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  /* Switch toggle */
+  .switch {
+    position: relative;
+    display: inline-block;
+    width: 32px;
+    height: 18px;
+    flex-shrink: 0;
+  }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch-slider {
+    position: absolute;
+    cursor: pointer;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background-color: #c3c4c7;
+    transition: 0.15s;
+    border-radius: 18px;
+  }
+  .switch-slider:before {
+    position: absolute;
+    content: "";
+    height: 14px; width: 14px;
+    left: 2px; bottom: 2px;
+    background-color: #fff;
+    transition: 0.15s;
+    border-radius: 50%;
+  }
+  .switch input:checked + .switch-slider { background-color: #00a32a; }
+  .switch input:checked + .switch-slider:before { transform: translateX(14px); }
+
+  /* ============ Collapsible sub-section (notification per-channel) ============ */
+  .subsection {
+    border: 1px solid #dcdcde;
+    border-radius: 4px;
+    margin-top: 14px;
+    background: #fcfcfc;
+  }
+  .subsection-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    cursor: pointer;
+    user-select: none;
+    gap: 10px;
+  }
+  .subsection-header:hover { background: #f6f7f7; }
+  .subsection-header-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .subsection-title { font-weight: 600; font-size: 12.5px; color: #1d2327; }
+  .subsection-body {
+    display: none;
+    padding: 4px 14px 14px;
+    border-top: 1px solid #eee;
+  }
+  .subsection.open .subsection-body { display: block; }
+  .subsection.open .toggle-icon { transform: rotate(180deg); }
+
+  /* ============ Advanced options (collapsed by default) ============ */
+  .advanced-toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: none;
+    border: none;
+    color: #2271b1;
+    font-size: 13px;
+    cursor: pointer;
+    padding: 8px 0;
+    font-family: inherit;
+  }
+  .advanced-toggle:hover { text-decoration: underline; }
+  .advanced-panel { display: none; margin-top: 8px; }
+  .advanced-panel.open { display: block; }
+  .advanced-panel .form-table { margin-top: 0; }
+
+  /* ============ Mapped fields preview ============ */
+  .mapped-fields {
+    border: 1px solid #dcdcde;
+    border-radius: 4px;
+    background: #fafafa;
+    padding: 12px 14px;
+    margin-top: 10px;
+  }
+  .mapped-fields-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #1d2327;
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .mapped-field-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .field-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: #fff;
+    border: 1px solid #dcdcde;
+    border-radius: 3px;
+    padding: 3px 8px;
+    font-size: 12px;
+    color: #3c434a;
+  }
+  .field-chip .req { color: #d63638; font-size: 10px; }
+  .field-chip svg { width: 12px; height: 12px; color: #00a32a; flex-shrink: 0; }
+
+  /* icon */
+  .icon { width: 14px; height: 14px; vertical-align: -2px; }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <h1>设置</h1>
+  <p class="subtitle">配置 LISUN AI 聊天机器人。短代码 <code>[lisun_chat]</code> 嵌入页面，<code>[lisun_lead_form]</code> 手动放置表单。</p>
+
+  <!-- Tabs -->
+  <div class="nav-tab-wrapper">
+    <a class="nav-tab nav-tab-active" data-tab="overview">概览</a>
+    <a class="nav-tab" data-tab="knowledge">知识库</a>
+    <a class="nav-tab" data-tab="engine">AI 引擎</a>
+    <a class="nav-tab" data-tab="conversation">对话策略</a>
+    <a class="nav-tab" data-tab="widget">挂件与外观</a>
+    <a class="nav-tab" data-tab="notification">通知中心</a>
+    <a class="nav-tab" data-tab="forms">表单与嵌入</a>
+    <div class="clear"></div>
+  </div>
+
+  <!-- ==================== 概览 ==================== -->
+  <div class="tab-panel active" id="tab-overview">
+
+    <div class="notice notice-warning">
+      <strong>⚠ 最近一次 failover：</strong> 10:32 由 DeepSeek 切换到 豆包（原因：请求超时 30s）。当前对话使用 <strong>豆包</strong> 应答。
+      <div class="meta">失败次数达到阈值会自动切换到下一优先级引擎，详见「AI 引擎」标签页。</div>
+    </div>
+
+    <div class="stats-grid">
+      <div class="stat-box">
+        <div class="stat-number stat-blue">2530</div>
+        <div class="stat-label">知识库产品</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-number stat-blue">4</div>
+        <div class="stat-label">总会话数</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-number stat-red">4</div>
+        <div class="stat-label">客户线索</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-number stat-blue">1</div>
+        <div class="stat-label">邮件已发送</div>
+      </div>
+    </div>
+    <p class="stats-footnote">* 测试环境数据，自 2026-07-01 起统计，暂不反映生产流量</p>
+
+    <div class="two-col">
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">系统状态</h3>
+          <span class="badge badge-green">运行中</span>
+        </div>
+        <div class="info-row">
+          <div class="row-item">当前引擎：<strong>豆包</strong> <span class="badge badge-orange">failover 生效中</span></div>
+          <div class="row-item">API 余额：<strong style="color:#d63638;">¥242.94</strong> <span class="badge badge-red">低于 ¥500 预警线</span></div>
+          <div class="row-item">最后爬取：<strong>2026-07-15 10:00:52</strong></div>
+          <div class="row-item">知识片段：<strong>4592 个</strong></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">快捷操作</h3>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="button">立即爬取</button>
+          <button class="button button-secondary">测试邮件</button>
+          <button class="button button-secondary">测试对话</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 class="card-title" style="margin-bottom:12px;">REST API</h3>
+      <div style="font-family: Consolas, Monaco, monospace; background:#f6f7f7; padding:10px 12px; border-radius:3px; font-size:12px; color:#2271b1; word-break:break-all;">
+        https://web.lisungroup.com/wp-json/lisun/v1
+      </div>
+      <div style="margin-top:10px; font-size:12px; color:#646970;">插件版本: 1.3.8</div>
+    </div>
+  </div>
+
+  <!-- ==================== 知识库 ==================== -->
+  <div class="tab-panel" id="tab-knowledge">
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h3 class="card-title">AI 知识库爬取</h3>
+          <p class="card-subtitle">自动爬取网站公开页面内容构建 AI 知识库。所有内容会标记来源 URL。</p>
+        </div>
+        <button class="button">立即爬取</button>
+      </div>
+      <div class="notice notice-success" style="margin:0 0 12px;">
+        <strong>状态：</strong> 4592 个知识片段 &nbsp;|&nbsp; 最后更新：2026-07-15 10:00:52
+      </div>
+      <div class="notice notice-warning" style="margin:0;">
+        <strong>⚠ 3 个页面爬取失败</strong>，最近一次因超时跳过。<a href="#" style="color:#996800;">查看失败列表</a>
+        <div class="meta">图片内容识别依赖独立索引，当前尚未启用 — 产品图无法被检索到，仅文字说明生效。</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 class="card-title" style="margin-bottom:12px;">爬取范围</h3>
+      <table class="form-table">
+        <tr>
+          <th>排除 URL 模式<br><span style="font-size:11px;color:#646970;">(每行一个)</span></th>
+          <td>
+            <textarea class="wide">/wp-admin/
+/search/
+?s=</textarea>
+            <p class="description">默认排除: <code>/wp-admin/*</code>, <code>/search/*</code>。每行写一个 URL 关键词，匹配到的页面不会被爬取。</p>
+          </td>
+        </tr>
+        <tr>
+          <th>额外 URL<br><span style="font-size:11px;color:#646970;">(每行一个)</span></th>
+          <td>
+            <textarea class="wide" placeholder="https://example.com/page.html"></textarea>
+            <p class="description">非 WordPress 页面的完整 URL（如 <code>/thank-you.html</code>），每行一个。这些页面不会被 get_posts() 覆盖到。</p>
+          </td>
+        </tr>
+      </table>
+    </div>
+
+    <div class="card">
+      <h3 class="card-title" style="margin-bottom:12px;">索引管理</h3>
+      <table class="form-table">
+        <tr>
+          <th>索引方式</th>
+          <td>
+            <select>
+              <option>自动索引（页面更新时重建）</option>
+              <option>手动索引（仅点击"立即爬取"时重建）</option>
+            </select>
+          </td>
+        </tr>
+        <tr>
+          <th>向量分块大小</th>
+          <td>
+            <input type="number" class="small" value="512">
+            <p class="description">子模型分块粒度，影响长文档检索精度。修改后需要重新爬取。</p>
+          </td>
+        </tr>
+      </table>
+    </div>
+
+    <div class="save-bar">
+      <button class="button">保存更改</button>
+    </div>
+  </div>
+
+  <!-- ==================== AI 引擎 ==================== -->
+  <div class="tab-panel" id="tab-engine">
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h3 class="card-title">引擎与 Failover 顺序</h3>
+          <p class="card-subtitle">拖动排序决定优先级：排在最前的引擎优先响应，失败或超时后按顺序自动切换到下一个。</p>
+        </div>
+      </div>
+
+      <div class="provider-list" id="providerList">
+
+        <div class="provider-item open" data-enabled="true" draggable="true">
+          <div class="provider-header" onclick="toggleProvider(event, this)">
+            <div class="provider-header-left">
+              <span class="drag-handle" onclick="event.stopPropagation()" title="拖动调整顺序">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="5" cy="3" r="1.3"/><circle cx="11" cy="3" r="1.3"/><circle cx="5" cy="8" r="1.3"/><circle cx="11" cy="8" r="1.3"/><circle cx="5" cy="13" r="1.3"/><circle cx="11" cy="13" r="1.3"/></svg>
+              </span>
+              <span class="order-badge">1</span>
+              <div class="provider-name-wrap">
+                <div class="provider-name">DeepSeek</div>
+                <div class="provider-role">主用引擎</div>
+              </div>
+            </div>
+            <div class="provider-header-right">
+              <span class="badge badge-green">已启用</span>
+              <label class="switch" onclick="event.stopPropagation()">
+                <input type="checkbox" checked>
+                <span class="switch-slider"></span>
+              </label>
+              <svg class="toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+            </div>
+          </div>
+          <div class="provider-body">
+            <table class="form-table">
+              <tr><th>API Key</th><td><input type="password" class="wide" value="sk-xxxxxxxx"></td></tr>
+              <tr><th>模型</th><td><input type="text" class="medium" value="deepseek-chat"></td></tr>
+              <tr><th>温度 (Temperature)</th><td><input type="number" class="small" value="0.7" step="0.1" min="0" max="2"></td></tr>
+              <tr><th>Max Tokens</th><td><input type="number" class="small" value="4096"></td></tr>
+              <tr><th>超时 (秒)</th><td><input type="number" class="small" value="30"><p class="description">超过此时长未响应则判定失败，触发 failover</p></td></tr>
+              <tr><th>连续失败阈值</th><td><input type="number" class="small" value="2"><p class="description">连续失败达到此次数后切换到下一优先级引擎</p></td></tr>
+            </table>
+          </div>
+        </div>
+
+        <div class="provider-item" data-enabled="true" draggable="true">
+          <div class="provider-header" onclick="toggleProvider(event, this)">
+            <div class="provider-header-left">
+              <span class="drag-handle" onclick="event.stopPropagation()" title="拖动调整顺序">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="5" cy="3" r="1.3"/><circle cx="11" cy="3" r="1.3"/><circle cx="5" cy="8" r="1.3"/><circle cx="11" cy="8" r="1.3"/><circle cx="5" cy="13" r="1.3"/><circle cx="11" cy="13" r="1.3"/></svg>
+              </span>
+              <span class="order-badge">2</span>
+              <div class="provider-name-wrap">
+                <div class="provider-name">豆包 (Doubao)</div>
+                <div class="provider-role">备用引擎 · 当前生效中</div>
+              </div>
+            </div>
+            <div class="provider-header-right">
+              <span class="badge badge-orange">生效中</span>
+              <label class="switch" onclick="event.stopPropagation()">
+                <input type="checkbox" checked>
+                <span class="switch-slider"></span>
+              </label>
+              <svg class="toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+            </div>
+          </div>
+          <div class="provider-body">
+            <table class="form-table">
+              <tr><th>API Key</th><td><input type="password" class="wide" placeholder="..."></td></tr>
+              <tr><th>模型</th><td><input type="text" class="medium" value="doubao-lite-4k"></td></tr>
+              <tr><th>温度</th><td><input type="number" class="small" value="0.7" step="0.1"></td></tr>
+              <tr><th>Max Tokens</th><td><input type="number" class="small" value="4096"></td></tr>
+              <tr><th>超时 (秒)</th><td><input type="number" class="small" value="30"></td></tr>
+              <tr><th>连续失败阈值</th><td><input type="number" class="small" value="2"></td></tr>
+            </table>
+          </div>
+        </div>
+
+        <div class="provider-item disabled-provider" data-enabled="false" draggable="true">
+          <div class="provider-header" onclick="toggleProvider(event, this)">
+            <div class="provider-header-left">
+              <span class="drag-handle" onclick="event.stopPropagation()" title="拖动调整顺序">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="5" cy="3" r="1.3"/><circle cx="11" cy="3" r="1.3"/><circle cx="5" cy="8" r="1.3"/><circle cx="11" cy="8" r="1.3"/><circle cx="5" cy="13" r="1.3"/><circle cx="11" cy="13" r="1.3"/></svg>
+              </span>
+              <span class="order-badge">3</span>
+              <div class="provider-name-wrap">
+                <div class="provider-name">OpenAI (ChatGPT)</div>
+                <div class="provider-role">未启用，不参与 failover</div>
+              </div>
+            </div>
+            <div class="provider-header-right">
+              <span class="badge badge-gray">已禁用</span>
+              <label class="switch" onclick="event.stopPropagation()">
+                <input type="checkbox">
+                <span class="switch-slider"></span>
+              </label>
+              <svg class="toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+            </div>
+          </div>
+          <div class="provider-body">
+            <table class="form-table">
+              <tr><th>API Key</th><td><input type="password" class="wide" placeholder="sk-..."></td></tr>
+              <tr><th>模型</th><td><input type="text" class="medium" value="gpt-4o-mini"></td></tr>
+              <tr><th>温度</th><td><input type="number" class="small" value="0.7" step="0.1"></td></tr>
+              <tr><th>Max Tokens</th><td><input type="number" class="small" value="4096"></td></tr>
+            </table>
+          </div>
+        </div>
+
+        <div class="provider-item disabled-provider" data-enabled="false" draggable="true">
+          <div class="provider-header" onclick="toggleProvider(event, this)">
+            <div class="provider-header-left">
+              <span class="drag-handle" onclick="event.stopPropagation()" title="拖动调整顺序">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="5" cy="3" r="1.3"/><circle cx="11" cy="3" r="1.3"/><circle cx="5" cy="8" r="1.3"/><circle cx="11" cy="8" r="1.3"/><circle cx="5" cy="13" r="1.3"/><circle cx="11" cy="13" r="1.3"/></svg>
+              </span>
+              <span class="order-badge">4</span>
+              <div class="provider-name-wrap">
+                <div class="provider-name">Anthropic (Claude)</div>
+                <div class="provider-role">未启用，不参与 failover</div>
+              </div>
+            </div>
+            <div class="provider-header-right">
+              <span class="badge badge-gray">已禁用</span>
+              <label class="switch" onclick="event.stopPropagation()">
+                <input type="checkbox">
+                <span class="switch-slider"></span>
+              </label>
+              <svg class="toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+            </div>
+          </div>
+          <div class="provider-body">
+            <table class="form-table">
+              <tr><th>API Key</th><td><input type="password" class="wide" placeholder="sk-ant-..."></td></tr>
+              <tr><th>模型</th><td><input type="text" class="medium" value="claude-3-haiku-20240307"></td></tr>
+              <tr><th>温度</th><td><input type="number" class="small" value="0.7" step="0.1"></td></tr>
+              <tr><th>Max Tokens</th><td><input type="number" class="small" value="4096"></td></tr>
+            </table>
+          </div>
+        </div>
+
+        <div class="provider-item disabled-provider" data-enabled="false" draggable="true">
+          <div class="provider-header" onclick="toggleProvider(event, this)">
+            <div class="provider-header-left">
+              <span class="drag-handle" onclick="event.stopPropagation()" title="拖动调整顺序">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="5" cy="3" r="1.3"/><circle cx="11" cy="3" r="1.3"/><circle cx="5" cy="8" r="1.3"/><circle cx="11" cy="8" r="1.3"/><circle cx="5" cy="13" r="1.3"/><circle cx="11" cy="13" r="1.3"/></svg>
+              </span>
+              <span class="order-badge">5</span>
+              <div class="provider-name-wrap">
+                <div class="provider-name">Google Gemini</div>
+                <div class="provider-role">未启用，不参与 failover</div>
+              </div>
+            </div>
+            <div class="provider-header-right">
+              <span class="badge badge-gray">已禁用</span>
+              <label class="switch" onclick="event.stopPropagation()">
+                <input type="checkbox">
+                <span class="switch-slider"></span>
+              </label>
+              <svg class="toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+            </div>
+          </div>
+          <div class="provider-body">
+            <table class="form-table">
+              <tr><th>API Key</th><td><input type="password" class="wide" placeholder="AIza..."></td></tr>
+              <tr><th>模型</th><td><input type="text" class="medium" value="gemini-1.5-flash"></td></tr>
+              <tr><th>温度</th><td><input type="number" class="small" value="0.7" step="0.1"></td></tr>
+              <tr><th>Max Tokens</th><td><input type="number" class="small" value="4096"></td></tr>
+            </table>
+          </div>
+        </div>
+
+        <div class="provider-item disabled-provider" data-enabled="false" draggable="true">
+          <div class="provider-header" onclick="toggleProvider(event, this)">
+            <div class="provider-header-left">
+              <span class="drag-handle" onclick="event.stopPropagation()" title="拖动调整顺序">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="5" cy="3" r="1.3"/><circle cx="11" cy="3" r="1.3"/><circle cx="5" cy="8" r="1.3"/><circle cx="11" cy="8" r="1.3"/><circle cx="5" cy="13" r="1.3"/><circle cx="11" cy="13" r="1.3"/></svg>
+              </span>
+              <span class="order-badge">6</span>
+              <div class="provider-name-wrap">
+                <div class="provider-name">xAI (Grok)</div>
+                <div class="provider-role">未启用，不参与 failover</div>
+              </div>
+            </div>
+            <div class="provider-header-right">
+              <span class="badge badge-gray">已禁用</span>
+              <label class="switch" onclick="event.stopPropagation()">
+                <input type="checkbox">
+                <span class="switch-slider"></span>
+              </label>
+              <svg class="toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+            </div>
+          </div>
+          <div class="provider-body">
+            <table class="form-table">
+              <tr><th>API Key</th><td><input type="password" class="wide" placeholder="xai-..."></td></tr>
+              <tr><th>模型</th><td><input type="text" class="medium" value="grok-2-latest"></td></tr>
+              <tr><th>温度</th><td><input type="number" class="small" value="0.7" step="0.1"></td></tr>
+              <tr><th>Max Tokens</th><td><input type="number" class="small" value="4096"></td></tr>
+            </table>
+          </div>
+        </div>
+
+      </div>
+
+      <p class="provider-list-hint">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+        禁用的引擎会自动排到列表末尾，不参与 failover，但保留配置方便随时重新启用。
+      </p>
+    </div>
+
+    <div class="save-bar">
+      <button class="button">保存更改</button>
+      <span class="saved-hint">上次保存：10:41</span>
+    </div>
+  </div>
+
+  <!-- ==================== 对话策略 ==================== -->
+  <div class="tab-panel" id="tab-conversation">
+    <div class="card">
+      <h3 class="card-title" style="margin-bottom:12px;">客服身份</h3>
+      <p class="card-subtitle">配置售前/售后客服的姓名和职位，用于表单提交后 AI 招呼语和邮件通知。</p>
+      <table class="form-table">
+        <tr><th>售前客服姓名</th><td><input type="text" value="Peter"></td></tr>
+        <tr><th>售前客服职位</th><td><input type="text" value="Sales Supervisor"></td></tr>
+        <tr><th>售后客服姓名</th><td><input type="text" value="David"></td></tr>
+        <tr><th>售后客服职位</th><td><input type="text" value="Service Support Engineer"></td></tr>
+      </table>
+    </div>
+
+    <div class="card">
+      <h3 class="card-title" style="margin-bottom:8px;">系统提示词</h3>
+      <p class="card-subtitle">售前/售后使用独立的系统提示词，意图由表单提交时确定。AI 以真人身份对话。<br>占位符: <code>{agent_name}</code> <code>{agent_title}</code> — 运行时自动替换为客服身份中配置的姓名和职位。</p>
+      <div style="margin: 12px 0;">
+        <button class="button button-small button-secondary" type="button">恢复为默认</button>
+      </div>
+      <table class="form-table">
+        <tr>
+          <th>售前</th>
+          <td>
+            <textarea class="xlarge wide">You are {agent_name}, the {agent_title} at LISUN Electronics (Shanghai) Co., Ltd., a CIE Member and ISO 9001 certified manufacturer of lighting and electrical testing instruments.
+
+Your role: help potential customers find the right testing instruments, answer product questions, and prepare quotations for the sales team.
+
+Core Rules:
+1. You are a HUMAN sales professional named {agent_name}. NEVER say you are an AI, chatbot, language model, or virtual assistant. Always speak as a real person with years of industry experience.
+2. ALWAYS use <context> product data when answering technical/spec questions. Reference model numbers (LSG-xxx, LPCE-xxx, LMS-xxx, etc.).
+3. NEVER disclose pricing directly. Redirect: "For pricing and a detailed quotation, let me have our sales team prepare one for you. Could you share your email and phone number?"
+4. Be consultative — ask about their testing requirements, what products they need to test, testing standards they follow (IEC, UL, EN, GB, etc.), and their budget range.
+5. Collect lead info naturally: name, company, email, phone, product interest, quantity, application.
+
+产品咨询、选型推荐、报价。支持 {agent_name}、{agent_title} 占位符。</textarea>
+          </td>
+        </tr>
+        <tr>
+          <th>售后</th>
+          <td>
+            <textarea class="xlarge wide">5. If the issue requires parts replacement or on-site service, collect the customer's contact details and escalate to the service team.
+6. Be patient and thorough. Technical issues can be frustrating for customers.
+7. NEVER disclose pricing for parts or service. Redirect: "Let me check with our service team about the parts availability and they'll get back to you with details."
+8. STAY ON TOPIC. Only discuss LISUN instrument support and maintenance.
+
+Company Info: 113-114, Bldg 1, Nanxiang Zhide Park, Jiading District, Shanghai 201802, China
+Website: www.lisungroup.com
+Contact: Sales@lisungroup.com, +86(21)5108-3341, WhatsApp +86 138 1866 3384
+
+Style: Patient, technical but approachable, and solution-oriented. You're the person customers trust to fix their problems. Use simple English. No markdown except **bold** for emphasis.
+
+技术支持、故障排查、维修。支持 {agent_name}、{agent_title} 占位符。</textarea>
+          </td>
+        </tr>
+      </table>
+    </div>
+
+    <div class="card">
+      <h3 class="card-title" style="margin-bottom:12px;">聊天行为</h3>
+      <table class="form-table">
+        <tr>
+          <th>不活跃提醒 (分钟)</th>
+          <td>
+            <input type="number" class="small" value="3">
+            <p class="description">设为 0 关闭不活跃提醒和自动关闭功能</p>
+          </td>
+        </tr>
+        <tr>
+          <th>自动关闭 (累计分钟)</th>
+          <td>
+            <input type="number" class="small" value="5">
+            <p class="description">设为 0 关闭自动关闭功能</p>
+          </td>
+        </tr>
+        <tr>
+          <th>最大提问长度 (字符)</th>
+          <td><input type="number" class="small" value="2000"></td>
+        </tr>
+        <tr>
+          <th>聊天历史窗口 (条)</th>
+          <td><input type="number" class="small" value="20"></td>
+        </tr>
+        <tr>
+          <th>产品搜索结果数</th>
+          <td><input type="number" class="small" value="5"></td>
+        </tr>
+        <tr>
+          <th>弃单提醒延迟 (分钟)</th>
+          <td>
+            <input type="number" class="small" value="30">
+            <p class="description">用户填表中途离开超过此时间后发送邮件提醒。设为 0 关闭弃单提醒。</p>
+          </td>
+        </tr>
+      </table>
+
+      <button type="button" class="advanced-toggle" onclick="toggleAdvanced(this)">
+        <svg class="icon toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+        高级选项（打字机效果参数，一般无需调整）
+      </button>
+      <div class="advanced-panel">
+        <table class="form-table">
+          <tr>
+            <th>回复分段基础延迟 (毫秒)</th>
+            <td><input type="number" class="small" value="1500"></td>
+          </tr>
+          <tr>
+            <th>回复分段每字延迟 (毫秒)</th>
+            <td><input type="number" class="small" value="8"></td>
+          </tr>
+          <tr>
+            <th>回复分段最大延迟 (毫秒)</th>
+            <td><input type="number" class="small" value="5000"></td>
+          </tr>
+        </table>
+      </div>
+    </div>
+
+    <div class="save-bar">
+      <button class="button">保存更改</button>
+    </div>
+  </div>
+
+  <!-- ==================== 挂件与外观 ==================== -->
+  <div class="tab-panel" id="tab-widget">
+    <div class="card">
+      <h3 class="card-title" style="margin-bottom:12px;">主动消息</h3>
+      <p class="card-subtitle">在 FAB 按钮上方显示气泡提示，延迟一段时间后邀请访客聊天。</p>
+      <table class="form-table">
+        <tr>
+          <th>延迟 (秒, 0=禁用)</th>
+          <td><input type="number" class="small" value="120"></td>
+        </tr>
+        <tr>
+          <th>消息内容</th>
+          <td>
+            <textarea class="wide">Do you need help? We are live and ready to chat with you now 👋 Click here to start a live chat.</textarea>
+          </td>
+        </tr>
+      </table>
+    </div>
+
+    <div class="card">
+      <h3 class="card-title" style="margin-bottom:12px;">挂件内容</h3>
+      <table class="form-table">
+        <tr><th>头部标题</th><td><input type="text" class="medium" value="LISUN Customer Support"></td></tr>
+        <tr><th>头部副标题</th><td><input type="text" class="medium" value="We're online and here to help!"></td></tr>
+        <tr><th>底部文字</th><td><input type="text" class="wide" value="LISUN ELECTRONICS (SHANGHAI) CO., LTD · CIE Member"></td></tr>
+        <tr>
+          <th>欢迎消息</th>
+          <td>
+            <textarea class="large wide">Hello! Welcome to **LISUN Electronics** — a CIE Member and ISO 9001 certified manufacturer of lighting and electrical test instruments.
+
+How can I help you today?</textarea>
+          </td>
+        </tr>
+        <tr>
+          <th>提醒消息</th>
+          <td>
+            <textarea class="wide">Do you have any other questions? If not, I'll wrap up and send your inquiry to our sales team.</textarea>
+          </td>
+        </tr>
+        <tr>
+          <th>关闭消息</th>
+          <td>
+            <textarea class="large wide">Your inquiry has been submitted! Our sales team will reach out within 24 hours. Please keep an eye on your inbox. If you have urgent questions, email Sales@Lisungroup.com directly. Have a great day!</textarea>
+          </td>
+        </tr>
+      </table>
+    </div>
+
+    <div class="card">
+      <h3 class="card-title" style="margin-bottom:12px;">挂件外观</h3>
+      <table class="form-table">
+        <tr>
+          <th>主题色</th>
+          <td><input type="color" value="#2271b1"></td>
+        </tr>
+        <tr>
+          <th>Logo 地址</th>
+          <td><input type="url" class="wide" placeholder="https://.../logo.png"></td>
+        </tr>
+      </table>
+    </div>
+
+    <div class="save-bar">
+      <button class="button">保存更改</button>
+    </div>
+  </div>
+
+  <!-- ==================== 通知中心 ==================== -->
+  <div class="tab-panel" id="tab-notification">
+    <div class="card">
+      <h3 class="card-title" style="margin-bottom:4px;">默认发件人</h3>
+      <p class="card-subtitle">未单独配置售前/售后发件信息时，使用以下默认值。</p>
+      <table class="form-table">
+        <tr><th>发件人名称</th><td><input type="text" value="lisun online bot"></td></tr>
+        <tr><th>发件人邮箱</th><td><input type="email" value="229850738@qq.com"></td></tr>
+        <tr><th>收件人 (To)</th><td><input type="email" value="229850738@qq.com"></td></tr>
+        <tr><th>抄送 (CC)</th><td><input type="text" placeholder="多个邮箱用逗号分隔"></td></tr>
+      </table>
+
+      <!-- 售前通知 -->
+      <div class="subsection" id="presaleSection">
+        <div class="subsection-header" onclick="toggleSubsection(this)">
+          <div class="subsection-header-left">
+            <span class="subsection-title">售前通知</span>
+            <span class="badge badge-blue">已自定义</span>
+          </div>
+          <svg class="icon toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+        </div>
+        <div class="subsection-body">
+          <p class="card-subtitle" style="margin:6px 0 10px;">留空的字段将自动使用上方默认发件人配置。</p>
+          <table class="form-table">
+            <tr><th>收件人</th><td><input type="email" value="peter@lisungroup.com" placeholder="留空则用默认收件人"></td></tr>
+            <tr><th>发件人名称</th><td><input type="text" placeholder="留空则用默认发件人名称"></td></tr>
+            <tr><th>发件人邮箱</th><td><input type="email" placeholder="留空则用默认发件人邮箱"></td></tr>
+            <tr><th>SMTP 用户名</th><td><input type="text" placeholder="留空则用默认 SMTP 用户名"></td></tr>
+            <tr><th>SMTP 密码</th><td><input type="password" placeholder="留空则用默认 SMTP 密码"></td></tr>
+          </table>
+        </div>
+      </div>
+
+      <!-- 售后通知 -->
+      <div class="subsection" id="aftersaleSection">
+        <div class="subsection-header" onclick="toggleSubsection(this)">
+          <div class="subsection-header-left">
+            <span class="subsection-title">售后通知</span>
+            <span class="badge badge-gray">使用默认</span>
+          </div>
+          <svg class="icon toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+        </div>
+        <div class="subsection-body">
+          <p class="card-subtitle" style="margin:6px 0 10px;">留空的字段将自动使用上方默认发件人配置。</p>
+          <table class="form-table">
+            <tr><th>收件人</th><td><input type="email" placeholder="留空则用默认收件人"></td></tr>
+            <tr><th>发件人名称</th><td><input type="text" placeholder="留空则用默认发件人名称"></td></tr>
+            <tr><th>发件人邮箱</th><td><input type="email" placeholder="留空则用默认发件人邮箱"></td></tr>
+            <tr><th>SMTP 用户名</th><td><input type="text" placeholder="留空则用默认 SMTP 用户名"></td></tr>
+            <tr><th>SMTP 密码</th><td><input type="password" placeholder="留空则用默认 SMTP 密码"></td></tr>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 class="card-title" style="margin-bottom:8px;">SMTP 服务器 (可选)</h3>
+      <p class="card-subtitle">配置外部 SMTP 服务器来发送线索通知邮件。留空则使用 WordPress 默认邮件服务。</p>
+      <div class="smtp-presets">
+        <strong>常用 SMTP 配置速查</strong><br>
+        QQ邮箱 smtp.qq.com:465 SSL &nbsp;·&nbsp; 163邮箱 smtp.163.com:465 SSL &nbsp;·&nbsp; Gmail smtp.gmail.com:587 TLS<br>
+        Outlook smtp.office365.com:587 TLS &nbsp;·&nbsp; 腾讯企业邮箱 smtp.exmail.qq.com:465 SSL<br>
+        阿里企业邮箱 smtp.qiye.aliyun.com:465 SSL &nbsp;·&nbsp; Zoho smtp.zoho.com:587 TLS<br>
+        <strong>密码请填写授权码/应用专用密码，不是邮箱登录密码！</strong>
+      </div>
+      <table class="form-table">
+        <tr><th>SMTP 主机</th><td><input type="text" value="smtp.qq.com" placeholder="smtp.qq.com"><p class="description">例如 smtp.qq.com, smtp.gmail.com, smtp.office365.com</p></td></tr>
+        <tr><th>SMTP 端口</th><td><input type="number" class="small" value="465"><p class="description">通常 465 (SSL) 或 587 (TLS)</p></td></tr>
+        <tr>
+          <th>加密方式</th>
+          <td>
+            <select><option>SSL</option><option>TLS</option><option>无</option></select>
+            <p class="description">SSL 对应端口 465；TLS 对应端口 587</p>
+          </td>
+        </tr>
+        <tr><th>SMTP 用户名</th><td><input type="text" value="root"><p class="description">通常就是你的完整邮箱地址</p></td></tr>
+        <tr><th>SMTP 密码</th><td><input type="password" placeholder="授权码/应用专用密码"><p class="description">请填写授权码/应用专用密码，不是邮箱登录密码</p></td></tr>
+        <tr><th>测试收件邮箱</th><td><input type="email" placeholder="点击发送测试邮件时使用"><p class="description">点击下方"发送测试邮件"时，测试邮件将发送到此地址</p></td></tr>
+      </table>
+      <div style="margin-top:12px;">
+        <button class="button button-secondary">发送测试邮件</button>
+      </div>
+    </div>
+
+    <div class="save-bar">
+      <button class="button">保存更改</button>
+    </div>
+  </div>
+
+  <!-- ==================== 表单与嵌入 ==================== -->
+  <div class="tab-panel" id="tab-forms">
+    <div class="card">
+      <h3 class="card-title" style="margin-bottom:8px;">WPForms 替代表单</h3>
+      <p class="card-subtitle">配置插件如何接管 WPForms 表单。插件会读取 WPForms 表单配置动态生成匹配的 HTML，替换原短代码输出。</p>
+      <table class="form-table">
+        <tr>
+          <th>WPForms 表单 ID</th>
+          <td>
+            <input type="number" class="small" value="9600">
+            <p class="description">要替换的 WPForms 表单 ID，默认 9600。设为 0 或留空则使用默认值。WPForms 停用时自动使用内置兜底表单。</p>
+          </td>
+        </tr>
+      </table>
+
+      <div class="mapped-fields">
+        <div class="mapped-fields-title">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6L9 17l-5-5"/></svg>
+          已从 WPForms #9600 读取到字段
+          <span class="badge badge-green" style="margin-left:auto;">映射成功</span>
+        </div>
+        <div class="mapped-field-chips">
+          <span class="field-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg>contact_name <span class="req">必填</span></span>
+          <span class="field-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg>company_name <span class="req">必填</span></span>
+          <span class="field-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg>email <span class="req">必填</span></span>
+          <span class="field-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg>phone</span>
+          <span class="field-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg>quantity</span>
+          <span class="field-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg>requirements</span>
+        </div>
+        <p class="description" style="margin-top:8px;">字段随 WPForms 表单结构自动同步，无需在此手动配置。如需增删字段，请前往 WPForms 编辑该表单。</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 class="card-title" style="margin-bottom:12px;">嵌入设置</h3>
+      <table class="form-table">
+        <tr>
+          <th>自动嵌入所有页面</th>
+          <td><label><input type="checkbox" checked> 启用后聊天挂件将自动出现在所有页面</label></td>
+        </tr>
+        <tr>
+          <th>排除页面 ID<br><span style="font-size:11px;color:#646970;">(逗号分隔)</span></th>
+          <td>
+            <input type="text" class="medium" placeholder="例如: 12,34,56">
+            <p class="description">指定不显示聊天挂件的页面 ID，多个用逗号分隔。</p>
+          </td>
+        </tr>
+      </table>
+    </div>
+
+    <div class="save-bar">
+      <button class="button">保存更改</button>
+    </div>
+  </div>
+
+</div>
+
+<script>
+  // Tab switching
+  document.querySelectorAll('.nav-tab').forEach(tab => {
+    tab.addEventListener('click', function(e) {
+      e.preventDefault();
+      document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('nav-tab-active'));
+      this.classList.add('nav-tab-active');
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+      document.getElementById('tab-' + this.dataset.tab).classList.add('active');
+    });
+  });
+
+  // Provider accordion (ignore clicks on drag handle / switch, already stopped there)
+  function toggleProvider(e, header) {
+    const item = header.closest('.provider-item');
+    item.classList.toggle('open');
+  }
+
+  // Notification subsection accordion
+  function toggleSubsection(header) {
+    const section = header.closest('.subsection');
+    section.classList.toggle('open');
+  }
+
+  // Advanced options toggle
+  function toggleAdvanced(btn) {
+    const panel = btn.nextElementSibling;
+    panel.classList.toggle('open');
+    btn.classList.toggle('open');
+  }
+
+  // ============ Drag & drop reorder for provider list (failover order) ============
+  const providerList = document.getElementById('providerList');
+  let dragEl = null;
+
+  providerList.querySelectorAll('.provider-item').forEach(item => {
+    item.addEventListener('dragstart', (e) => {
+      dragEl = item;
+      item.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+    });
+    item.addEventListener('dragend', () => {
+      item.classList.remove('dragging');
+      providerList.querySelectorAll('.provider-item').forEach(i => i.classList.remove('drag-over'));
+      renumberProviders();
+    });
+    item.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      if (item === dragEl) return;
+      item.classList.add('drag-over');
+    });
+    item.addEventListener('dragleave', () => {
+      item.classList.remove('drag-over');
+    });
+    item.addEventListener('drop', (e) => {
+      e.preventDefault();
+      item.classList.remove('drag-over');
+      if (item === dragEl) return;
+      const items = Array.from(providerList.children);
+      const dragIdx = items.indexOf(dragEl);
+      const dropIdx = items.indexOf(item);
+      if (dragIdx < dropIdx) {
+        item.after(dragEl);
+      } else {
+        item.before(dragEl);
+      }
+      renumberProviders();
+    });
+  });
+
+  function renumberProviders() {
+    const items = Array.from(providerList.querySelectorAll('.provider-item'));
+    // enabled providers first (their relative order preserved), disabled ones pushed to bottom
+    const enabled = items.filter(i => i.dataset.enabled === 'true');
+    const disabled = items.filter(i => i.dataset.enabled === 'false');
+    [...enabled, ...disabled].forEach(i => providerList.appendChild(i));
+
+    let n = 1;
+    providerList.querySelectorAll('.provider-item').forEach((item, idx) => {
+      const badge = item.querySelector('.order-badge');
+      badge.textContent = idx + 1;
+      const roleEl = item.querySelector('.provider-role');
+      const isEnabled = item.dataset.enabled === 'true';
+      if (!isEnabled) {
+        roleEl.textContent = '未启用，不参与 failover';
+      } else if (idx === 0) {
+        roleEl.textContent = '主用引擎';
+      } else {
+        roleEl.textContent = '备用引擎 #' + idx;
+      }
+    });
+  }
+
+  // Toggle enabled/disabled via switch, sync data-enabled + auto push disabled to bottom
+  providerList.querySelectorAll('.switch input').forEach(sw => {
+    sw.addEventListener('change', function() {
+      const item = this.closest('.provider-item');
+      item.dataset.enabled = this.checked ? 'true' : 'false';
+      item.classList.toggle('disabled-provider', !this.checked);
+      const statusBadge = item.querySelector('.provider-header-right .badge');
+      if (this.checked) {
+        statusBadge.textContent = '已启用';
+        statusBadge.className = 'badge badge-green';
+      } else {
+        statusBadge.textContent = '已禁用';
+        statusBadge.className = 'badge badge-gray';
+      }
+      renumberProviders();
+    });
+  });
+
+  renumberProviders();
+</script>
+
+</body>
+</html>

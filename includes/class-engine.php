@@ -1,0 +1,504 @@
+<?php
+class LISUN_Online_Chat_Engine {
+    private static $products = [];
+    private static $product_index = [];
+    private static $loaded = false;
+
+    /** @var array Conversation history snapshot, set by generate_response() for use by build_system_prompt() */
+    private static $current_history = [];
+    /** @var array Profile snapshot, set by generate_response() for use by stage analyzer */
+    private static $current_profile = [];
+
+    public static function init() {
+        // Lazy-load: products are loaded on-demand via load_products(), not on every init
+    }
+
+    public static function load_products() {
+        if (self::$loaded) return;
+
+        // Try transient cache first (5 min TTL) — avoids file I/O + JSON parse on every chat request
+        $cache = get_transient('lisun_products_cache');
+        if ($cache && is_array($cache) && isset($cache['products'], $cache['index'])) {
+            self::$products = $cache['products'];
+            self::$product_index = $cache['index'];
+            self::$loaded = true;
+            return;
+        }
+
+        $path = LISUN_ONLINE_CHAT_DIR . 'data/products.json';
+        if (!file_exists($path)) return;
+        $data = json_decode(file_get_contents($path), true);
+        if (!$data || !is_array($data)) return;
+        self::$products = $data;
+        self::$loaded = true;
+        foreach ($data as $i => $p) {
+            $code = strtoupper(trim($p['code'] ?? ''));
+            if ($code && !isset(self::$product_index[$code])) {
+                self::$product_index[$code] = $i;
+            }
+        }
+
+        // Cache for 5 minutes
+        set_transient('lisun_products_cache', [
+            'products' => self::$products,
+            'index'    => self::$product_index,
+        ], 300);
+    }
+
+    public static function get_product_count() {
+        self::load_products();
+        return count(self::$products);
+    }
+
+    public static function search_products($query, $top_k = 5) {
+        self::load_products();
+        $top_k = (int) get_option('lisun_online_search_top_k', 5);
+        if (empty(self::$products)) return [];
+        $query_lower = strtolower($query);
+        $query_tokens = self::remove_stopwords(self::tokenize($query_lower));
+        // Normalize separators so "photo 200" matches model code "PHOTO-200"
+        $query_norm = preg_replace('/[^a-z0-9]+/', '', $query_lower);
+        $code_matches = [];
+        foreach (self::$product_index as $code => $idx) {
+            $code_norm = preg_replace('/[^a-z0-9]+/', '', strtolower($code));
+            if ($code_norm !== '' && strpos($query_norm, $code_norm) !== false) {
+                $code_matches[] = ['idx' => $idx, 'score' => 1.0];
+            }
+        }
+        if (count($code_matches) >= 2) {
+            $results = [];
+            foreach (array_slice($code_matches, 0, $top_k) as $m) {
+                $results[] = self::$products[$m['idx']] + ['score' => 1.0];
+            }
+            return $results;
+        }
+        // IDF weighting: rare, specific terms (e.g. "ppfd") must outweigh
+        // generic terms (e.g. "tester") that show up in dozens of products.
+        // Otherwise "ppfd tester" returns a wall of generic "… Tester" products
+        // (all tied at 0.5) and buries the actual PPFD meters.
+        $idf = self::compute_idf($query_tokens);
+        $idf_sum = array_sum($idf);
+
+        $scored = [];
+        foreach (self::$products as $i => $product) {
+            // Two distinct search surfaces: the product's identity (name + model
+            // code) is a strong match; the description body (searchText) is a weak
+            // match scaled by how often the term appears. A name hit always beats a
+            // body hit, so "the word IS the product" outranks "the word is mentioned
+            // in passing" (e.g. a ballast that references a spectroradiometer).
+            $name_tokens = self::tokenize(strtolower(($product['nameEn'] ?? '') . ' ' . ($product['code'] ?? '')));
+            $body_tokens = self::tokenize(strtolower($product['searchText'] ?? ''));
+
+            if (empty($query_tokens)) {
+                $score = 0;
+            } else {
+                $weight = 0.0;
+                foreach ($query_tokens as $qt) {
+                    $strength = 0.0;
+
+                    foreach ($name_tokens as $pt) {
+                        if ($pt === $qt)            { $strength = 1.0;  break; }
+                        if (strpos($pt, $qt) === 0) { $strength = 0.85; break; }
+                    }
+
+                    if ($strength === 0.0) {
+                        $count = 0.0;
+                        foreach ($body_tokens as $pt) {
+                            if ($pt === $qt)                { $count += 1.0; }
+                            elseif (strpos($pt, $qt) === 0) { $count += 0.6; }
+                        }
+                        if ($count > 0) {
+                            // presence + mild frequency credit, capped below a name match
+                            $strength = min(0.6 + 0.05 * $count, 0.85);
+                        }
+                    }
+
+                    $weight += $strength * $idf[$qt];
+                }
+                $score = $idf_sum > 0 ? $weight / $idf_sum : 0;
+            }
+            if ($score > 0.35) $scored[] = ['idx' => $i, 'score' => $score];
+        }
+        usort($scored, function($a, $b) { return $b['score'] <=> $a['score']; });
+        $results = []; $seen = [];
+        foreach ($code_matches as $m) { $results[] = self::$products[$m['idx']] + ['score' => 1.0]; $seen[] = $m['idx']; }
+        foreach ($scored as $s) {
+            if (in_array($s['idx'], $seen)) continue;
+            $results[] = self::$products[$s['idx']] + ['score' => $s['score']];
+            $seen[] = $s['idx'];
+            if (count($results) >= $top_k) break;
+        }
+        return array_slice($results, 0, $top_k);
+    }
+
+    /**
+     * Inverse-document-frequency weights for query tokens across the product
+     * catalog. Rare, specific terms ("ppfd") get a high weight; generic terms
+     * ("tester", "meter") get a low weight, so a product matching the specific
+     * term outranks one matching only the generic term.
+     *
+     * @param array $query_tokens
+     * @return array token => idf weight
+     */
+    private static function compute_idf(array $query_tokens) {
+        $query_tokens = array_values(array_unique($query_tokens));
+        $N = count(self::$products);
+        $df = array_fill_keys($query_tokens, 0);
+
+        foreach (self::$products as $product) {
+            $search_text = strtolower(($product['searchText'] ?? $product['nameEn'] ?? '') . ' ' . ($product['code'] ?? ''));
+            $unique_tokens = array_flip(self::tokenize($search_text));
+            foreach ($query_tokens as $qt) {
+                if (isset($unique_tokens[$qt])) $df[$qt]++;
+            }
+        }
+
+        $idf = [];
+        foreach ($query_tokens as $qt) {
+            $idf[$qt] = $df[$qt] > 0
+                ? log(($N + 1) / ($df[$qt] + 1)) + 1.0
+                : 1.0;
+        }
+        return $idf;
+    }
+
+    private static function tokenize($text) {
+        $raw = preg_split('/[^a-z0-9]+/', $text);
+        return array_values(array_filter($raw, function($t) { return strlen($t) >= 3; }));
+    }
+
+    /**
+     * Drop English stopwords from a query's token list so filler words like
+     * "need"/"want"/"i" don't pollute product matching.
+     */
+    public static function remove_stopwords(array $words) {
+        static $stopwords = [
+            'i','me','my','we','us','our','you','your','he','she','it','they','them',
+            'a','an','the','and','or','but','for','with','about','from','into','onto',
+            'of','to','in','on','at','by','is','are','was','were','be','been','being',
+            'do','does','did','have','has','had','can','could','would','should','may',
+            'might','will','shall','need','needs','want','wants','please','help',
+            'what','how','why','when','where','which','who','whom','this','that',
+            'these','those','get','give','send','tell','show','know','let','make',
+            'there','here','am','so','just','also','very','more','most','some','any','all',
+            'ok','okay','thanks','thank','hello','hi','hey',
+        ];
+        $sw = array_flip($stopwords);
+        return array_values(array_filter($words, function($w) use ($sw) {
+            return !isset($sw[strtolower($w)]);
+        }));
+    }
+
+    public static function is_profile_response($message) {
+        $patterns = [
+            '/my\s+name\s+is/i', '/this\s+is\s+[A-Z]/i', '/company\s+(?:is|name)\s/i',
+            '/I\s+(?:am|work)\s+(?:from|at|for)\s/i', '/email\s+(?:is|:)\s/i',
+            '/phone\s+(?:is|:)\s/i', '/you\s+can\s+(?:reach|contact|email|call)\s+me/i',
+            '/I\'?m\s+(?:looking\s+)?for\s+(?:a\s+)?(?:price|quote|quotation|cost)/i',
+            '/can\s+you\s+(?:send|give|provide|offer)\s+(?:me\s+)?(?:a\s+)?(?:price|quote)/i',
+            '/how\s+much\s+(?:does|is|are|would)/i',
+        ];
+        foreach ($patterns as $pat) { if (preg_match($pat, $message)) return true; }
+        return false;
+    }
+
+    /**
+     * Check if a message is too generic/trivial to warrant RAG search.
+     * Messages like "hi", "yes", "ok", "Pre-sales Inquiry" etc.
+     * trigger useless searches and pollute the system prompt.
+     *
+     * Context-dependent queries like "more info" are NOT blocked here —
+     * they're only trivial when there's no prior conversation substance.
+     */
+    public static function is_trivial_query($message, $history = []) {
+        $msg = trim($message);
+
+        // Very short messages (≤3 chars with no context)
+        if (mb_strlen($msg) <= 3) {
+            // Allow if history has substance (products/standards discussed)
+            if (!empty($history) && self::history_has_substance($history)) return false;
+            return true;
+        }
+
+        // Greetings / acknowledgments — always trivial
+        $always_trivial = [
+            '/^(hi|hello|hey|good\s*(morning|afternoon|evening)|how\s*are\s*you|welcome)\b/i',
+            '/^(yes|no|ok|okay|yep|nope|thanks|thank\s*you|bye|goodbye)\b/i',
+            '/^(pre[\s-]*sale|after[\s-]*sale|pre[\s-]*sales|after[\s-]*sales)\s*(inquiry|support|help|question)?$/i',
+            '/^(what\s*is\s*this|who\s*are\s*you|what\s*do\s*you\s*do)\b/i',
+        ];
+        foreach ($always_trivial as $pat) {
+            if (preg_match($pat, $msg)) return true;
+        }
+
+        // Context-dependent: "more info", "tell me more" etc.
+        // Only skip RAG if history has no substance
+        $context_dependent = [
+            '/^(i\s*need\s*more\s*info|i\s*want\s*more\s*info|tell\s*me\s*more|more\s*details|more\s*info|details\s*please)\b/i',
+            '/^(what\s*else|anything\s*else|could\s*you\s*tell|can\s*you\s*tell)\b/i',
+        ];
+        foreach ($context_dependent as $pat) {
+            if (preg_match($pat, $msg)) {
+                if (!empty($history) && self::history_has_substance($history)) return false;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Check if conversation history contains meaningful technical content
+     * (product models, standards, or technical terms) that would make
+     * context-dependent queries like "more info" worth searching.
+     */
+    private static function history_has_substance($history) {
+        $substance_patterns = [
+            '/\b(MNTC|LSG|LSM|GDJS|LPCE|LSP|CHT|GDW|JL|PFS|ESD|UV)[-\s]?\w+/i',  // Product models
+            '/\b(IEC|UL|EN|GB|BS|ISO|IEEE)\s*\d+/i',                                // Standards
+            '/\b(touch current|insulation|ground|earth|leakage|withstand|hipot|safety test|lightning|surge|EMC|harmonics|flicker|luminaire|LED|ballast|driver|photometric|goniophotometer|integrating sphere|spectroradiometer|temperature|thermal|waterproof|aging|humidity)\b/i',
+            '/\b(price|quote|quotation|cost|datasheet|specification|catalog|brochure|manual)\b/i',
+        ];
+
+        $combined = '';
+        foreach ($history as $h) {
+            $combined .= ($h['content'] ?? '') . ' ';
+        }
+
+        foreach ($substance_patterns as $pat) {
+            if (preg_match($pat, $combined)) return true;
+        }
+        return false;
+    }
+
+    public static function generate_response($query, $history, $profile_context, $consult_type = '', $images = [], $documents = [], $profile = [], $stage_result = null) {
+        // Store for use by build_system_prompt() → stage analyzer
+        self::$current_history = $history;
+        self::$current_profile = $profile;
+
+        $is_profile = self::is_profile_response($query);
+        $is_trivial = self::is_trivial_query($query, $history);
+        $use_rag = !$is_profile && !$is_trivial;
+        $sources = []; $context = '';
+
+        // RAG: search knowledge base + products (skip for trivial/profile queries)
+        if ($use_rag) {
+            $rag_results = LISUN_Online_Chat_RAG::search($query);
+            if (!empty($rag_results) && $rag_results[0]['score'] >= 0.35) {
+                $context = LISUN_Online_Chat_RAG::build_context($rag_results);
+                // Map RAG results to sources for API response
+                $sources = [];
+                foreach ($rag_results as $r) {
+                    $title = $r['source_title'] ?? '';
+                    // Pre-extract model code for later source filtering
+                    $code = '';
+                    if (preg_match('/\b([A-Z]{2,6}[- ]?\w[\w-]*\d\w*)\b/', $title, $m)) {
+                        $code = $m[1];
+                    }
+                    $sources[] = [
+                        'nameEn'       => $title,
+                        'code'         => $code,
+                        'categoryName' => $r['source_type'] ?? '',
+                        'score'        => $r['score'] ?? 0,
+                        'url'          => $r['source_url'] ?? '',
+                    ];
+                }
+            } else {
+                // Fallback: product-only search from products.json
+                $sources = self::search_products($query);
+                if (!empty($sources) && $sources[0]['score'] >= 0.4) {
+                    $ctx_parts = [];
+                    foreach ($sources as $s) {
+                        $ctx_parts[] = "<product>\nModel: {$s['code']}\nName: {$s['nameEn']}\nCategory: {$s['categoryName']}\nDescription: {$s['descriptionCn']}\n</product>";
+                    }
+                    $context = "<context>\n" . implode("\n", $ctx_parts) . "\n</context>\n\n";
+                }
+            }
+        }
+
+        // ★ Image embedding search: when user uploads a product image,
+        // use vision to describe it and find matching products from our catalog
+        if (!empty($images)) {
+            $img_embed_result = LISUN_Online_Chat_Image_Embedding::match_user_image($images[0], 3);
+            if (!empty($img_embed_result['matches'])) {
+                $img_matches = $img_embed_result['matches'];
+                $img_ctx_parts = [];
+                $img_sources = [];
+                foreach ($img_matches as $m) {
+                    $img_ctx_parts[] = "<product image_match=\"{$m['score']}\">\n"
+                        . "Model: {$m['code']}\n"
+                        . "Name: " . ($m['nameEn'] ?? $m['name'] ?? '') . "\n"
+                        . "Category: " . ($m['categoryName'] ?? '') . "\n"
+                        . "Description: " . ($m['descriptionCn'] ?? '') . "\n"
+                        . "</product>";
+                    $img_sources[] = [
+                        'nameEn'       => $m['nameEn'] ?? $m['name'] ?? '',
+                        'code'         => $m['code'],
+                        'categoryName' => $m['categoryName'] ?? '',
+                        'score'        => $m['score'],
+                        'url'          => $m['image_url'] ?? '',
+                    ];
+                }
+
+                // Prepend image-matched products to context (higher priority than text RAG)
+                $img_context = "<context type=\"image_match\">\n"
+                    . "<!-- The following products matched the uploaded image. Use these as primary reference. -->\n"
+                    . implode("\n", $img_ctx_parts) . "\n"
+                    . "</context>\n\n";
+                $context = $img_context . $context;
+
+                // Prepend image-matched sources (shown to admin in lead email)
+                $sources = array_merge($img_sources, $sources);
+                error_log('[lisun online chat] Image embedding: matched ' . count($img_matches) . ' products from user image');
+            }
+        }
+
+        // Document context: extracted text from uploaded documents (highest priority)
+        if (!empty($documents)) {
+            $doc_parts = [];
+            foreach ($documents as $doc) {
+                $filename = $doc['filename'] ?? 'document';
+                $text = $doc['text'] ?? '';
+                $mime = $doc['mime'] ?? '';
+                if (!empty(trim($text))) {
+                    $doc_parts[] = "<document filename=\"" . esc_attr($filename) . "\" mime=\"" . esc_attr($mime) . "\">\n{$text}\n</document>";
+                }
+            }
+            if (!empty($doc_parts)) {
+                $document_context = "<context type=\"documents\">\n"
+                    . "<!-- CRITICAL: The user uploaded the following document(s). "
+                    . "READ the document contents carefully. "
+                    . "If it is a purchase order, RFQ, spec sheet, or technical document, "
+                    . "extract ALL line items, model numbers, quantities, parameters, and requirements. "
+                    . "Respond to what the document ACTUALLY contains — do NOT give generic templates "
+                    . "or ask the user to repeat information that is clearly in the document. "
+                    . "If the text appears garbled or incomplete, tell the user the document "
+                    . "could not be fully read and ask them to describe key requirements directly. -->\n"
+                    . implode("\n\n", $doc_parts) . "\n"
+                    . "</context>\n\n";
+                // Prepend document context (highest priority — above image matches and RAG)
+                $context = $document_context . $context;
+                error_log('[lisun online chat] Document context built from ' . count($doc_parts) . ' document(s)');
+            }
+        }
+
+        // Build system prompt (includes product context + profile context)
+        $system_prompt = self::build_system_prompt($context, $profile_context, $is_profile, $consult_type);
+
+        // ★ Inject stage-aware instruction (three-stage state machine + follow-up quota)
+        if ($stage_result && is_array($stage_result) && !empty($stage_result['stage'])) {
+            $stage_instruction = LISUN_Online_Chat_Stage_Analyzer::build_stage_instruction($stage_result, $consult_type);
+            if (!empty($stage_instruction)) {
+                $system_prompt .= "\n\n" . $stage_instruction;
+            }
+        }
+
+        // Build messages history (without system — each provider handles that separately)
+        $messages = [];
+        $recent = array_slice($history, -20);
+        foreach ($recent as $msg) {
+            $messages[] = [
+                'role'    => $msg['role'] === 'assistant' ? 'assistant' : 'user',
+                'content' => $msg['content'],
+            ];
+        }
+        $messages[] = ['role' => 'user', 'content' => $query];
+
+        // Multi-provider failover
+        $failover = new LISUN_Online_Chat_LLM_Failover();
+
+        if (!$failover->has_providers()) {
+            return [
+                'response' => 'Service not configured. Contact Sales@Lisungroup.com.',
+                'source'   => 'fallback',
+                'sources'  => [],
+            ];
+        }
+
+        $result = $failover->generate($system_prompt, $messages, $images);
+
+        if ($result === null) {
+            // All providers failed
+            return [
+                'response' => 'Service temporarily unavailable. Contact Sales@Lisungroup.com.',
+                'source'   => 'fallback',
+                'sources'  => [],
+            ];
+        }
+
+        return [
+            'response' => $result['response'],
+            'source'   => $result['source'],
+            'sources'  => array_map(function($s) {
+                return [
+                    'code'         => $s['code'] ?? '',
+                    'nameEn'       => $s['nameEn'] ?? '',
+                    'nameCn'       => $s['nameCn'] ?? '',
+                    'categoryName' => $s['categoryName'] ?? '',
+                    'score'        => $s['score'] ?? 0,
+                    'url'          => $s['url'] ?? '',
+                ];
+            }, $sources),
+        ];
+    }
+
+    private static function build_system_prompt($context, $profile_context, $is_profile, $consult_type = '') {
+        $prompt = self::get_system_prompt($consult_type);
+        if ($context) $prompt .= "\n\nReference data (use for accuracy, but do NOT cite sources in your reply):\n{$context}";
+        if ($profile_context) $prompt .= "\n\n{$profile_context}\nDo NOT re-ask for collected info.";
+        if ($is_profile) $prompt .= "\n\nUser is sharing contact info. Acknowledge warmly.";
+        else $prompt .= "\n\nRedirect pricing questions to contact details. Never disclose prices.";
+        return $prompt;
+    }
+
+    /**
+     * Get the appropriate system prompt based on consultation type.
+     *
+     * @param string $consult_type 'pre_sale', 'after_sale', or empty (reception/default)
+     * @return string
+     */
+    private static function get_system_prompt($consult_type = '') {
+        if ($consult_type === 'pre_sale') {
+            $prompt = get_option('lisun_online_system_prompt_presale', '');
+            if (empty($prompt)) $prompt = lisun_online_chat_default_prompt_presale();
+            return self::replace_agent_placeholders($prompt, 'pre_sale');
+        }
+        if ($consult_type === 'after_sale') {
+            $prompt = get_option('lisun_online_system_prompt_aftersale', '');
+            if (empty($prompt)) $prompt = lisun_online_chat_default_prompt_aftersale();
+            return self::replace_agent_placeholders($prompt, 'after_sale');
+        }
+        // Default / fallback: use pre-sale persona
+        $prompt = get_option('lisun_online_system_prompt_presale', '');
+        if (empty($prompt)) $prompt = lisun_online_chat_default_prompt_presale();
+        return self::replace_agent_placeholders($prompt, 'pre_sale');
+    }
+
+    /**
+     * Replace {agent_name} and {agent_title} placeholders in system prompt
+     * with configured values from Settings.
+     *
+     * @param string $prompt
+     * @param string $type 'pre_sale' or 'after_sale'
+     * @return string
+     */
+    private static function replace_agent_placeholders($prompt, $type) {
+        // Replace type-specific placeholders ({agent_name}, {agent_title})
+        $name  = get_option("lisun_online_{$type}_agent_name", '');
+        $title = get_option("lisun_online_{$type}_agent_title", '');
+        if ($name)  $prompt = str_replace('{agent_name}', $name, $prompt);
+        if ($title) $prompt = str_replace('{agent_title}', $title, $prompt);
+
+        // Replace all-agent placeholders (used in reception/general prompt)
+        $presale_name  = get_option('lisun_online_presale_agent_name', 'Sam');
+        $presale_title = get_option('lisun_online_presale_agent_title', 'Sales Supervisor');
+        $aftersale_name  = get_option('lisun_online_aftersale_agent_name', 'Jacky');
+        $aftersale_title = get_option('lisun_online_aftersale_agent_title', 'Service Support Engineer');
+        $prompt = str_replace('{presale_agent}', $presale_name, $prompt);
+        $prompt = str_replace('{presale_title}', $presale_title, $prompt);
+        $prompt = str_replace('{aftersale_agent}', $aftersale_name, $prompt);
+        $prompt = str_replace('{aftersale_title}', $aftersale_title, $prompt);
+
+        return $prompt;
+    }
+}

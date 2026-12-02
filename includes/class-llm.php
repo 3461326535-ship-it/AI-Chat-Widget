@@ -1,0 +1,514 @@
+<?php
+/**
+ * Multi-LLM Provider System with Automatic Failover
+ *
+ * Supports: DeepSeek, OpenAI (ChatGPT), Anthropic (Claude),
+ *           Google Gemini, xAI (Grok)
+ *
+ * When one provider fails, the failover manager automatically
+ * tries the next enabled provider in the configured priority order.
+ *
+ * @package LISUN_Online_Chat
+ */
+
+/* ══════════════════════════════════════════════════════════════
+   Abstract Base Provider
+   ══════════════════════════════════════════════════════════════ */
+
+abstract class LISUN_Online_Chat_LLM_Provider {
+
+    abstract public function get_id();
+    abstract public function get_name();
+    abstract public function get_option_prefix();
+    abstract public function get_default_model();
+    abstract public function get_default_max_tokens();
+
+    public function is_enabled() {
+        $explicit = get_option($this->get_option_prefix() . '_enabled', '');
+        // Only enabled when explicitly saved as '1'
+        // Empty or '0' means disabled
+        return $explicit === '1';
+    }
+
+    public function has_credentials() {
+        return !empty($this->get_api_key());
+    }
+
+    public function supports_vision() { return false; }
+
+    public function fetch_images($image_urls) {
+        $images = [];
+        $upload_dir = wp_upload_dir();
+        foreach ($image_urls as $url) {
+            if (strpos($url, 'data:') === 0) {
+                if (preg_match('/^data:(image\/\w+);base64,(.+)$/', $url, $m)) {
+                    $images[] = ['url' => $url, 'data' => $m[2], 'mime' => $m[1]];
+                }
+                continue;
+            }
+            // Convert URL to local path: strip domain, keep /wp-content/... path
+            $parsed = parse_url($url);
+            $url_path = $parsed['path'] ?? '';
+            $local_path = ABSPATH . ltrim($url_path, '/');  // e.g. /www/wwwroot/.../wp-content/uploads/...
+            $body = false;
+            if (file_exists($local_path)) {
+                $body = file_get_contents($local_path);
+            } else {
+                error_log('[lisun online chat] fetch_images: local file not found at ' . $local_path . ' for URL ' . $url);
+                // Fallback: HTTP download
+                $resp = wp_remote_get($url, ['timeout' => 20, 'sslverify' => false]);
+                if (is_wp_error($resp)) { error_log('[lisun online chat] fetch_images HTTP failed: ' . $resp->get_error_message()); continue; }
+                $body = wp_remote_retrieve_body($resp);
+            }
+            if (empty($body)) { error_log('[lisun online chat] fetch_images: empty body for ' . $url); continue; }
+            $ext = strtolower(pathinfo(parse_url($url, PHP_URL_PATH), PATHINFO_EXTENSION));
+            $mime_map = ['jpg'=>'image/jpeg','jpeg'=>'image/jpeg','png'=>'image/png','gif'=>'image/gif','webp'=>'image/webp'];
+            $mime = $mime_map[$ext] ?? 'image/jpeg';
+            $images[] = ['url' => $url, 'data' => base64_encode($body), 'mime' => $mime];
+        }
+        return $images;
+    }
+
+    public function get_api_key() {
+        return get_option($this->get_option_prefix() . '_api_key', '');
+    }
+
+    public function get_model() {
+        return get_option($this->get_option_prefix() . '_model', $this->get_default_model());
+    }
+
+    public function get_temperature() {
+        return (float) get_option($this->get_option_prefix() . '_temperature', 0.3);
+    }
+
+    public function get_max_tokens() {
+        return (int) get_option($this->get_option_prefix() . '_max_tokens', $this->get_default_max_tokens());
+    }
+
+    /**
+     * Call the LLM API and return the response text.
+     *
+     * @param string $system_prompt The system instruction
+     * @param array  $messages      Array of ['role' => 'user'|'assistant', 'content' => string]
+     * @return string|null Response text, or null on failure
+     */
+    abstract public function call_api($system_prompt, $messages);
+
+    /**
+     * Normalize conversation history to standard format.
+     *
+     * @param array $messages Raw messages from session storage
+     * @return array Array of ['role' => 'user'|'assistant', 'content' => string]
+     */
+    protected function format_history($messages) {
+        $out = [];
+        foreach ($messages as $msg) {
+            $role = ($msg['role'] === 'assistant') ? 'assistant' : 'user';
+            $out[] = [
+                'role'    => $role,
+                'content' => $msg['content'],
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * Build the messages array for the API (without system prompt).
+     *
+     * @param array $history  Already formatted by format_history()
+     * @param string $query   The current user message
+     * @return array
+     */
+    protected function build_messages($history, $query) {
+        $messages = [];
+        foreach ($history as $msg) {
+            $messages[] = ['role' => $msg['role'], 'content' => $msg['content']];
+        }
+        $messages[] = ['role' => 'user', 'content' => $query];
+        return $messages;
+    }
+}
+
+
+/* ══════════════════════════════════════════════════════════════
+   DeepSeek Provider
+   ══════════════════════════════════════════════════════════════ */
+
+class LISUN_Online_Chat_DeepSeek_Provider extends LISUN_Online_Chat_LLM_Provider {
+
+    public function get_id()              { return 'deepseek'; }
+    public function get_name()            { return 'DeepSeek'; }
+    public function get_option_prefix()   { return 'lisun_online_deepseek'; }
+    public function get_default_model()   { return 'deepseek-chat'; }
+    public function get_default_max_tokens() { return 1536; }
+
+    public function call_api($system_prompt, $messages) {
+        return $this->_call_openai_compatible(
+            'https://api.deepseek.com/chat/completions',
+            $system_prompt,
+            $messages
+        );
+    }
+
+    /**
+     * Shared OpenAI-compatible API call used by DeepSeek, OpenAI, and Grok.
+     */
+    public function _call_openai_compatible($endpoint, $system_prompt, $messages, $images = [], $timeout = null) {
+        $all_messages = [['role' => 'system', 'content' => $system_prompt]];
+        foreach ($messages as $m) {
+            $all_messages[] = $m;
+        }
+
+        // Embed images in the last user message for vision models
+        if (!empty($images) && !empty($all_messages)) {
+            $last_idx = count($all_messages) - 1;
+            $last = $all_messages[$last_idx];
+            $fetched = $this->fetch_images($images);
+            if (!empty($fetched)) {
+                $parts = [['type' => 'text', 'text' => $last['content']]];
+                foreach ($fetched as $img) {
+                    $parts[] = [
+                        'type' => 'image_url',
+                        'image_url' => ['url' => 'data:' . $img['mime'] . ';base64,' . $img['data']]
+                    ];
+                }
+                $all_messages[$last_idx] = ['role' => $last['role'], 'content' => $parts];
+                error_log('[lisun online chat] Vision: embedded ' . count($fetched) . ' images for ' . $this->get_id());
+            }
+        }
+
+        $body = [
+            'model'       => $this->get_model(),
+            'messages'    => $all_messages,
+            'temperature' => $this->get_temperature(),
+            'max_tokens'  => $this->get_max_tokens(),
+        ];
+
+        // Vision requests with images are much slower — bump timeout to 120s
+        // Respect explicit timeout if provided, otherwise auto-detect
+        if ($timeout !== null) {
+            $timeout_val = $timeout;
+        } else {
+            $timeout_val = !empty($images) ? 120 : 45;
+        }
+
+        $response = wp_remote_post($endpoint, [
+            'timeout' => $timeout_val,
+            'headers' => [
+                'Content-Type'  => 'application/json',
+                'Authorization' => 'Bearer ' . $this->get_api_key(),
+            ],
+            'body' => json_encode($body),
+        ]);
+
+        return $this->_parse_openai_response($response);
+    }
+
+    protected function _parse_openai_response($response) {
+        if (is_wp_error($response)) {
+            error_log('[LISUN AI] Provider ' . $this->get_id() . ' WP_Error: ' . $response->get_error_message());
+            return null;
+        }
+
+        $status = wp_remote_retrieve_response_code($response);
+        $body = wp_remote_retrieve_body($response);
+        if ($status !== 200) {
+            error_log('[LISUN AI] Provider ' . $this->get_id() . ' HTTP ' . $status . ' body: ' . substr($body, 0, 300));
+            return null;
+        }
+
+        $body = json_decode(wp_remote_retrieve_body($response), true);
+        if (empty($body['choices'][0]['message']['content'])) {
+            error_log('[LISUN AI] Provider ' . $this->get_id() . ' empty response');
+            return null;
+        }
+
+        return trim($body['choices'][0]['message']['content']);
+    }
+}
+
+
+/* ══════════════════════════════════════════════════════════════
+   OpenAI Provider
+   ══════════════════════════════════════════════════════════════ */
+
+class LISUN_Online_Chat_OpenAI_Provider extends LISUN_Online_Chat_DeepSeek_Provider {
+    public function supports_vision() { return true; }
+
+    public function get_id()              { return 'openai'; }
+    public function get_name()            { return 'OpenAI (ChatGPT)'; }
+    public function get_option_prefix()   { return 'lisun_online_openai'; }
+    public function get_default_model()   { return 'gpt-4o-mini'; }
+    public function get_default_max_tokens() { return 1536; }
+
+    public function call_api($system_prompt, $messages, $images = []) {
+        return $this->_call_openai_compatible(
+            'https://api.openai.com/v1/chat/completions',
+            $system_prompt,
+            $messages
+        );
+    }
+}
+
+
+/* ══════════════════════════════════════════════════════════════
+   Anthropic (Claude) Provider
+   ══════════════════════════════════════════════════════════════ */
+
+class LISUN_Online_Chat_Anthropic_Provider extends LISUN_Online_Chat_LLM_Provider {
+
+    public function get_id()              { return 'anthropic'; }
+    public function get_name()            { return 'Anthropic (Claude)'; }
+    public function get_option_prefix()   { return 'lisun_online_anthropic'; }
+    public function get_default_model()   { return 'claude-sonnet-4-20250514'; }
+    public function get_default_max_tokens() { return 1536; }
+
+    public function call_api($system_prompt, $messages) {
+        // Anthropic: system is top-level, messages only contain user/assistant
+        $body = [
+            'model'      => $this->get_model(),
+            'system'     => $system_prompt,
+            'messages'   => $messages,
+            'max_tokens' => $this->get_max_tokens(),
+            'temperature' => $this->get_temperature(),
+        ];
+
+        $response = wp_remote_post('https://api.anthropic.com/v1/messages', [
+            'timeout' => 45,
+            'headers' => [
+                'Content-Type'       => 'application/json',
+                'x-api-key'          => $this->get_api_key(),
+                'anthropic-version'  => '2023-06-01',
+            ],
+            'body' => json_encode($body),
+        ]);
+
+        if (is_wp_error($response)) {
+            error_log('[LISUN AI] Provider anthropic WP_Error: ' . $response->get_error_message());
+            return null;
+        }
+
+        $status = wp_remote_retrieve_response_code($response);
+        if ($status !== 200) {
+            error_log('[LISUN AI] Provider anthropic HTTP ' . $status);
+            return null;
+        }
+
+        $body = json_decode(wp_remote_retrieve_body($response), true);
+        if (empty($body['content'][0]['text'])) {
+            error_log('[LISUN AI] Provider anthropic empty response');
+            return null;
+        }
+
+        return trim($body['content'][0]['text']);
+    }
+}
+
+
+/* ══════════════════════════════════════════════════════════════
+   Google Gemini Provider
+   ══════════════════════════════════════════════════════════════ */
+
+class LISUN_Online_Chat_Gemini_Provider extends LISUN_Online_Chat_LLM_Provider {
+
+    public function get_id()              { return 'gemini'; }
+    public function get_name()            { return 'Google Gemini'; }
+    public function get_option_prefix()   { return 'lisun_online_gemini'; }
+    public function get_default_model()   { return 'gemini-2.0-flash'; }
+    public function get_default_max_tokens() { return 1536; }
+
+    public function call_api($system_prompt, $messages) {
+        $model = $this->get_model();
+
+        // Build contents array — Gemini uses "model" role for assistant
+        $contents = [];
+        foreach ($messages as $m) {
+            $role = ($m['role'] === 'assistant') ? 'model' : 'user';
+            $contents[] = [
+                'role'  => $role,
+                'parts' => [['text' => $m['content']]],
+            ];
+        }
+
+        $body = [
+            'system_instruction' => [
+                'parts' => [['text' => $system_prompt]],
+            ],
+            'contents'          => $contents,
+            'generationConfig'  => [
+                'temperature'    => $this->get_temperature(),
+                'maxOutputTokens' => $this->get_max_tokens(),
+            ],
+        ];
+
+        $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . urlencode($model) . ':generateContent?key=' . urlencode($this->get_api_key());
+
+        $response = wp_remote_post($url, [
+            'timeout' => 45,
+            'headers' => [
+                'Content-Type' => 'application/json',
+            ],
+            'body' => json_encode($body),
+        ]);
+
+        if (is_wp_error($response)) {
+            error_log('[LISUN AI] Provider gemini WP_Error: ' . $response->get_error_message());
+            return null;
+        }
+
+        $status = wp_remote_retrieve_response_code($response);
+        if ($status !== 200) {
+            error_log('[LISUN AI] Provider gemini HTTP ' . $status . ': ' . wp_remote_retrieve_body($response));
+            return null;
+        }
+
+        $body = json_decode(wp_remote_retrieve_body($response), true);
+        if (empty($body['candidates'][0]['content']['parts'][0]['text'])) {
+            error_log('[LISUN AI] Provider gemini empty response');
+            return null;
+        }
+
+        return trim($body['candidates'][0]['content']['parts'][0]['text']);
+    }
+}
+
+
+/* ══════════════════════════════════════════════════════════════
+   xAI Grok Provider
+   ══════════════════════════════════════════════════════════════ */
+
+class LISUN_Online_Chat_Grok_Provider extends LISUN_Online_Chat_DeepSeek_Provider {
+
+    public function get_id()              { return 'grok'; }
+    public function get_name()            { return 'xAI (Grok)'; }
+    public function get_option_prefix()   { return 'lisun_online_grok'; }
+    public function get_default_model()   { return 'grok-2-latest'; }
+    public function get_default_max_tokens() { return 1536; }
+
+    public function call_api($system_prompt, $messages) {
+        return $this->_call_openai_compatible(
+            'https://api.x.ai/v1/chat/completions',
+            $system_prompt,
+            $messages
+        );
+    }
+}
+
+
+/* ══════════════════════════════════════════════════════════════
+   Doubao (豆包) Provider — ByteDance / Volcano Engine
+   OpenAI-compatible endpoint
+   ══════════════════════════════════════════════════════════════ */
+
+class LISUN_Online_Chat_Doubao_Provider extends LISUN_Online_Chat_DeepSeek_Provider {
+    public function supports_vision() { return true; }
+
+    public function get_id()              { return 'doubao'; }
+    public function get_name()            { return '豆包 (Doubao)'; }
+    public function get_option_prefix()   { return 'lisun_online_doubao'; }
+    public function get_default_model()   { return 'doubao-pro-32k'; }
+    public function get_default_max_tokens() { return 1536; }
+
+    public function call_api($system_prompt, $messages, $images = []) {
+        return $this->_call_openai_compatible(
+            'https://ark.cn-beijing.volces.com/api/v3/chat/completions',
+            $system_prompt,
+            $messages,
+            $images
+        );
+    }
+}
+
+
+/* ══════════════════════════════════════════════════════════════
+   Failover Manager
+   ══════════════════════════════════════════════════════════════ */
+
+class LISUN_Online_Chat_LLM_Failover {
+
+    /** @var LISUN_Online_Chat_LLM_Provider[] */
+    private $providers = [];
+
+    private static $registry = [
+        'deepseek'  => 'LISUN_Online_Chat_DeepSeek_Provider',
+        'openai'    => 'LISUN_Online_Chat_OpenAI_Provider',
+        'anthropic' => 'LISUN_Online_Chat_Anthropic_Provider',
+        'gemini'    => 'LISUN_Online_Chat_Gemini_Provider',
+        'grok'      => 'LISUN_Online_Chat_Grok_Provider',
+        'doubao'    => 'LISUN_Online_Chat_Doubao_Provider',
+    ];
+
+    public function __construct() {
+        $order = get_option('lisun_online_provider_order', 'deepseek,openai,anthropic,gemini,grok,doubao');
+        if (empty(trim($order))) {
+            $order = 'deepseek,openai,anthropic,gemini,grok,doubao';
+        }
+        $ids   = array_map('trim', explode(',', $order));
+
+        error_log('[LISUN AI] Failover init: provider_order="' . $order . '" → ids=' . json_encode($ids));
+
+        foreach ($ids as $id) {
+            if (!isset(self::$registry[$id])) {
+                error_log('[LISUN AI] Failover: "' . $id . '" not in registry, skipping');
+                continue;
+            }
+            $class = self::$registry[$id];
+            /** @var LISUN_Online_Chat_LLM_Provider $provider */
+            $provider = new $class();
+            $enabled = $provider->is_enabled();
+            $has_key = $provider->has_credentials();
+            error_log('[LISUN AI] Failover: provider=' . $id . ' enabled=' . ($enabled ? 'yes' : 'no') . ' has_key=' . ($has_key ? 'yes' : 'no'));
+            if ($enabled && $has_key) {
+                $this->providers[] = $provider;
+                error_log('[LISUN AI] Failover: added ' . $id . ' to active providers');
+            }
+        }
+
+        error_log('[LISUN AI] Failover: total active providers=' . count($this->providers));
+    }
+
+    /**
+     * Try each enabled provider in priority order.
+     *
+     * @param string $system_prompt
+     * @param array  $messages       Already-formatted messages (role + content)
+     * @return array|null            ['response' => string, 'source' => string] or null if all fail
+     */
+    public function generate($system_prompt, $messages, $images = []) {
+        // When images are present, try vision-capable providers first
+        $ordered = $this->providers;
+        if (!empty($images)) {
+            usort($ordered, function($a, $b) {
+                return ($b->supports_vision() ? 1 : 0) <=> ($a->supports_vision() ? 1 : 0);
+            });
+        }
+        foreach ($ordered as $provider) {
+            $start = microtime(true);
+            // Pass images only to vision-capable providers
+            $provider_images = $provider->supports_vision() ? $images : [];
+            $text  = $provider->call_api($system_prompt, $messages, $provider_images);
+            $elapsed = round((microtime(true) - $start) * 1000);
+
+            if ($text !== null) {
+                error_log("[LISUN AI] Provider {$provider->get_id()} succeeded in {$elapsed}ms");
+                return [
+                    'response' => $text,
+                    'source'   => $provider->get_id(),
+                ];
+            }
+
+            error_log("[LISUN AI] Provider {$provider->get_id()} failed after {$elapsed}ms, trying next...");
+        }
+
+        return null; // All providers exhausted
+    }
+
+    /**
+     * Whether any providers are available.
+     *
+     * @return bool
+     */
+    public function has_providers() {
+        return !empty($this->providers);
+    }
+}

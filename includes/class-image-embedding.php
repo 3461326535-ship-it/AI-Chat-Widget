@@ -1,0 +1,1054 @@
+<?php
+/**
+ * Product Image Embedding System
+ *
+ * Uses multimodal CLIP-style embedding (Doubao/Volcano Ark) to convert product
+ * images directly into 1024d vectors, capturing visual brand features (logo, color
+ * scheme, fonts, enclosure design) that text descriptions cannot represent.
+ *
+ * Flow:
+ * 1. Batch: CLIP embeds each product image → store vector (JSON column)
+ * 2. Query: user uploads image → CLIP embeds it → cosine similarity search → return matching products
+ * 3. Matched products are added as enhanced RAG context in the chat
+ *
+ * @package LISUN_Online_Chat
+ */
+
+class LISUN_Online_Chat_Image_Embedding {
+
+    private static $table_name = 'lisun_product_image_descriptions';
+
+    // Multimodal embedding config (volcano engine / Doubao Ark).
+    // EMBEDDING_MODEL is only a fallback — the real 接入点 (ep-xxx) comes from the
+    // "图片 Embedding 接入点" setting (lisun_online_image_embedding_model),
+    // because chat and embedding are DIFFERENT 接入点 on Volcano Ark.
+    const EMBEDDING_MODEL      = 'doubao-embedding-vision-251215';
+    const EMBEDDING_ENDPOINT   = 'https://ark.cn-beijing.volces.com/api/v3/embeddings/multimodal';
+    const EMBEDDING_DIMENSIONS = 1024;
+
+    /**
+     * Initialize hooks.
+     */
+    public static function init() {
+        add_action('wp_ajax_lisun_image_embed_process_batch', [__CLASS__, 'ajax_process_batch']);
+        add_action('wp_ajax_lisun_image_embed_clear', [__CLASS__, 'ajax_clear']);
+        add_action('wp_ajax_lisun_image_embed_stats', [__CLASS__, 'ajax_stats']);
+
+        // Background cron processing
+        add_action('lisun_image_embed_cron', [__CLASS__, 'cron_process_batch']);
+
+        // Auto-start cron if there are unprocessed products and cron isn't scheduled
+        add_action('admin_init', [__CLASS__, 'maybe_start_cron']);
+    }
+
+    /**
+     * Auto-start background processing if needed.
+     * Runs on admin_init — no manual button click required.
+     */
+    public static function maybe_start_cron() {
+        if (!current_user_can('manage_options')) return;
+        self::schedule_if_pending();
+    }
+
+    /**
+     * Schedule the embedding cron if there is pending work AND the Doubao/Ark
+     * credentials are configured. No capability check — safe to call from
+     * activation (where current_user_can() is unreliable) as well as admin_init.
+     */
+    public static function schedule_if_pending() {
+        if (!self::get_embedding_provider()) return; // no API key → don't spin
+
+        $stats = self::get_stats();
+        if ($stats['remaining'] <= 0) return; // All done
+
+        // Schedule cron if not already running
+        if (!wp_next_scheduled('lisun_image_embed_cron')) {
+            wp_schedule_event(time() + 30, 'every_2_minutes', 'lisun_image_embed_cron');
+            error_log('[lisun online chat] Image embedding: auto-started background cron (' . $stats['remaining'] . ' products pending)');
+        }
+    }
+
+    /**
+     * Cron callback: process one batch in the background.
+     */
+    public static function cron_process_batch() {
+        $stats = self::get_stats();
+
+        // All done — unschedule
+        if ($stats['remaining'] <= 0) {
+            $timestamp = wp_next_scheduled('lisun_image_embed_cron');
+            if ($timestamp) wp_unschedule_event($timestamp, 'lisun_image_embed_cron');
+            error_log('[lisun online chat] Image embedding: all products processed, cron stopped');
+            return;
+        }
+
+        // Process a small batch
+        $offset = (int) get_option('lisun_image_embed_offset', 0);
+        $batch_size = (int) get_option('lisun_image_embed_batch_size', 2);
+
+        self::create_table();
+        $result = self::process_batch($batch_size, $offset);
+
+        // Update progress
+        update_option('lisun_image_embed_offset', $result['offset']);
+        update_option('lisun_image_embed_last_run', time());
+
+        // If done, unschedule
+        if ($result['done']) {
+            $timestamp = wp_next_scheduled('lisun_image_embed_cron');
+            if ($timestamp) wp_unschedule_event($timestamp, 'lisun_image_embed_cron');
+            delete_option('lisun_image_embed_offset');
+            error_log('[lisun online chat] Image embedding: cron finished — processed ' . $result['total'] . ' products');
+        } else {
+            error_log('[lisun online chat] Image embedding: cron batch processed ' . $result['processed'] . ' images, offset now ' . $result['offset'] . '/' . $result['total']);
+        }
+    }
+
+    /* ══════════════════════════════════════════════════════════════
+       Table Management
+       ══════════════════════════════════════════════════════════════ */
+
+    /**
+     * Get full table name with prefix.
+     */
+    public static function get_table() {
+        global $wpdb;
+        return $wpdb->prefix . self::$table_name;
+    }
+
+    /**
+     * Create or update the image descriptions table.
+     */
+    public static function create_table() {
+        global $wpdb;
+        $table = self::get_table();
+        $charset = $wpdb->get_charset_collate();
+
+        $sql = "CREATE TABLE IF NOT EXISTS {$table} (
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            product_code VARCHAR(80) NOT NULL,
+            product_name VARCHAR(255) DEFAULT NULL,
+            image_url VARCHAR(512) NOT NULL,
+            image_description TEXT NOT NULL,
+            embedding JSON DEFAULT NULL,
+            image_hash VARCHAR(64) DEFAULT NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_code (product_code),
+            INDEX idx_hash (image_hash),
+            FULLTEXT idx_description (image_description)
+        ) {$charset};";
+
+        require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+        dbDelta($sql);
+
+        // Migration: add embedding JSON column if missing (for existing installs)
+        $col = $wpdb->get_var($wpdb->prepare(
+            "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND COLUMN_NAME = 'embedding'",
+            $table
+        ));
+        if (empty($col)) {
+            $wpdb->query("ALTER TABLE {$table} ADD COLUMN embedding JSON DEFAULT NULL AFTER image_description");
+        }
+
+        // Ensure FULLTEXT index exists (dbDelta may miss it on some MySQL versions)
+        $indexes = $wpdb->get_results("SHOW INDEX FROM {$table} WHERE Key_name = 'idx_description'");
+        if (empty($indexes)) {
+            $wpdb->query("ALTER TABLE {$table} ADD FULLTEXT idx_description (image_description)");
+        }
+    }
+
+    /* ══════════════════════════════════════════════════════════════
+       Product Image Collection
+       ══════════════════════════════════════════════════════════════ */
+
+    /**
+     * Collect all product images from CPT + products.json.
+     *
+     * Returns array of:
+     *   ['code' => 'LSG-xxx', 'name' => '...', 'image_url' => 'https://...']
+     */
+    public static function collect_product_images() {
+        $images = [];
+        $seen_codes = [];
+
+        // 1. From products CPT (featured image)
+        $products = get_posts([
+            'post_type'      => 'products',
+            'posts_per_page' => -1,
+            'post_status'    => 'publish',
+            'fields'         => 'ids',
+        ]);
+
+        foreach ($products as $post_id) {
+            $thumbnail_id = get_post_thumbnail_id($post_id);
+            if (!$thumbnail_id) continue;
+
+            $img_url = wp_get_attachment_image_url($thumbnail_id, 'full');
+            if (!$img_url) continue;
+
+            $code = get_post_meta($post_id, 'product-no', true)
+                 ?: get_post_meta($post_id, '_product_code', true);
+            if (empty($code)) {
+                $title = get_the_title($post_id);
+                if (preg_match('/\b([A-Z]{2,6}[- ]?\w[\w-]*\d\w*)\b/', $title, $m)) {
+                    $code = $m[1];
+                }
+            }
+            if (empty($code) || isset($seen_codes[$code])) continue;
+
+            $seen_codes[$code] = true;
+            $images[] = [
+                'code'      => $code,
+                'name'      => get_the_title($post_id),
+                'image_url' => $img_url,
+            ];
+        }
+
+        // Pre-scan uploads directory for quick filename lookup
+        $upload_dir = wp_upload_dir();
+        $base_url = $upload_dir['baseurl'];
+        $base_dir = $upload_dir['basedir'];
+        $file_index = self::build_uploads_index($base_dir);
+
+        // 2. From products.json — resolve images by product code
+        $json_path = LISUN_ONLINE_CHAT_DIR . 'data/products.json';
+        if (file_exists($json_path)) {
+            $data = json_decode(file_get_contents($json_path), true);
+            if (is_array($data)) {
+                foreach ($data as $p) {
+                    $code = strtoupper(trim($p['code'] ?? ''));
+                    if (empty($code) || isset($seen_codes[$code])) continue;
+
+                    $img_path = $p['productImg'] ?? '';
+
+                    // Try multiple strategies to find the image URL
+                    $img_url = null;
+
+                    // Strategy A: Direct match from products.json path (local file exists)
+                    if (!empty($img_path)) {
+                        $candidate_url = $base_url . '/' . ltrim($img_path, '/');
+                        $candidate_path = $base_dir . '/' . ltrim($img_path, '/');
+                        if (file_exists($candidate_path)) {
+                            $img_url = $candidate_url;
+                        }
+                    }
+
+                    // Strategy B: Search uploads directory by product code
+                    if (!$img_url) {
+                        $img_url = self::find_image_by_code($code, $file_index, $base_url);
+                    }
+
+                    // Strategy C: Find by image filename from products.json
+                    if (!$img_url && !empty($img_path)) {
+                        $filename = basename($img_path);
+                        if (isset($file_index['by_name'][$filename])) {
+                            $img_url = $base_url . '/' . $file_index['by_name'][$filename];
+                        }
+                    }
+
+                    // Skip products whose images can't be found — no point in collecting dead URLs
+                    if (!$img_url) continue;
+
+                    $seen_codes[$code] = true;
+                    $images[] = [
+                        'code'      => $code,
+                        'name'      => $p['nameEn'] ?? '',
+                        'image_url' => $img_url,
+                    ];
+                }
+            }
+        }
+
+        return $images;
+    }
+
+    /**
+     * Build a lookup index of all image files in the uploads directory.
+     *
+     * @param string $base_dir  Uploads base directory
+     * @return array ['by_code' => [...], 'by_name' => [...]]
+     */
+    private static function build_uploads_index($base_dir) {
+        $index = ['by_code' => [], 'by_name' => []];
+        if (!is_dir($base_dir)) return $index;
+
+        $iterator = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($base_dir, RecursiveDirectoryIterator::SKIP_DOTS)
+        );
+
+        foreach ($iterator as $file) {
+            if (!$file->isFile()) continue;
+            $filename = $file->getFilename();
+            $ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+            if (!in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp'], true)) continue;
+
+            // Relative path from base_dir
+            $rel_path = str_replace($base_dir . '/', '', $file->getPathname());
+
+            // Index by filename
+            $index['by_name'][$filename] = $rel_path;
+
+            // Index by potential product code extracted from filename
+            // e.g., "LSG-1200A-AC-DC-power-supply-100x100.jpg" → "LSG-1200A"
+            // e.g., "LS5562_AL1-1-400x400.jpg" → "LS5562"
+            $name_no_ext = pathinfo($filename, PATHINFO_FILENAME);
+            // Match product codes: 2-6 uppercase letters, optional dash/space, digits + optional suffix letter
+            // Then stop at underscore, dash followed by non-digit, or size suffix
+            if (preg_match('/^([A-Z]{2,6}[- ]?\d+[A-Za-z]?)(?:[_\- ](?!\d)|$)/i', $name_no_ext, $m)) {
+                $extracted_code = strtoupper($m[1]);
+                // Store the first match per code (prefer full-size images over thumbnails)
+                $is_thumb = preg_match('/-\d+x\d+\.(jpg|jpeg|png|gif|webp)$/i', $filename);
+                if (!isset($index['by_code'][$extracted_code]) || !$is_thumb) {
+                    $index['by_code'][$extracted_code] = $rel_path;
+                }
+            }
+        }
+
+        return $index;
+    }
+
+    /**
+     * Find an image file by product code in the uploads index.
+     *
+     * @param string $code       Product model code (e.g., "LSG-1200A")
+     * @param array  $file_index  Uploads file index from build_uploads_index()
+     * @param string $base_url    Uploads base URL
+     * @return string|null        Full image URL or null
+     */
+    private static function find_image_by_code($code, $file_index, $base_url) {
+        $normalized = strtoupper(str_replace(' ', '-', $code));
+
+        // Exact match
+        if (isset($file_index['by_code'][$normalized])) {
+            return $base_url . '/' . $file_index['by_code'][$normalized];
+        }
+
+        // Fuzzy match: check prefix overlap in both directions
+        foreach ($file_index['by_code'] as $file_code => $rel_path) {
+            $file_normalized = strtoupper(str_replace(' ', '-', $file_code));
+
+            // Exact after normalization
+            if ($file_normalized === $normalized) {
+                return $base_url . '/' . $rel_path;
+            }
+
+            // One is prefix of the other (handles LS5562A ↔ LS5562)
+            if (strpos($normalized, $file_normalized) === 0 || strpos($file_normalized, $normalized) === 0) {
+                return $base_url . '/' . $rel_path;
+            }
+
+            // Common stem: both share same prefix of at least 4 chars
+            // e.g., "LPCE-2" ↔ "LPCE-2LMS" → common prefix "LPCE-2"
+            $min_len = min(strlen($normalized), strlen($file_normalized));
+            for ($i = $min_len; $i >= 4; $i--) {
+                if (substr($normalized, 0, $i) === substr($file_normalized, 0, $i)) {
+                    return $base_url . '/' . $rel_path;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /* ══════════════════════════════════════════════════════════════
+       Multimodal Embedding (CLIP-style: image → vector)
+       ══════════════════════════════════════════════════════════════ */
+
+    /**
+     * Get a provider with credentials for multimodal embedding.
+     *
+     * Currently only Doubao/Volcano Ark supports multimodal embedding.
+     * OpenAI embedding models are text-only and cannot be used for image→image matching.
+     *
+     * @return LISUN_Online_Chat_LLM_Provider|null
+     */
+    private static function get_embedding_provider() {
+        $doubao = new LISUN_Online_Chat_Doubao_Provider();
+        if ($doubao->has_credentials()) return $doubao;
+        return null;
+    }
+
+    /**
+     * Generate a multimodal embedding vector for an image.
+     *
+     * Uses the Volcano Ark multimodal embedding API to embed an image directly
+     * into a 1024d vector space. This captures visual features (logo, color, fonts,
+     * enclosure design) that text descriptions cannot represent.
+     *
+     * @param string $image_url  Full URL to the image
+     * @return array|null  Float vector, or null on failure
+     */
+    public static function get_image_embedding($image_url) {
+        $provider = self::get_embedding_provider();
+        if (!$provider) {
+            error_log('[lisun online chat] Image embedding: no multimodal embedding provider available');
+            return null;
+        }
+
+        // Chat and embedding are different 接入点 (endpoint IDs) on Volcano Ark.
+        // Use the dedicated image-embedding 接入点 if configured; fall back to the bare model name.
+        $model = get_option('lisun_online_image_embedding_model', self::EMBEDDING_MODEL);
+        if ($model === '') $model = self::EMBEDDING_MODEL;
+
+        $body = [
+            'model'            => $model,
+            'input'            => [
+                ['type' => 'image_url', 'image_url' => ['url' => $image_url]],
+            ],
+            'encoding_format'  => 'float',
+        ];
+        // ep-xxx endpoints have a fixed output dimension; only bare model names
+        // accept an explicit `dimensions` request.
+        if (strpos($model, 'ep-') !== 0) {
+            $body['dimensions'] = self::EMBEDDING_DIMENSIONS;
+        }
+
+        $response = wp_remote_post(self::EMBEDDING_ENDPOINT, [
+            'timeout' => 10,
+            'headers' => [
+                'Content-Type'  => 'application/json',
+                'Authorization' => 'Bearer ' . $provider->get_api_key(),
+            ],
+            'body' => json_encode($body),
+        ]);
+
+        if (is_wp_error($response)) {
+            error_log('[lisun online chat] Image embedding: embedding API error: ' . $response->get_error_message());
+            return null;
+        }
+
+        $status = wp_remote_retrieve_response_code($response);
+        if ($status !== 200) {
+            $resp_body = wp_remote_retrieve_body($response);
+            error_log('[lisun online chat] Image embedding: embedding HTTP ' . $status . ': ' . substr($resp_body, 0, 300));
+            return null;
+        }
+
+        $data = json_decode(wp_remote_retrieve_body($response), true);
+        // Multimodal endpoint returns data.embedding (object); the plain text
+        // endpoint returns data[0].embedding (array). Support both.
+        $vector = $data['data']['embedding'] ?? ($data['data'][0]['embedding'] ?? null);
+
+        if ($vector === null) {
+            error_log('[lisun online chat] Image embedding: no embedding in response from ' . $provider->get_id());
+        }
+
+        return $vector;
+    }
+
+    /**
+     * Compute cosine similarity between two float vectors.
+     *
+     * @param array $a  First vector (float[])
+     * @param array $b  Second vector (float[])
+     * @return float  Cosine similarity [-1, 1]
+     */
+    public static function cosine_similarity($a, $b) {
+        $dot = 0.0;
+        $norm_a = 0.0;
+        $norm_b = 0.0;
+        $len = count($a);
+        for ($i = 0; $i < $len; $i++) {
+            $dot   += $a[$i] * $b[$i];
+            $norm_a += $a[$i] * $a[$i];
+            $norm_b += $b[$i] * $b[$i];
+        }
+        return ($norm_a > 0 && $norm_b > 0) ? $dot / (sqrt($norm_a) * sqrt($norm_b)) : 0.0;
+    }
+
+    /* ══════════════════════════════════════════════════════════════
+       Vision Description (auxiliary — for RAG context and debugging)
+       ══════════════════════════════════════════════════════════════ */
+
+    /**
+     * Get a vision-capable LLM provider.
+     *
+     * @return LISUN_Online_Chat_LLM_Provider|null
+     */
+    private static function get_vision_provider() {
+        $registry = [
+            'openai'   => 'LISUN_Online_Chat_OpenAI_Provider',
+            'doubao'   => 'LISUN_Online_Chat_Doubao_Provider',
+        ];
+
+        $order = get_option('lisun_online_provider_order', 'deepseek,openai,anthropic,gemini,grok,doubao');
+        $ids = array_map('trim', explode(',', $order));
+
+        foreach ($ids as $id) {
+            if (!isset($registry[$id])) continue;
+            $class = $registry[$id];
+            $provider = new $class();
+            if ($provider->has_credentials()) {
+                return $provider;
+            }
+        }
+
+        foreach (['openai', 'doubao'] as $id) {
+            if (isset($registry[$id])) {
+                $class = $registry[$id];
+                $provider = new $class();
+                if ($provider->has_credentials()) {
+                    return $provider;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Describe a product image using a vision-capable LLM.
+     *
+     * NOTE: This is now AUXILIARY. Primary matching uses CLIP multimodal embedding
+     * vectors (see get_image_embedding). The vision description is kept for:
+     * 1. Debugging — admin can read the description in the DB
+     * 2. RAG context — descriptions can be used in the LLM prompt alongside
+     *    product data from products.json
+     *
+     * @param string $image_url     Full URL to the image
+     * @param string $product_code  Model code for context
+     * @param string $product_name  Product name for context
+     * @return string|null  Description or null on failure
+     */
+    public static function describe_product_image($image_url, $product_code, $product_name) {
+        $provider = self::get_vision_provider();
+        if (!$provider) {
+            return null;
+        }
+
+        $system_prompt = "You are a product image analyzer. Describe the testing instrument/equipment in the image concisely but thoroughly. Focus on: visible components, form factor, color, key features, any visible labels/model numbers, and the type of equipment. Output in English. Keep description under 300 characters.";
+
+        $query = "Describe this product image for {$product_code} - {$product_name}. Be specific about visible features, components, connectors, display panels, and overall appearance.";
+
+        $endpoint = ($provider->get_id() === 'doubao')
+            ? 'https://ark.cn-beijing.volces.com/api/v3/chat/completions'
+            : 'https://api.openai.com/v1/chat/completions';
+
+        $body = [
+            'model'       => $provider->get_model(),
+            'temperature' => 0.3,
+            'max_tokens'  => 512,
+            'messages'    => [
+                ['role' => 'system', 'content' => $system_prompt],
+                ['role' => 'user', 'content' => [
+                    ['type' => 'text', 'text' => $query],
+                    ['type' => 'image_url', 'image_url' => ['url' => $image_url]],
+                ]],
+            ],
+        ];
+
+        $response = wp_remote_post($endpoint, [
+            'timeout' => 60,
+            'headers' => [
+                'Content-Type'  => 'application/json',
+                'Authorization' => 'Bearer ' . $provider->get_api_key(),
+            ],
+            'body' => json_encode($body),
+        ]);
+
+        if (is_wp_error($response)) {
+            error_log('[lisun online chat] Image embedding: vision API error for ' . $product_code . ': ' . $response->get_error_message());
+            return null;
+        }
+
+        $status = wp_remote_retrieve_response_code($response);
+        if ($status !== 200) {
+            $resp_body = wp_remote_retrieve_body($response);
+            error_log('[lisun online chat] Image embedding: vision HTTP ' . $status . ' for ' . $product_code . ': ' . substr($resp_body, 0, 300));
+            return null;
+        }
+
+        $data = json_decode(wp_remote_retrieve_body($response), true);
+        $text = $data['choices'][0]['message']['content'] ?? null;
+
+        return $text ? trim($text) : null;
+    }
+
+    /* ══════════════════════════════════════════════════════════════
+       Batch Processing
+       ══════════════════════════════════════════════════════════════ */
+
+    /**
+     * Process a batch of product images.
+     *
+     * Primary: generates CLIP multimodal embedding vector for each image.
+     * Auxiliary: optionally generates a vision text description (for admin debug).
+     *
+     * @param int    $batch_size  Max images to process in this batch
+     * @param int    $offset      Starting offset
+     * @return array ['processed' => int, 'total' => int, 'errors' => int, 'done' => bool]
+     */
+    public static function process_batch($batch_size = 5, $offset = 0) {
+        global $wpdb;
+        $table = self::get_table();
+
+        $all_images = self::collect_product_images();
+        $total = count($all_images);
+        $batch = array_slice($all_images, $offset, $batch_size);
+
+        $processed = 0;
+        $errors = 0;
+
+        foreach ($batch as $img) {
+            // Skip if already processed and image hasn't changed
+            $existing = $wpdb->get_row($wpdb->prepare(
+                "SELECT id, image_hash FROM {$table} WHERE product_code = %s",
+                $img['code']
+            ));
+
+            // Hash based on image URL — re-embed if URL changes
+            $hash = md5($img['image_url']);
+
+            if ($existing && $existing->image_hash === $hash) {
+                // Already processed, touch updated_at
+                $wpdb->update($table,
+                    ['updated_at' => current_time('mysql')],
+                    ['id' => $existing->id],
+                    ['%s'], ['%d']
+                );
+                $processed++;
+                continue;
+            }
+
+            // ★ Primary: generate CLIP multimodal embedding vector
+            $vector = self::get_image_embedding($img['image_url']);
+            if (empty($vector)) {
+                $errors++;
+                error_log('[lisun online chat] Image embedding: failed to embed ' . $img['code']);
+                // Save failure marker hash to prevent infinite retry
+                $embedding_json = null;
+                $description = '[SKIPPED] Multimodal embedding API failed';
+            } else {
+                $embedding_json = json_encode($vector);
+                // Auxiliary: also generate a vision text description for admin debugging
+                $description = self::describe_product_image($img['image_url'], $img['code'], $img['name']);
+                if (empty($description)) {
+                    $description = ''; // embedding succeeded, description is optional
+                }
+            }
+
+            // Upsert
+            if ($existing) {
+                $wpdb->update($table, [
+                    'product_name'      => $img['name'],
+                    'image_url'         => $img['image_url'],
+                    'image_description' => $description ?? '',
+                    'embedding'         => $embedding_json,
+                    'image_hash'        => $hash,
+                    'updated_at'        => current_time('mysql'),
+                ], ['id' => $existing->id], ['%s', '%s', '%s', '%s', '%s', '%s'], ['%d']);
+            } else {
+                $wpdb->insert($table, [
+                    'product_code'      => $img['code'],
+                    'product_name'      => $img['name'],
+                    'image_url'         => $img['image_url'],
+                    'image_description' => $description ?? '',
+                    'embedding'         => $embedding_json,
+                    'image_hash'        => $hash,
+                    'created_at'        => current_time('mysql'),
+                    'updated_at'        => current_time('mysql'),
+                ], ['%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s']);
+            }
+
+            $processed++;
+            // Small delay between API calls to avoid rate limits
+            if ($processed < count($batch)) {
+                usleep(200000); // 200ms
+            }
+        }
+
+        $new_offset = $offset + count($batch);
+        $done = $new_offset >= $total;
+
+        return [
+            'processed' => $processed,
+            'total'     => $total,
+            'errors'    => $errors,
+            'offset'    => $new_offset,
+            'done'      => $done,
+        ];
+    }
+
+    /* ══════════════════════════════════════════════════════════════
+       Search (cosine similarity over multimodal embedding vectors)
+       ══════════════════════════════════════════════════════════════ */
+
+    /**
+     * Search for matching products given a CLIP embedding vector.
+     *
+     * Loads all stored vectors, computes cosine similarity, and returns the
+     * top-k matches. O(n) scan is fine for <1000 products.
+     *
+     * @param array $query_vector  CLIP embedding of the user's image
+     * @param int   $top_k         Max results
+     * @return array Matched products with code, name, image_url, and score
+     */
+    public static function search_by_embedding($query_vector, $top_k = 3) {
+        global $wpdb;
+        $table = self::get_table();
+
+        // Load all rows that have an embedding vector
+        $rows = $wpdb->get_results(
+            "SELECT product_code, product_name, image_url, image_description, embedding
+             FROM {$table}
+             WHERE embedding IS NOT NULL",
+            ARRAY_A
+        );
+
+        if (empty($rows)) {
+            // Fallback: use FULLTEXT on text descriptions if no vectors exist yet
+            return self::search_by_description('', $top_k);
+        }
+
+        // Compute cosine similarity for every row
+        $scored = [];
+        foreach ($rows as $row) {
+            $stored_vector = json_decode($row['embedding'], true);
+            if (!is_array($stored_vector) || count($stored_vector) !== count($query_vector)) {
+                continue;
+            }
+            $score = self::cosine_similarity($query_vector, $stored_vector);
+            if ($score < 0.15) continue; // minimum threshold
+            $scored[] = [
+                'code'        => $row['product_code'],
+                'name'        => $row['product_name'],
+                'image_url'   => $row['image_url'],
+                'description' => $row['image_description'] ?? '',
+                'score'       => $score,
+            ];
+        }
+
+        // Sort by descending score and take top-k
+        usort($scored, function($a, $b) {
+            return $b['score'] <=> $a['score'];
+        });
+
+        $results = array_slice($scored, 0, $top_k);
+
+        // Normalize scores to [0, 1] against max
+        if (!empty($results)) {
+            $max_score = $results[0]['score'];
+            foreach ($results as &$r) {
+                $r['score'] = $max_score > 0 ? round($r['score'] / $max_score, 3) : 0.5;
+            }
+            unset($r);
+        }
+
+        // Enrich with products.json data
+        $results = self::enrich_with_product_data($results);
+
+        return $results;
+    }
+
+    /**
+     * FULLTEXT fallback search (used when no embedding vectors exist yet).
+     *
+     * @param string $description  Vision-generated description of the query image
+     * @param int    $top_k        Max results
+     * @return array Matched products with code, name, image_url, and score
+     */
+    public static function search_by_description($description, $top_k = 3) {
+        global $wpdb;
+        $table = self::get_table();
+
+        $count = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$table}");
+        if ($count === 0) return [];
+
+        // If no description provided, just return latest products
+        if (empty($description)) {
+            $rows = $wpdb->get_results(
+                $wpdb->prepare(
+                    "SELECT product_code, product_name, image_url, image_description
+                     FROM {$table}
+                     ORDER BY updated_at DESC
+                     LIMIT %d",
+                    $top_k
+                ),
+                ARRAY_A
+            );
+            if (is_array($rows)) {
+                foreach ($rows as &$row) {
+                    $row['relevance'] = 0.5;
+                }
+                return self::enrich_and_format($rows);
+            }
+            return [];
+        }
+
+        // Try FULLTEXT search first
+        $prev = $wpdb->suppress_errors(true);
+
+        $sql = $wpdb->prepare(
+            "SELECT product_code, product_name, image_url, image_description,
+                    MATCH(image_description) AGAINST(%s IN BOOLEAN MODE) AS relevance
+             FROM {$table}
+             WHERE MATCH(image_description) AGAINST(%s IN BOOLEAN MODE)
+             ORDER BY relevance DESC
+             LIMIT %d",
+            $description, $description, $top_k
+        );
+
+        $rows = $wpdb->get_results($sql, ARRAY_A);
+        $wpdb->suppress_errors($prev);
+
+        // Fallback to LIKE search if FULLTEXT returns nothing
+        if (empty($rows)) {
+            $rows = self::like_search_description($description, $top_k);
+        }
+
+        return self::enrich_and_format($rows);
+    }
+
+    /**
+     * Enrich rows and format for return.
+     */
+    private static function enrich_and_format($rows) {
+        if (empty($rows)) return [];
+
+        // Enrich with products.json
+        $enriched = [];
+        foreach ($rows as $row) {
+            $enriched[] = [
+                'code'        => $row['product_code'] ?? '',
+                'name'        => $row['product_name'] ?? '',
+                'image_url'   => $row['image_url'] ?? '',
+                'description' => $row['image_description'] ?? '',
+                'score'       => (float) ($row['relevance'] ?? 0.5),
+            ];
+        }
+        $enriched = self::enrich_with_product_data($enriched);
+
+        // Normalize scores and preserve enriched fields
+        $results = [];
+        $max_score = 0;
+        foreach ($enriched as $r) {
+            $score = (float) ($r['score'] ?? 0.5);
+            if ($score > $max_score) $max_score = $score;
+        }
+        foreach ($enriched as $r) {
+            $score = $max_score > 0
+                ? round((float) ($r['score'] ?? 0.5) / $max_score, 3)
+                : 0.5;
+            if ($score < 0.15) continue;
+            $results[] = [
+                'code'          => $r['code'] ?? $r['product_code'] ?? '',
+                'name'          => $r['name'] ?? $r['product_name'] ?? '',
+                'image_url'     => $r['image_url'] ?? '',
+                'description'   => $r['description'] ?? '',
+                'score'         => $score,
+                'nameEn'        => $r['nameEn'] ?? $r['name'] ?? '',
+                'nameCn'        => $r['nameCn'] ?? '',
+                'categoryName'  => $r['categoryName'] ?? '',
+                'descriptionCn' => $r['descriptionCn'] ?? '',
+                'searchText'    => $r['searchText'] ?? '',
+            ];
+        }
+
+        return $results;
+    }
+
+    /**
+     * LIKE-based fallback search.
+     */
+    private static function like_search_description($description, $top_k) {
+        global $wpdb;
+        $table = self::get_table();
+
+        $words = preg_split('/[^a-zA-Z0-9_-]+/', $description);
+        $words = array_filter($words, function($w) { return strlen($w) >= 3; });
+        if (empty($words)) return [];
+
+        $conditions = [];
+        $params = [];
+        foreach ($words as $w) {
+            $conditions[] = 'image_description LIKE %s';
+            $params[] = '%' . $wpdb->esc_like($w) . '%';
+        }
+        $where = implode(' AND ', $conditions);
+        $params[] = $top_k;
+
+        $prev = $wpdb->suppress_errors(true);
+        $sql = $wpdb->prepare(
+            "SELECT product_code, product_name, image_url, image_description
+             FROM {$table}
+             WHERE {$where}
+             LIMIT %d",
+            $params
+        );
+
+        $rows = $wpdb->get_results($sql, ARRAY_A);
+        $wpdb->suppress_errors($prev);
+
+        // Add dummy relevance for uniform processing
+        if (is_array($rows)) {
+            foreach ($rows as &$row) {
+                $row['relevance'] = 0.5;
+            }
+        }
+
+        return is_array($rows) ? $rows : [];
+    }
+
+    /**
+     * Full pipeline: given a user-uploaded image, generate its CLIP embedding and
+     * find the most similar product images by cosine similarity.
+     *
+     * The CLIP multimodal embedding captures visual brand features (logo, color
+     * scheme, fonts, enclosure design) that text descriptions cannot represent.
+     *
+     * NOTE: The embedding API call is fast (~1-3s for a single image) and uses
+     * a short timeout so it won't block the chat flow if the API is unreachable.
+     * On failure we return empty matches — the chat still works, just without
+     * image-matched product context.
+     *
+     * @param string $user_image_url  URL of the user-uploaded image
+     * @param int    $top_k           Max matching products to return
+     * @return array ['description' => string, 'matches' => array]
+     */
+    public static function match_user_image($user_image_url, $top_k = 3) {
+        // Step 1: Generate CLIP multimodal embedding for the user's image
+        // Short timeout (10s) — if the API is slow or down, skip embedding
+        // and let the chat proceed without image-matched context.
+        $query_vector = self::get_image_embedding($user_image_url);
+        if (empty($query_vector)) {
+            error_log('[lisun online chat] Image embedding: failed to embed user image — skipping image match');
+            return [];
+        }
+
+        // Step 2: Search by cosine similarity over stored product vectors
+        $matches = self::search_by_embedding($query_vector, $top_k);
+
+        return [
+            'description' => '',
+            'matches'     => $matches,
+        ];
+    }
+
+    /**
+     * Enrich matched products with full data from products.json.
+     */
+    private static function enrich_with_product_data($matches) {
+        if (empty($matches)) return $matches;
+
+        $json_path = LISUN_ONLINE_CHAT_DIR . 'data/products.json';
+        if (!file_exists($json_path)) return $matches;
+
+        $data = json_decode(file_get_contents($json_path), true);
+        if (!is_array($data)) return $matches;
+
+        // Build lookup by code
+        $lookup = [];
+        foreach ($data as $p) {
+            $code = strtoupper(trim($p['code'] ?? ''));
+            if ($code) $lookup[$code] = $p;
+        }
+
+        foreach ($matches as &$m) {
+            $code = strtoupper(trim($m['code']));
+            if (isset($lookup[$code])) {
+                $p = $lookup[$code];
+                $m['nameEn']         = $p['nameEn'] ?? $m['name'];
+                $m['nameCn']         = $p['nameCn'] ?? '';
+                $m['categoryName']   = $p['categoryName'] ?? '';
+                $m['descriptionCn']  = $p['descriptionCn'] ?? '';
+                $m['searchText']     = $p['searchText'] ?? '';
+            }
+        }
+        unset($m);
+
+        return $matches;
+    }
+
+    /* ══════════════════════════════════════════════════════════════
+       Stats & Admin
+       ══════════════════════════════════════════════════════════════ */
+
+    /**
+     * Get processing stats.
+     *
+     * @return array
+     */
+    public static function get_stats() {
+        global $wpdb;
+        $table = self::get_table();
+
+        $total_products = count(self::collect_product_images());
+        $processed = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$table}");
+
+        return [
+            'total_products'     => $total_products,
+            'processed'          => $processed,
+            'remaining'          => max(0, $total_products - $processed),
+            'percent'            => $total_products > 0 ? round($processed / $total_products * 100, 1) : 0,
+            'last_updated'       => $wpdb->get_var("SELECT MAX(updated_at) FROM {$table}"),
+        ];
+    }
+
+    /**
+     * Clear all image descriptions.
+     */
+    public static function clear_all() {
+        global $wpdb;
+        $table = self::get_table();
+        $wpdb->query("TRUNCATE TABLE {$table}");
+    }
+
+    /* ══════════════════════════════════════════════════════════════
+       AJAX Handlers
+       ══════════════════════════════════════════════════════════════ */
+
+    public static function ajax_process_batch() {
+        check_ajax_referer('lisun_image_embed_nonce', 'nonce');
+        if (!current_user_can('manage_options')) {
+            wp_die('Unauthorized');
+        }
+
+        // Use stored offset if not explicitly provided (syncs with cron progress)
+        $offset = isset($_POST['offset']) ? (int) $_POST['offset'] : (int) get_option('lisun_image_embed_offset', 0);
+        $batch_size = (int) ($_POST['batch_size'] ?? 3);
+
+        // Ensure table exists
+        self::create_table();
+
+        $result = self::process_batch($batch_size, $offset);
+
+        // Sync offset with cron state
+        update_option('lisun_image_embed_offset', $result['offset']);
+        update_option('lisun_image_embed_last_run', time());
+
+        if ($result['done']) {
+            delete_option('lisun_image_embed_offset');
+        }
+
+        wp_send_json_success($result);
+    }
+
+    public static function ajax_clear() {
+        check_ajax_referer('lisun_image_embed_nonce', 'nonce');
+        if (!current_user_can('manage_options')) {
+            wp_die('Unauthorized');
+        }
+
+        self::clear_all();
+        delete_option('lisun_image_embed_offset');
+        delete_option('lisun_image_embed_last_run');
+
+        // Re-schedule cron to start fresh
+        $timestamp = wp_next_scheduled('lisun_image_embed_cron');
+        if ($timestamp) wp_unschedule_event($timestamp, 'lisun_image_embed_cron');
+        wp_schedule_event(time() + 15, 'every_2_minutes', 'lisun_image_embed_cron');
+
+        wp_send_json_success(['ok' => true]);
+    }
+
+    public static function ajax_stats() {
+        check_ajax_referer('lisun_image_embed_nonce', 'nonce');
+        if (!current_user_can('manage_options')) {
+            wp_die('Unauthorized');
+        }
+
+        wp_send_json_success(self::get_stats());
+    }
+}

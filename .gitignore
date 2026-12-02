@@ -1,0 +1,31 @@
+# 注意：vendor/ 需要随仓库分发。
+# WordPress 插件直接覆盖部署，服务器上不会执行 composer install，
+# 因此 libphonenumber 依赖必须保留在仓库里。
+
+# 敏感配置：绝不提交
+data/config-bridge.json
+data/geo-config.php
+data/*.local.json
+.env
+.env.*
+
+# 打包与设计稿
+*.tar.gz
+*.zip
+*.docx
+*.pdf
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# 运行产物
+*.log
+reports/
+corpus-out/
+probe-out/
+
+# 依赖缓存（root 层，非 vendor/）
+/node_modules/

@@ -1,0 +1,109 @@
+.lisun-upload-btn {
+  background: none; border: none; cursor: pointer;
+  padding: 2px 4px; color: #9ca3af;
+  transition: color 0.2s; flex-shrink: 0;
+}
+.lisun-upload-btn:hover { color: #0088cc; }
+#lisun-img-preview { padding: 4px 16px 0; }
+#lisun-img-preview img { border: 1px solid #e5e7eb; }
+.lisun-remove-img:hover { background: #dc2626 !important; }
+
+/* ── Document preview in upload area ── */
+.lisun-doc-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: #f3f4f6;
+  border-radius: 8px;
+  border: 1px solid #e5e7eb;
+  max-width: 300px;
+  margin: 2px 0;
+}
+.lisun-doc-preview-name {
+  flex: 1;
+  font-size: 13px;
+  color: #374151;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lisun-doc-preview-size {
+  font-size: 11px;
+  color: #9ca3af;
+  flex-shrink: 0;
+}
+
+/* ── Document badge in chat bubbles ── */
+.lisun-doc-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-left: 3px solid #9ca3af;
+  border-radius: 8px;
+  font-size: 12px;
+  margin-top: 6px;
+  max-width: 220px;
+  box-shadow: 0 1px 3px rgba(0,0,0,.06);
+  transition: box-shadow .15s, border-color .15s;
+  cursor: default;
+}
+.lisun-doc-badge:hover {
+  box-shadow: 0 2px 8px rgba(0,0,0,.1);
+}
+/* Color-coded left border by file type */
+.lisun-doc-badge--pdf  { border-left-color: #ef4444; }
+.lisun-doc-badge--docx,
+.lisun-doc-badge--doc  { border-left-color: #2563eb; }
+.lisun-doc-badge--xlsx,
+.lisun-doc-badge--xls  { border-left-color: #16a34a; }
+.lisun-doc-badge--txt,
+.lisun-doc-badge--csv  { border-left-color: #6b7280; }
+
+/* Override user-bubble white-text inheritance */
+.lisun-doc-badge,
+.lisun-doc-badge .lisun-doc-badge-name {
+  color-scheme: light;
+}
+.lisun-doc-badge { color: #374151 !important; }
+
+.lisun-doc-badge svg {
+  flex-shrink: 0;
+}
+.lisun-doc-badge-name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: #1f2937 !important;
+}
+
+/* ── Image card in chat bubbles ── */
+.lisun-img-card {
+  display: inline-block;
+  margin-top: 6px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid #e5e7eb;
+  box-shadow: 0 1px 4px rgba(0,0,0,.08);
+  background: #fff;
+  max-width: 200px;
+}
+.lisun-img-thumb {
+  display: block;
+  width: 100%;
+  max-height: 140px;
+  object-fit: cover;
+}
+.lisun-img-label {
+  display: block;
+  padding: 4px 8px;
+  font-size: 10px;
+  background: #f9fafb;
+  border-top: 1px solid #f3f4f6;
+  color: #6b7280 !important;
+}

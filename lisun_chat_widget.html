@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LISUN Customer Support</title>
+<style>
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  background: #f5f5f5;
+  min-height: 100vh;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 20px;
+}
+
+.chat-widget {
+  width: 380px;
+  max-width: 100%;
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.12), 0 2px 8px rgba(0,0,0,0.08);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+/* Header */
+.header {
+  background: #0099cc;
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  position: relative;
+}
+
+.logo {
+  width: 40px;
+  height: 40px;
+  background: #e60012;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.logo::before {
+  content: "LS";
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+
+.logo::after {
+  content: "";
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+  width: 10px;
+  height: 10px;
+  background: #00cc66;
+  border-radius: 50%;
+  border: 2px solid #0099cc;
+}
+
+.header-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.header-title {
+  color: #fff;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.header-subtitle {
+  color: rgba(255,255,255,0.85);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.minimize-btn {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  flex-shrink: 0;
+}
+
+.minimize-btn::before {
+  content: "";
+  width: 14px;
+  height: 2px;
+  background: rgba(255,255,255,0.9);
+  border-radius: 1px;
+}
+
+/* Body */
+.body {
+  padding: 24px 20px 20px;
+}
+
+.welcome-title {
+  text-align: center;
+  font-size: 16px;
+  font-weight: 600;
+  color: #333;
+  margin-bottom: 6px;
+}
+
+.welcome-subtitle {
+  text-align: center;
+  font-size: 13px;
+  color: #888;
+  margin-bottom: 20px;
+}
+
+/* Form */
+.form-row {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.form-group {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.form-group.full {
+  width: 100%;
+}
+
+label {
+  font-size: 12px;
+  color: #666;
+  margin-bottom: 5px;
+  font-weight: 500;
+}
+
+label .required {
+  color: #666;
+}
+
+input, textarea {
+  width: 100%;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: #333;
+  outline: none;
+  transition: border-color 0.2s;
+  font-family: inherit;
+  min-width: 0;
+}
+
+input::placeholder, textarea::placeholder {
+  color: #bbb;
+}
+
+input:focus, textarea:focus {
+  border-color: #0099cc;
+}
+
+.phone-input-wrapper {
+  display: flex;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  overflow: hidden;
+  transition: border-color 0.2s;
+}
+
+.phone-input-wrapper:focus-within {
+  border-color: #0099cc;
+}
+
+.phone-prefix {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  background: #fafafa;
+  border-right: 1px solid #ddd;
+  font-size: 13px;
+  color: #666;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.flag {
+  width: 18px;
+  height: 12px;
+  background: #012169;
+  position: relative;
+  border-radius: 1px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.flag::before {
+  content: "";
+  position: absolute;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background:
+    linear-gradient(to bottom, transparent 40%, #fff 40%, #fff 45%, transparent 45%),
+    linear-gradient(to right, transparent 45%, #fff 45%, #fff 50%, transparent 50%),
+    linear-gradient(30deg, transparent 45%, #fff 45%, #fff 50%, transparent 50%),
+    linear-gradient(-30deg, transparent 45%, #fff 45%, #fff 50%, transparent 50%),
+    linear-gradient(to bottom, transparent 48%, #c8102e 48%, #c8102e 52%, transparent 52%),
+    linear-gradient(to right, transparent 48%, #c8102e 48%, #c8102e 52%, transparent 52%);
+}
+
+.flag::after {
+  content: "";
+  position: absolute;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background:
+    linear-gradient(30deg, transparent 46%, #c8102e 46%, #c8102e 49%, transparent 49%),
+    linear-gradient(-30deg, transparent 46%, #c8102e 46%, #c8102e 49%, transparent 49%);
+}
+
+.phone-input-wrapper input {
+  border: none;
+  border-radius: 0;
+  flex: 1;
+  padding-left: 10px;
+  min-width: 0;
+}
+
+textarea {
+  resize: none;
+  height: 72px;
+  line-height: 1.5;
+}
+
+/* Button */
+.submit-btn {
+  width: 100%;
+  background: #0099cc;
+  color: #fff;
+  border: none;
+  border-radius: 24px;
+  padding: 13px 0;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  margin-top: 4px;
+  transition: background 0.2s;
+}
+
+.submit-btn:hover {
+  background: #0088b5;
+}
+
+/* Footer */
+.footer-text {
+  text-align: center;
+  font-size: 10px;
+  color: #bbb;
+  margin-top: 14px;
+  letter-spacing: 0.3px;
+}
+
+/* Floating Toggle Button */
+.fab {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  width: 56px;
+  height: 56px;
+  background: #0099cc;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+  border: none;
+  transition: transform 0.2s, box-shadow 0.2s;
+}
+
+.fab:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 16px rgba(0,0,0,0.2);
+}
+
+.fab::before,
+.fab::after {
+  content: "";
+  position: absolute;
+  width: 18px;
+  height: 2px;
+  background: #fff;
+  border-radius: 1px;
+}
+
+.fab::before {
+  transform: rotate(45deg);
+}
+
+.fab::after {
+  transform: rotate(-45deg);
+}
+</style>
+</head>
+<body>
+
+<div class="chat-widget">
+  <div class="header">
+    <div class="logo"></div>
+    <div class="header-text">
+      <div class="header-title">LISUN Customer Support</div>
+      <div class="header-subtitle">We're online and here to help!</div>
+    </div>
+    <div class="minimize-btn"></div>
+  </div>
+
+  <div class="body">
+    <div class="welcome-title">Welcome to LISUN</div>
+    <div class="welcome-subtitle">Please fill in your details to start a conversation.</div>
+
+    <form>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Last Name <span class="required">*</span></label>
+          <input type="text" placeholder="e.g. Smith">
+        </div>
+        <div class="form-group">
+          <label>First Name <span class="required">*</span></label>
+          <input type="text" placeholder="e.g. John">
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label>Company <span class="required">*</span></label>
+          <input type="text" placeholder="Company name">
+        </div>
+        <div class="form-group">
+          <label>Phone <span class="required">*</span></label>
+          <div class="phone-input-wrapper">
+            <div class="phone-prefix">
+              <span class="flag"></span>
+              <span>+44</span>
+            </div>
+            <input type="tel" placeholder="7700 000000">
+          </div>
+        </div>
+      </div>
+
+      <div class="form-group full" style="margin-bottom: 14px;">
+        <label>Email <span class="required">*</span></label>
+        <input type="email" placeholder="you@company.com">
+      </div>
+
+      <div class="form-group full" style="margin-bottom: 16px;">
+        <label>Additional Info <span class="required">*</span></label>
+        <textarea placeholder="Briefly describe your needs, product interest, or any questions..."></textarea>
+      </div>
+
+      <button type="submit" class="submit-btn">Start Conversation</button>
+    </form>
+
+    <div class="footer-text">LISUN ELECTRONICS (SHANGHAI) CO., LTD · CIE Member · ISO 9001</div>
+  </div>
+</div>
+
+<button class="fab" aria-label="Close chat"></button>
+
+</body>
+</html>

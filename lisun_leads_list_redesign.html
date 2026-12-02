@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>客户线索 — LISUN Chat</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen-Sans, Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
+    background: #f0f0f1;
+    color: #3c434a;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .wrap { max-width: 1200px; margin: 20px auto; padding: 0 20px; }
+  h1 { font-size: 23px; font-weight: 400; margin: 0; color: #1d2327; }
+
+  .page-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .button {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 6px 14px; border-radius: 3px;
+    border: 1px solid #2271b1; background: #2271b1; color: #fff;
+    font-size: 13px; cursor: pointer; text-decoration: none;
+  }
+  .button:hover { background: #135e96; border-color: #135e96; }
+  .button-secondary { background: #f6f7f7; color: #2271b1; border-color: #2271b1; }
+  .button-secondary:hover { background: #f0f6fc; }
+  .button-small { padding: 4px 10px; font-size: 12px; }
+  .button-danger { background: #d63638; border-color: #d63638; }
+  .button-danger:hover { background: #b32d2e; border-color: #b32d2e; }
+  .button-link {
+    background: none; border: none; color: #2271b1;
+    padding: 4px 0; font-size: 12px; cursor: pointer;
+    text-decoration: underline;
+  }
+  .button-link:hover { color: #135e96; }
+
+  .search-bar {
+    background: #fff;
+    border: 1px solid #c3c4c7;
+    border-radius: 4px;
+    padding: 12px 16px;
+    margin-bottom: 12px;
+  }
+  .search-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+  }
+  .search-input-wrap {
+    position: relative;
+    flex: 1 1 240px;
+    min-width: 200px;
+  }
+  .search-input-wrap input {
+    width: 100%;
+    padding: 6px 10px 6px 32px;
+    border: 1px solid #8c8f94;
+    border-radius: 3px;
+    font-size: 13px;
+    font-family: inherit;
+  }
+  .search-input-wrap input:focus {
+    border-color: #2271b1;
+    box-shadow: 0 0 0 1px #2271b1;
+    outline: none;
+  }
+  .search-icon {
+    position: absolute;
+    left: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: #8c8f94;
+    pointer-events: none;
+  }
+  .filter-select {
+    padding: 6px 24px 6px 8px;
+    border: 1px solid #8c8f94;
+    border-radius: 3px;
+    font-size: 13px;
+    font-family: inherit;
+    background: #fff;
+    min-width: 120px;
+  }
+  .filter-select:focus {
+    border-color: #2271b1;
+    box-shadow: 0 0 0 1px #2271b1;
+    outline: none;
+  }
+  .date-range {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .date-range input {
+    padding: 6px 8px;
+    border: 1px solid #8c8f94;
+    border-radius: 3px;
+    font-size: 13px;
+    font-family: inherit;
+    width: 130px;
+  }
+  .date-range span { color: #646970; font-size: 12px; }
+
+  .checkbox-group {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .checkbox-group label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 13px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .checkbox-group input[type="checkbox"] { margin: 0; }
+  .checkbox-group .group-label {
+    font-size: 12px;
+    color: #646970;
+    font-weight: 500;
+    margin-right: 4px;
+  }
+
+  .advanced-filters {
+    display: none;
+    width: 100%;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid #f0f0f1;
+    flex-wrap: wrap;
+    gap: 16px;
+    align-items: flex-end;
+  }
+  .advanced-filters.open { display: flex; }
+  .filter-group { display: flex; flex-direction: column; gap: 4px; }
+  .filter-group label { font-size: 11px; color: #646970; font-weight: 500; }
+
+  .active-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    margin-bottom: 12px;
+  }
+  .active-filters.hidden { display: none; }
+  .filter-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 10px;
+    background: #f0f6fc;
+    border: 1px solid #c5d9ed;
+    border-radius: 12px;
+    font-size: 12px;
+    color: #2271b1;
+  }
+  .filter-tag .remove {
+    cursor: pointer;
+    color: #2271b1;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .filter-tag .remove:hover { color: #d63638; }
+  .clear-all { font-size: 12px; color: #d63638; cursor: pointer; }
+  .clear-all:hover { text-decoration: underline; }
+
+  .wp-list-table {
+    width: 100%; border-collapse: collapse;
+    background: #fff; border: 1px solid #c3c4c7;
+    box-shadow: 0 1px 1px rgba(0,0,0,.04);
+  }
+  .wp-list-table thead th {
+    text-align: left; padding: 10px 12px; font-weight: 600;
+    color: #1d2327; border-bottom: 1px solid #c3c4c7;
+    background: #fff; font-size: 13px; white-space: nowrap;
+  }
+  .wp-list-table thead th.sortable { cursor: pointer; }
+  .wp-list-table thead th.sortable:hover { color: #2271b1; }
+  .wp-list-table thead th .sort-icon {
+    display: inline-block; width: 0; height: 0;
+    margin-left: 4px; vertical-align: middle;
+    border-left: 4px solid transparent; border-right: 4px solid transparent;
+    border-bottom: 5px solid #646970;
+  }
+  .wp-list-table tbody td {
+    padding: 10px 12px; border-bottom: 1px solid #f0f0f1;
+    vertical-align: middle; font-size: 13px; color: #3c434a;
+  }
+  .wp-list-table tbody tr:hover { background: #f6f7f7; }
+  .wp-list-table tbody tr:last-child td { border-bottom: none; }
+
+  .check-column { width: 32px; padding: 10px 0 10px 12px !important; text-align: center; }
+  .check-column input { margin: 0; }
+
+  .name-link { color: #2271b1; text-decoration: none; font-weight: 500; }
+  .name-link:hover { text-decoration: underline; color: #135e96; }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 8px; border-radius: 12px;
+    font-size: 11px; font-weight: 500; line-height: 1.4;
+  }
+  .badge-presale { background: #edfaef; color: #00a32a; }
+  .badge-aftersale { background: #f0f6fc; color: #2271b1; }
+  .badge-chat { background: #fcf9e8; color: #996b00; }
+  .badge-form { background: #f0f0f1; color: #646970; }
+
+  .send-status {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 12px;
+  }
+  .send-status.sent { color: #00a32a; }
+  .send-status.retry { color: #d63638; }
+  .send-status .dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+  .send-status.sent .dot { background: #00a32a; }
+  .send-status.retry .dot { background: #d63638; }
+
+  .corr-count {
+    display: inline-block; min-width: 20px; text-align: center;
+    padding: 1px 6px; border-radius: 10px;
+    font-size: 11px; font-weight: 600;
+  }
+  .corr-zero { color: #646970; background: #f0f0f1; }
+  .corr-active { color: #d63638; background: #fcf0f1; }
+
+  .empty { color: #c3c4c7; font-style: italic; }
+
+  .tablenav {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 12px;
+    font-size: 12px;
+    color: #646970;
+  }
+  .tablenav .displaying-num { font-style: italic; }
+  .tablenav .pagination {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .tablenav .pagination a,
+  .tablenav .pagination span {
+    display: inline-block;
+    padding: 4px 8px;
+    border: 1px solid #c3c4c7;
+    border-radius: 3px;
+    text-decoration: none;
+    color: #2271b1;
+    font-size: 12px;
+    background: #fff;
+  }
+  .tablenav .pagination a:hover { background: #f0f6fc; }
+  .tablenav .pagination span.current {
+    background: #2271b1;
+    color: #fff;
+    border-color: #2271b1;
+  }
+  .tablenav .pagination .dots {
+    border: none;
+    background: transparent;
+    color: #646970;
+  }
+
+  .bulk-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .bulk-actions select {
+    padding: 4px 8px; border: 1px solid #8c8f94;
+    border-radius: 3px; font-size: 13px; background: #fff;
+  }
+
+  @media (max-width: 782px) {
+    .page-header { flex-direction: column; align-items: flex-start; }
+    .search-row { flex-direction: column; align-items: stretch; }
+    .search-input-wrap { flex: 1 1 auto; }
+    .checkbox-group { justify-content: flex-start; }
+    .wp-list-table { display: block; overflow-x: auto; }
+  }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <div class="page-header">
+    <h1>客户线索</h1>
+    <button class="button button-secondary button-small">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-right:4px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      导出 CSV
+    </button>
+  </div>
+
+  <!-- Search & Filter Bar -->
+  <div class="search-bar">
+    <div class="search-row">
+      <div class="search-input-wrap">
+        <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+        <input type="text" placeholder="搜索姓名、公司、邮箱、电话...">
+      </div>
+
+      <div class="checkbox-group">
+        <span class="group-label">对话类型:</span>
+        <label><input type="checkbox" checked> 售前</label>
+        <label><input type="checkbox" checked> 售后</label>
+      </div>
+
+      <div class="checkbox-group">
+        <span class="group-label">来源:</span>
+        <label><input type="checkbox" checked> Chat</label>
+        <label><input type="checkbox" checked> Form</label>
+      </div>
+
+      <select class="filter-select">
+        <option value="">所有国家</option>
+        <option>China</option>
+        <option>United States</option>
+        <option>United Kingdom</option>
+        <option>Germany</option>
+        <option>Japan</option>
+        <option>India</option>
+      </select>
+
+      <select class="filter-select">
+        <option value="">发送状态</option>
+        <option>已发</option>
+        <option>重发</option>
+      </select>
+
+      <div class="date-range">
+        <input type="date" value="2026-07-01">
+        <span>至</span>
+        <input type="date" value="2026-07-15">
+      </div>
+
+      <button class="button button-small">筛选</button>
+      <button class="button-link" onclick="toggleAdvanced()">高级筛选 ▼</button>
+    </div>
+
+    <!-- Advanced Filters -->
+    <div class="advanced-filters" id="advancedFilters">
+      <div class="filter-group">
+        <label>修正次数</label>
+        <select class="filter-select">
+          <option>全部</option>
+          <option>0 次</option>
+          <option>≥ 1 次</option>
+          <option>≥ 2 次</option>
+        </select>
+      </div>
+      <div class="filter-group">
+        <label>排序方式</label>
+        <select class="filter-select">
+          <option>日期 ↓ 最新</option>
+          <option>日期 ↑ 最早</option>
+          <option>修正次数 ↓</option>
+          <option>姓名 A-Z</option>
+        </select>
+      </div>
+      <div class="filter-group">
+        <label>每页显示</label>
+        <select class="filter-select">
+          <option>20</option>
+          <option>50</option>
+          <option>100</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <!-- Active Filters -->
+  <div class="active-filters" id="activeFilters">
+    <span style="font-size:12px;color:#646970;">当前筛选:</span>
+    <span class="filter-tag">日期: 2026-07-01 ~ 2026-07-15 <span class="remove">×</span></span>
+    <span class="filter-tag">对话类型: 售前 <span class="remove">×</span></span>
+    <span class="filter-tag">来源: Chat <span class="remove">×</span></span>
+    <span class="clear-all">清除全部</span>
+  </div>
+
+  <!-- Bulk Actions -->
+  <div class="bulk-actions">
+    <select>
+      <option>批量操作</option>
+      <option>删除</option>
+    </select>
+    <button class="button button-small button-danger">应用</button>
+  </div>
+
+  <!-- Table -->
+  <table class="wp-list-table">
+    <thead>
+      <tr>
+        <th class="check-column"><input type="checkbox"></th>
+        <th class="sortable">日期 <span class="sort-icon"></span></th>
+        <th>对话类型</th>
+        <th>对话来源</th>
+        <th>姓名</th>
+        <th>公司</th>
+        <th>国家</th>
+        <th>发送状态</th>
+        <th>修正次数</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="check-column"><input type="checkbox"></td>
+        <td>2026-07-15 12:06:35</td>
+        <td><span class="badge badge-presale">🛒 售前</span></td>
+        <td><span class="badge badge-chat">💬 Chat</span></td>
+        <td><a href="#" class="name-link">PENG XIAOLIN</a></td>
+        <td>LISUN GROUP</td>
+        <td>China</td>
+        <td><span class="send-status retry"><span class="dot"></span> 重发</span></td>
+        <td><span class="corr-count corr-zero">0</span></td>
+      </tr>
+      <tr>
+        <td class="check-column"><input type="checkbox"></td>
+        <td>2026-07-14 18:54:09</td>
+        <td><span class="badge badge-presale">🛒 售前</span></td>
+        <td><span class="badge badge-form">📝 Form</span></td>
+        <td><a href="#" class="name-link">Dr. Emily Chen</a></td>
+        <td>Precision Optics Ltd.</td>
+        <td>United Kingdom</td>
+        <td><span class="send-status retry"><span class="dot"></span> 重发</span></td>
+        <td><span class="corr-count corr-active">1</span></td>
+      </tr>
+      <tr>
+        <td class="check-column"><input type="checkbox"></td>
+        <td>2026-07-02 11:51:16</td>
+        <td><span class="badge badge-aftersale">🔧 售后</span></td>
+        <td><span class="badge badge-chat">💬 Chat</span></td>
+        <td><a href="#" class="name-link">Peng James</a></td>
+        <td class="empty">—</td>
+        <td>China</td>
+        <td><span class="send-status sent"><span class="dot"></span> 已发</span></td>
+        <td><span class="corr-count corr-zero">0</span></td>
+      </tr>
+      <tr>
+        <td class="check-column"><input type="checkbox"></td>
+        <td>2026-07-02 02:34:42</td>
+        <td><span class="badge badge-presale">🛒 售前</span></td>
+        <td><span class="badge badge-form">📝 Form</span></td>
+        <td><a href="#" class="name-link">Harper Allison</a></td>
+        <td>wedg</td>
+        <td>United States</td>
+        <td><span class="send-status sent"><span class="dot"></span> 已发</span></td>
+        <td><span class="corr-count corr-active">2</span></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- Bottom: pagination + count only -->
+  <div class="tablenav">
+    <div class="pagination">
+      <a href="#">«</a>
+      <a href="#">‹</a>
+      <span class="current">1</span>
+      <a href="#">2</a>
+      <a href="#">3</a>
+      <span class="dots">…</span>
+      <a href="#">10</a>
+      <a href="#">›</a>
+      <a href="#">»</a>
+    </div>
+    <div class="displaying-num">共 4 项</div>
+  </div>
+</div>
+
+<script>
+  function toggleAdvanced() {
+    const el = document.getElementById('advancedFilters');
+    el.classList.toggle('open');
+  }
+</script>
+
+</body>
+</html>

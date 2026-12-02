@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>New Lead Notification</title>
+<style>
+/* Reset */
+body, table, td, p, h1, h2, h3, h4, ul, li { margin: 0; padding: 0; }
+body { background-color: #e5e9f0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+
+/* Outer wrapper */
+.email-wrapper { width: 100%; max-width: 720px; margin: 0 auto; }
+
+/* One big unified card */
+.unified-card {
+    background-color: #ffffff;
+    border-radius: 20px;
+    box-shadow: 0 4px 24px rgba(0,0,0,0.08);
+    overflow: hidden;
+}
+
+/* Section */
+.section {
+    padding: 28px 32px;
+    border-bottom: 1px solid #f1f5f9;
+}
+.section:last-child { border-bottom: none; }
+
+/* Section Header with Number Badge */
+.section-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 20px;
+}
+.section-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    background-color: #2563eb;
+    color: #ffffff;
+    font-size: 14px;
+    font-weight: 700;
+    border-radius: 8px;
+    flex-shrink: 0;
+}
+.section-title {
+    font-size: 17px;
+    font-weight: 700;
+    color: #1e293b;
+    letter-spacing: -0.2px;
+}
+
+/* Header section (no badge) */
+.header-section {
+    background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+    padding: 32px 32px;
+    color: #ffffff;
+}
+.header-section h1 {
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+    margin-bottom: 6px;
+}
+.header-section .meta {
+    font-size: 13px;
+    color: #a0aec0;
+}
+.header-section .meta strong { color: #e2e8f0; }
+
+/* Info Grid Cards */
+.info-grid {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 12px 12px;
+}
+.info-cell {
+    background-color: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 14px 16px;
+    vertical-align: top;
+    width: 50%;
+}
+.info-cell .label {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: #94a3b8;
+    margin-bottom: 6px;
+}
+.info-cell .value {
+    font-size: 14px;
+    font-weight: 600;
+    color: #1e293b;
+    word-break: break-word;
+}
+.info-cell .value a {
+    color: #2563eb;
+    text-decoration: none;
+}
+.info-cell .value a:hover { text-decoration: underline; }
+
+/* Badge */
+.badge {
+    display: inline-block;
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 600;
+    background-color: #dbeafe;
+    color: #1d4ed8;
+}
+
+/* Journey Box - everything inside one card */
+.journey-box {
+    background-color: #f8fafc;
+    border-radius: 12px;
+    padding: 20px 24px;
+    border: 1px solid #e2e8f0;
+}
+.journey-date {
+    font-size: 14px;
+    font-weight: 700;
+    color: #1e293b;
+    margin-bottom: 4px;
+}
+.journey-time {
+    font-size: 12px;
+    color: #94a3b8;
+    margin-bottom: 16px;
+}
+.timeline {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+.timeline-item {
+    position: relative;
+    padding-left: 20px;
+    padding-bottom: 14px;
+    border-left: 2px solid #e2e8f0;
+    margin-left: 5px;
+}
+.timeline-item:last-child {
+    padding-bottom: 0;
+    border-left: 2px solid transparent;
+}
+.timeline-item::before {
+    content: '';
+    position: absolute;
+    left: -6px;
+    top: 2px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background-color: #cbd5e1;
+    border: 2px solid #ffffff;
+    box-shadow: 0 0 0 1px #cbd5e1;
+}
+.timeline-item.search::before { background-color: #3b82f6; box-shadow: 0 0 0 1px #3b82f6; }
+.timeline-item.page::before { background-color: #f59e0b; box-shadow: 0 0 0 1px #f59e0b; }
+.timeline-item.submit::before { background-color: #10b981; box-shadow: 0 0 0 1px #10b981; }
+.timeline-item .tl-time {
+    font-size: 11px;
+    color: #94a3b8;
+    margin-bottom: 2px;
+}
+.timeline-item .tl-text {
+    font-size: 13px;
+    color: #334155;
+    line-height: 1.5;
+}
+.timeline-item .tl-text a {
+    color: #2563eb;
+    font-size: 12px;
+    word-break: break-all;
+}
+.timeline-item .tl-duration {
+    font-size: 11px;
+    color: #94a3b8;
+    margin-left: 4px;
+}
+.journey-summary {
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid #e2e8f0;
+    font-size: 12px;
+    color: #64748b;
+    font-weight: 500;
+}
+
+/* Simple row inside journey box */
+.simple-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 16px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid #e2e8f0;
+}
+.simple-row:first-of-type {
+    margin-top: 16px;
+}
+.simple-row .row-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: #64748b;
+    min-width: 80px;
+    flex-shrink: 0;
+    line-height: 1.6;
+}
+.simple-row .row-value {
+    font-size: 13px;
+    color: #2563eb;
+    line-height: 1.6;
+    word-break: break-all;
+}
+.simple-row .row-value a {
+    color: #2563eb;
+    text-decoration: none;
+}
+.simple-row .row-value.location {
+    color: #1e293b;
+    font-weight: 500;
+}
+
+/* Summary Box */
+.summary-box {
+    background-color: #f8fafc;
+    border-radius: 12px;
+    padding: 20px 24px;
+    font-size: 13px;
+    line-height: 1.8;
+    color: #475569;
+    border: 1px solid #e2e8f0;
+}
+.summary-box ul {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+.summary-box li {
+    padding-left: 16px;
+    position: relative;
+    margin-bottom: 8px;
+}
+.summary-box li:last-child { margin-bottom: 0; }
+.summary-box li::before {
+    content: '—';
+    position: absolute;
+    left: 0;
+    color: #94a3b8;
+}
+
+/* Conversation */
+.conversation-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+.msg-item {
+    margin-bottom: 16px;
+    display: flex;
+    flex-direction: column;
+}
+.msg-item.customer { align-items: flex-end; }
+.msg-item.ai { align-items: flex-start; }
+.msg-header {
+    font-size: 11px;
+    color: #94a3b8;
+    margin-bottom: 4px;
+    font-weight: 500;
+}
+.msg-bubble {
+    max-width: 85%;
+    padding: 12px 16px;
+    border-radius: 16px;
+    font-size: 13px;
+    line-height: 1.6;
+}
+.msg-bubble.customer {
+    background-color: #2563eb;
+    color: #ffffff;
+    border-bottom-right-radius: 4px;
+}
+.msg-bubble.ai {
+    background-color: #f1f5f9;
+    color: #334155;
+    border-bottom-left-radius: 4px;
+    border: 1px solid #e2e8f0;
+}
+.product-links {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid #e2e8f0;
+}
+.product-links a {
+    display: block;
+    font-size: 12px;
+    color: #2563eb;
+    text-decoration: none;
+    padding: 3px 0;
+}
+
+/* Footer */
+.footer-section {
+    background-color: #f8fafc;
+    padding: 16px 32px;
+    border-top: 1px solid #f1f5f9;
+    text-align: center;
+}
+.session-id {
+    font-size: 11px;
+    color: #94a3b8;
+    font-family: monospace;
+}
+
+/* Responsive */
+@media screen and (max-width: 600px) {
+    .section { padding: 20px 20px; }
+    .header-section { padding: 24px 20px; }
+    .footer-section { padding: 14px 20px; }
+    .info-grid { border-spacing: 8px 8px; }
+    .info-cell { padding: 12px 14px; }
+    .info-cell .value { font-size: 13px; }
+    .msg-bubble { max-width: 90%; }
+    .simple-row { flex-direction: column; gap: 4px; }
+    .simple-row .row-label { min-width: auto; }
+}
+</style>
+</head>
+<body>
+
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color:#e5e9f0;">
+<tr>
+<td align="center" style="padding: 24px 16px;">
+
+<table class="email-wrapper" role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%">
+
+<!-- Unified Card -->
+<tr>
+<td>
+    <div class="unified-card">
+
+        <!-- Header -->
+        <div class="header-section">
+            <h1>New Lead Notification</h1>
+            <div class="meta">lisun online chatbot &middot; <strong>2026-07-10 11:25:40</strong></div>
+        </div>
+
+        <!-- 01 Customer Profile -->
+        <div class="section">
+            <div class="section-header">
+                <span class="section-badge">01</span>
+                <span class="section-title">Customer Profile</span>
+            </div>
+            <table class="info-grid">
+                <tr>
+                    <td class="info-cell">
+                        <div class="label">Name</div>
+                        <div class="value">Jhon Wighu</div>
+                    </td>
+                    <td class="info-cell">
+                        <div class="label">Company</div>
+                        <div class="value">XWD</div>
+                    </td>
+                </tr>
+                <tr>
+                    <td class="info-cell">
+                        <div class="label">Email</div>
+                        <div class="value"><a href="mailto:238@qq.com">238@qq.com</a></div>
+                    </td>
+                    <td class="info-cell">
+                        <div class="label">Phone</div>
+                        <div class="value"><a href="tel:+8618611861326">+86 18611861326</a></div>
+                    </td>
+                </tr>
+                <tr>
+                    <td class="info-cell">
+                        <div class="label">Type</div>
+                        <div class="value"><span class="badge">Pre-sale</span></div>
+                    </td>
+                    <td class="info-cell">
+                        <div class="label">Interested Products</div>
+                        <div class="value">LPCE-2 / LPCE / LMS</div>
+                    </td>
+                </tr>
+            </table>
+        </div>
+
+        <!-- 02 Customer Journey -->
+        <div class="section">
+            <div class="section-header">
+                <span class="section-badge">02</span>
+                <span class="section-title">Customer Journey</span>
+            </div>
+            <div class="journey-box">
+                <div class="journey-date">07/10/2026</div>
+                <div class="journey-time">03:23</div>
+                <ul class="timeline">
+                    <li class="timeline-item search">
+                        <div class="tl-time">03:23</div>
+                        <div class="tl-text"><strong>Search</strong> &mdash; Google <a href="https://www.google.com/">https://www.google.com/</a></div>
+                    </li>
+                    <li class="timeline-item search">
+                        <div class="tl-time">03:23</div>
+                        <div class="tl-text">Ledlm 80pl <span class="tl-duration">(8 seconds)</span></div>
+                    </li>
+                    <li class="timeline-item search">
+                        <div class="tl-time">03:23</div>
+                        <div class="tl-text">Lm 80 In Led Lighting <span class="tl-duration">(14 seconds)</span></div>
+                    </li>
+                    <li class="timeline-item search">
+                        <div class="tl-time">03:23</div>
+                        <div class="tl-text">Lm 79 And Lm 80 Test Solutions <span class="tl-duration">(8 seconds)</span></div>
+                    </li>
+                    <li class="timeline-item search">
+                        <div class="tl-time">03:23</div>
+                        <div class="tl-text">Analysis Of Is 16102 22026 Standard Update And Lisuns Adaptation Solutions <span class="tl-duration">(3 seconds)</span></div>
+                    </li>
+                    <li class="timeline-item search">
+                        <div class="tl-time">03:23</div>
+                        <div class="tl-text">Cases <span class="tl-duration">(4 seconds)</span></div>
+                    </li>
+                    <li class="timeline-item page">
+                        <div class="tl-time">03:23</div>
+                        <div class="tl-text">Egypt Customer Successfully Installed Lisun Lpce 2 Lms 9000c High Precision Spectroradiometer Integrating Sphere System And Lsg 1800a High Precision Rotation Luminaire Goniophotometer</div>
+                    </li>
+                    <li class="timeline-item submit">
+                        <div class="tl-time">03:23</div>
+                        <div class="tl-text"><strong style="color:#10b981;">widget submitted</strong></div>
+                    </li>
+                </ul>
+                <div class="journey-summary">User took <strong>6 steps</strong> over <strong>0 minutes</strong></div>
+                <!-- Chat Page & Location inside journey box -->
+                <div class="simple-row">
+                    <div class="row-label">Chat Page</div>
+                    <div class="row-value">
+                        <a href="https://www.ledsvip.com/cases/egypt-customer-successfully-installed-lisun-lpce-2-lms-9000c-high-precision-spectroradiometer-integrating-sphere-system-and-lsg-1800a-high-precision-rotation-luminaire-goniophotometer.html">https://www.ledsvip.com/cases/egypt-customer-successfully-installed-lisun-lpce-2-lms-9000c-high-precision-spectroradiometer-integrating-sphere-system-and-lsg-1800a-high-precision-rotation-luminaire-goniophotometer.html</a>
+                    </div>
+                </div>
+                <div class="simple-row">
+                    <div class="row-label">Location</div>
+                    <div class="row-value location">
+                        <span style="color: #ef4444; margin-right: 4px;">&#128205;</span> Hong Kong, New Territories, Hong Kong
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 03 Conversation Summary -->
+        <div class="section">
+            <div class="section-header">
+                <span class="section-badge">03</span>
+                <span class="section-title">Conversation Summary</span>
+            </div>
+            <div class="summary-box">
+                <ul>
+                    <li>Customer: Jhon Wighu from company xwd, located in China (based on email domain and phone country code).</li>
+                    <li>This is a pre-sale inquiry.</li>
+                    <li>The customer asked if there is a sales agent in Egypt and expressed interest in the LPCE-2 (LMS-9000C) system.</li>
+                    <li>The product discussed is the LPCE-2 (LMS-9000C) integrating sphere spectroradiometer system, compliant with LM-79 standards.</li>
+                    <li>Action needed: Sales team should provide a quotation and shipping details to Egypt, as the customer is interested in purchasing.</li>
+                </ul>
+            </div>
+        </div>
+
+        <!-- 04 Conversation Details -->
+        <div class="section">
+            <div class="section-header">
+                <span class="section-badge">04</span>
+                <span class="section-title">Conversation Details</span>
+            </div>
+            <ul class="conversation-list">
+                <li class="msg-item customer">
+                    <div class="msg-header">Customer &middot; 11:24</div>
+                    <div class="msg-bubble customer">jhon wighu / xwd / +86 18611861326 / : hi</div>
+                </li>
+                <li class="msg-item customer">
+                    <div class="msg-header">Customer &middot; 11:25</div>
+                    <div class="msg-bubble customer">do you have sales agent in Egypt</div>
+                </li>
+                <li class="msg-item ai">
+                    <div class="msg-header">LISUN AI &middot; 11:25</div>
+                    <div class="msg-bubble ai">
+                        Hello Jhon, thank you for reaching out. We do not have a dedicated sales agent in Egypt, but we can ship our instruments directly to you from our Shanghai factory. Our sales team can provide full support via email or WhatsApp. If you'd like a quotation, please let me know which product you are interested in, and we will assist you promptly.
+                    </div>
+                </li>
+                <li class="msg-item customer">
+                    <div class="msg-header">Customer &middot; 11:25</div>
+                    <div class="msg-bubble customer">LPCE-2 (LMS-9000C)</div>
+                </li>
+                <li class="msg-item ai">
+                    <div class="msg-header">LISUN AI &middot; 11:25</div>
+                    <div class="msg-bubble ai">
+                        Thank you for your interest in the <strong>LPCE-2 (LMS-9000C)</strong> system. This is a high-precision integrating sphere spectroradiometer system designed for measuring photometric, colorimetric, and electrical parameters of LEDs and LED lamps, compliant with LM-79 standards.<br><br>
+                        For pricing and a quotation, please share your contact details (name, email, company, phone) and our sales team will get back to you within 24 hours. Could you also let me know your country so we can provide accurate shipping information?
+                        <div class="product-links">
+                            <a href="#">&#128206; LED Integrating Sphere Spectroradiometer System</a>
+                            <a href="#">&#128206; High Precision CCD Spectroradiometer (LMS-9000C)</a>
+                            <a href="#">&#128206; UV Lamp Test System (LPCE-2(LMS-9000CUV))</a>
+                        </div>
+                    </div>
+                </li>
+            </ul>
+        </div>
+
+        <!-- Footer -->
+        <div class="footer-section">
+            <div class="session-id">Session: 04f15a5e-8ac6-4869-a3d2-0e7101f2c3d1</div>
+        </div>
+
+    </div>
+</td>
+</tr>
+
+</table>
+
+</td>
+</tr>
+</table>
+
+</body>
+</html>

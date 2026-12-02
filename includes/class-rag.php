@@ -1,0 +1,575 @@
+<?php
+/**
+ * RAG (Retrieval-Augmented Generation) Engine
+ *
+ * Searches lisun_knowledge_chunks + products.json for relevant context,
+ * returns ranked results with source URLs for citation.
+ *
+ * @package LISUN_Online_Chat
+ */
+
+class LISUN_Online_Chat_RAG {
+
+    private static $table_exists = null;
+
+    /**
+     * Check whether the knowledge chunks table exists (cached).
+     */
+    private static function has_table() {
+        if (self::$table_exists !== null) return self::$table_exists;
+        global $wpdb;
+        $table = $wpdb->prefix . 'lisun_knowledge_chunks';
+        self::$table_exists = (bool) $wpdb->get_var($wpdb->prepare("SHOW TABLES LIKE %s", $table));
+        return self::$table_exists;
+    }
+
+    /**
+     * Search knowledge base for relevant content.
+     *
+     * @param string $query  User query
+     * @param int    $top_k  Max results to return
+     * @return array Array of ['content', 'source_url', 'source_title', 'source_type', 'score']
+     */
+    public static function search($query, $top_k = 0) {
+        global $wpdb;
+        if ($top_k <= 0) {
+            $top_k = (int) get_option('lisun_online_search_top_k', 5);
+        }
+        $results = [];
+
+        // Skip knowledge base queries if table doesn't exist yet
+        if (!self::has_table()) {
+            return self::search_products_json($query, $top_k);
+        }
+
+        // 1. Try MySQL FULLTEXT search on knowledge chunks
+        $ft_results = self::fulltext_search($query, $top_k);
+
+        // 2. Fallback to LIKE search if FULLTEXT returns nothing
+        if (empty($ft_results)) {
+            $ft_results = self::like_search($query, $top_k);
+        }
+
+        // 3. Product search from products.json (existing logic)
+        $product_results = LISUN_Online_Chat_RAG::search_products_json($query, $top_k);
+
+        // 4. Sales scripts search (pre-sale / after-sale talk scripts)
+        $script_results = self::search_sales_scripts($query, $top_k);
+
+        // 5. Semantic search via text embeddings (silently skipped until vectors exist)
+        $semantic_results = LISUN_Online_Chat_Text_Embedding::is_ready()
+            ? LISUN_Online_Chat_Text_Embedding::search_semantic($query, $top_k)
+            : [];
+
+        // 5b. Semantic search over products.json (covers the ~1,800 products that
+        // lack a product_parent knowledge chunk and would otherwise be invisible
+        // to semantic retrieval). Silently skipped until product vectors exist.
+        $semantic_product_results = LISUN_Online_Chat_Product_Embedding::is_ready()
+            ? self::search_products_semantic($query, $top_k)
+            : [];
+
+        // 6. Merge all results and rank by score desc (keyword + semantic together)
+        $results = array_merge($script_results, $ft_results, $semantic_results, $product_results, $semantic_product_results);
+        usort($results, function($a, $b) { return $b['score'] <=> $a['score']; });
+
+        // 7. Parent-child resolution: if a result is a child chunk, fetch its parent
+        $resolved = [];
+        foreach ($results as $r) {
+            $type = $r['source_type'] ?? '';
+            $url  = $r['source_url'] ?? '';
+
+            // Child chunk → resolve to parent for complete context
+            if ($type === 'product_child' && !empty($url)) {
+                $parent = self::fetch_parent($url);
+                if ($parent) {
+                    $r['content']      = $parent['content'];       // replace with full parent
+                    $r['source_type']  = 'product_parent';
+                    $r['_resolved']    = true;                     // mark as resolved
+                }
+            }
+
+            $resolved[] = $r;
+        }
+
+        // 8. Dedup (keep highest score). The same product shows up twice — once as
+        // a "product" (products.json) and once as a "product_parent" knowledge
+        // chunk — with different source_urls, so merge by product identity rather
+        // than URL; everything else still dedups by source_url.
+        $seen = [];
+        $deduped = [];
+        foreach ($resolved as $r) {
+            $key = self::dedup_key($r);
+            if ($key !== '' && in_array($key, $seen)) continue;
+            if ($key !== '') $seen[] = $key;
+            $deduped[] = $r;
+            if (count($deduped) >= $top_k) break;
+        }
+
+        return $deduped;
+    }
+
+    /**
+     * Canonical dedup key for a search result.
+     *
+     * The same physical product appears as a "product" result (title = "NameEn
+     * (CODE)") and as a "product_parent" chunk (title = "NameEn"), with different
+     * source_urls. Normalize both to the bare product name so they merge. Other
+     * result types keep their source_url as the key (empty URL → no key, kept
+     * as-is, e.g. sales scripts).
+     *
+     * @param array $r
+     * @return string
+     */
+    private static function dedup_key($r) {
+        $type  = $r['source_type'] ?? '';
+        $title = $r['source_title'] ?? '';
+        $url   = $r['source_url'] ?? '';
+
+        if ($type === 'product' || $type === 'product_parent') {
+            // Strip the trailing " (CODE)" that product results append to the name.
+            $name = strtolower(trim(preg_replace('/\s*\([A-Z0-9][A-Z0-9\-\.]*\)\s*$/', '', $title)));
+            if ($name !== '') return 'product:' . $name;
+        }
+
+        return $url !== '' ? 'url:' . $url : '';
+    }
+
+    /**
+     * MySQL FULLTEXT search in knowledge chunks.
+     */
+    private static function fulltext_search($query, $top_k) {
+        global $wpdb;
+
+        if (!self::has_table()) return [];
+
+        // OR-mode boolean query (bare terms, no leading "+") so a chunk matching
+        // ANY query term is a candidate. MySQL's boolean relevance already does
+        // tf×idf weighting, so a chunk where a rare term ("ppfd") appears many
+        // times outranks one where it appears once. The old "+term" AND mode
+        // required every term to be present, which hid strong single-term matches.
+        $words = preg_split('/[^a-zA-Z0-9_-]+/', $query);
+        $words = array_filter($words, function($w) { return strlen($w) >= 2; });
+        $words = LISUN_Online_Chat_Engine::remove_stopwords($words);
+
+        if (empty($words)) return [];
+
+        $terms = array_map(function($w) { return $w . '*'; }, $words);
+        $match_against = implode(' ', $terms);
+
+        // Suppress errors so WP_DEBUG doesn't print MySQL warnings into JSON output
+        $prev = $wpdb->suppress_errors(true);
+
+        $sql = $wpdb->prepare(
+            "SELECT content, source_url, source_title, source_type,
+                    MATCH(content) AGAINST(%s IN BOOLEAN MODE) AS relevance
+             FROM {$wpdb->prefix}lisun_knowledge_chunks
+             WHERE is_active = 1
+               AND MATCH(content) AGAINST(%s IN BOOLEAN MODE)
+             ORDER BY relevance DESC
+             LIMIT %d",
+            $match_against, $match_against, $top_k
+        );
+
+        $rows = $wpdb->get_results($sql, ARRAY_A);
+        $wpdb->suppress_errors($prev);
+
+        if (!is_array($rows)) return [];
+
+        // MySQL boolean relevance is an unbounded tf×idf-style score. Map it to a
+        // bounded [0,1] value with a saturation curve: strong matches (rel 20-40)
+        // land ~0.6-0.8, weak single-hit matches (rel 5-10) land ~0.25-0.4. The old
+        // relevance/max normalization always pinned the top result to 1.0 and let a
+        // weak keyword hit dominate honest semantic scores.
+        $K = 15.0;
+        $results = [];
+        foreach ($rows as $row) {
+            $rel   = (float) ($row['relevance'] ?? 0);
+            $score = $rel / ($rel + $K);
+            if ($score < 0.20) continue;
+            $results[] = [
+                'content'      => $row['content'],
+                'source_url'   => $row['source_url'],
+                'source_title' => $row['source_title'],
+                'source_type'  => $row['source_type'],
+                'score'        => round($score, 3),
+            ];
+        }
+
+        return $results;
+    }
+
+    /**
+     * LIKE-based fallback search.
+     */
+    private static function like_search($query, $top_k) {
+        global $wpdb;
+
+        if (!self::has_table()) return [];
+
+        $words = preg_split('/[^a-zA-Z0-9_-]+/', $query);
+        $words = array_filter($words, function($w) { return strlen($w) >= 3; });
+        $words = LISUN_Online_Chat_Engine::remove_stopwords($words);
+
+        if (empty($words)) return [];
+
+        $conditions = [];
+        $params = [];
+        foreach ($words as $w) {
+            $conditions[] = 'content LIKE %s';
+            $params[] = '%' . $wpdb->esc_like($w) . '%';
+        }
+        $where = implode(' AND ', $conditions);
+        $params[] = $top_k;
+
+        $prev = $wpdb->suppress_errors(true);
+        $sql = $wpdb->prepare(
+            "SELECT content, source_url, source_title, source_type
+             FROM {$wpdb->prefix}lisun_knowledge_chunks
+             WHERE is_active = 1 AND ({$where})
+             LIMIT %d",
+            $params
+        );
+
+        $rows = $wpdb->get_results($sql, ARRAY_A);
+        $wpdb->suppress_errors($prev);
+        if (!is_array($rows)) return [];
+
+        $results = [];
+        foreach ($rows as $row) {
+            $results[] = [
+                'content'      => $row['content'],
+                'source_url'   => $row['source_url'],
+                'source_title' => $row['source_title'],
+                'source_type'  => $row['source_type'],
+                'score'        => 0.5,
+            ];
+        }
+        return $results;
+    }
+
+    /**
+     * Search products.json using token matching.
+     * Delegates to LISUN_Online_Chat_Engine for the actual search logic.
+     * Returns results in the unified format with constructed product URLs.
+     */
+    private static function search_products_json($query, $top_k) {
+        // Use existing product search
+        $sources = LISUN_Online_Chat_Engine::search_products($query, $top_k);
+        $results = [];
+        $site_url = get_site_url();
+
+        foreach ($sources as $s) {
+            if (($s['score'] ?? 0) < 0.35) continue;
+            $code = $s['code'] ?? '';
+            // Try to resolve to real WordPress permalink
+            $url = $site_url;
+            if ($code) {
+                $url = self::find_product_url($code, $site_url);
+            }
+            $results[] = [
+                'content'      => ($s['nameEn'] ?? '') . ': ' . ($s['descriptionCn'] ?? ''),
+                'source_url'   => $url,
+                'source_title' => ($s['nameEn'] ?? '') . ' (' . $code . ')',
+                'source_type'  => 'product',
+                'score'        => $s['score'] ?? 0,
+            ];
+        }
+        return $results;
+    }
+
+    /**
+     * Semantic product search over products.json embeddings.
+     *
+     * Wraps LISUN_Online_Chat_Product_Embedding and maps its matches into the
+     * same unified result shape as search_products_json() (source_type "product",
+     * title "nameEn (CODE)", constructed product URL), so the downstream dedup
+     * merges semantic and keyword hits for the same product.
+     */
+    private static function search_products_semantic($query, $top_k) {
+        $matches = LISUN_Online_Chat_Product_Embedding::search_semantic_products($query, $top_k);
+        $results = [];
+        $site_url = get_site_url();
+
+        foreach ($matches as $m) {
+            if (($m['score'] ?? 0) < 0.35) continue;
+            $code = $m['code'] ?? '';
+            $url = $code ? self::find_product_url($code, $site_url) : $site_url;
+            $results[] = [
+                'content'      => $m['content'] ?? '',
+                'source_url'   => $url,
+                'source_title' => ($m['name_en'] ?? '') . ($code ? ' (' . $code . ')' : ''),
+                'source_type'  => 'product',
+                'score'        => $m['score'] ?? 0,
+            ];
+        }
+        return $results;
+    }
+
+    /**
+     * Search sales scripts (pre-sale / after-sale talk scripts).
+     *
+     * Uses FULLTEXT on question+answer, with keyword boost for
+     * exact trigger_keyword matches.
+     *
+     * @param string $query  User query
+     * @param int    $top_k  Max results to return
+     * @return array Array of ['content', 'source_url', 'source_title', 'source_type', 'score']
+     */
+
+    /**
+     * Resolve a product model code to its real WordPress permalink.
+     */
+    private static function find_product_url($code, $site_url) {
+        // First try: search by post title or content containing the model code
+        $posts = get_posts([
+            'post_type'      => 'products',
+            'posts_per_page' => 1,
+            's'              => $code,
+            'post_status'    => 'publish',
+        ]);
+        if (!empty($posts)) {
+            $url = get_permalink($posts[0]);
+            if ($url) return $url;
+        }
+
+        // Fallback: search by post_name (slug) containing model code
+        $posts = get_posts([
+            'post_type'      => 'products',
+            'posts_per_page' => 1,
+            'post_status'    => 'publish',
+            'meta_query'     => [[
+                'key'     => '_product_code',
+                'value'   => $code,
+                'compare' => 'LIKE',
+            ]],
+        ]);
+        if (!empty($posts)) {
+            $url = get_permalink($posts[0]);
+            if ($url) return $url;
+        }
+
+        // Last resort: guess URL from products.json data pattern
+        return $site_url . '/product/' . strtolower($code) . '/';
+    }
+
+    /**
+     * Fetch parent document for a product_child match.
+     * When a child chunk (individual field) matches a search,
+     * we resolve to the parent (complete product data) for full context.
+     */
+    private static function fetch_parent($url) {
+        global $wpdb;
+        $table = $wpdb->prefix . 'lisun_knowledge_chunks';
+        $row = $wpdb->get_row($wpdb->prepare(
+            "SELECT content, source_url, source_title FROM {$table}
+             WHERE source_url = %s AND source_type = 'product_parent' AND is_active = 1 LIMIT 1",
+            $url
+        ), ARRAY_A);
+        return $row ?: null;
+    }
+
+    public static function search_sales_scripts($query, $top_k = 3) {
+        global $wpdb;
+        $table = $wpdb->prefix . 'lisun_sales_scripts';
+
+        // Check table existence
+        $exists = $wpdb->get_var($wpdb->prepare("SHOW TABLES LIKE %s", $table));
+        if (!$exists) return [];
+
+        // 1. Try FULLTEXT search
+        $results = self::sales_scripts_fulltext($query, $table, $top_k);
+
+        // 2. Fallback to LIKE search
+        if (empty($results)) {
+            $results = self::sales_scripts_like($query, $table, $top_k);
+        }
+
+        // 3. Boost scores for trigger keyword matches
+        $results = self::boost_by_keywords($results, $query);
+
+        return $results;
+    }
+
+    /**
+     * FULLTEXT search on sales scripts table.
+     */
+    private static function sales_scripts_fulltext($query, $table, $top_k) {
+        global $wpdb;
+
+        $words = preg_split('/[^a-zA-Z0-9_\x{4e00}-\x{9fff}\x{3400}-\x{4dbf}]+/u', $query);
+        $words = array_filter($words, function($w) { return mb_strlen($w) >= 2; });
+
+        if (empty($words)) return [];
+
+        $terms = array_map(function($w) { return '+' . $w . '*'; }, $words);
+        $match_against = implode(' ', $terms);
+
+        $prev = $wpdb->suppress_errors(true);
+
+        $sql = $wpdb->prepare(
+            "SELECT id, question, answer, trigger_keywords, category,
+                    MATCH(question, answer) AGAINST(%s IN BOOLEAN MODE) AS relevance
+             FROM {$table}
+             WHERE is_active = 1
+               AND MATCH(question, answer) AGAINST(%s IN BOOLEAN MODE)
+             ORDER BY relevance DESC
+             LIMIT %d",
+            $match_against, $match_against, $top_k
+        );
+
+        $rows = $wpdb->get_results($sql, ARRAY_A);
+        $wpdb->suppress_errors($prev);
+
+        if (!is_array($rows)) return [];
+
+        $results = [];
+        $K = 15.0; // saturation constant (same as knowledge-chunk fulltext)
+        foreach ($rows as $row) {
+            $rel   = (float) ($row['relevance'] ?? 0);
+            $score = $rel / ($rel + $K);
+            if ($score < 0.20) continue;
+            $results[] = [
+                'content'      => $row['answer'],
+                'source_url'   => '',
+                'source_title' => ($row['category'] === 'presale' ? '[售前] ' : '[售后] ') . $row['question'],
+                'source_type'  => 'sales_script',
+                'score'        => round($score, 3),
+                '_id'          => (int) $row['id'],
+                '_keywords'    => $row['trigger_keywords'] ?? '',
+            ];
+        }
+
+        return $results;
+    }
+
+    /**
+     * LIKE fallback search for sales scripts.
+     */
+    private static function sales_scripts_like($query, $table, $top_k) {
+        global $wpdb;
+
+        $words = preg_split('/[^a-zA-Z0-9_\x{4e00}-\x{9fff}\x{3400}-\x{4dbf}]+/u', $query);
+        $words = array_filter($words, function($w) { return mb_strlen($w) >= 2; });
+
+        if (empty($words)) return [];
+
+        $conditions = [];
+        $params = [];
+        foreach ($words as $w) {
+            $conditions[] = '(question LIKE %s OR answer LIKE %s OR trigger_keywords LIKE %s)';
+            $like = '%' . $wpdb->esc_like($w) . '%';
+            $params[] = $like;
+            $params[] = $like;
+            $params[] = $like;
+        }
+        $where = implode(' AND ', $conditions);
+        $params[] = $top_k;
+
+        $prev = $wpdb->suppress_errors(true);
+        $sql = $wpdb->prepare(
+            "SELECT id, question, answer, trigger_keywords, category
+             FROM {$table}
+             WHERE is_active = 1 AND ({$where})
+             LIMIT %d",
+            $params
+        );
+
+        $rows = $wpdb->get_results($sql, ARRAY_A);
+        $wpdb->suppress_errors($prev);
+        if (!is_array($rows)) return [];
+
+        $results = [];
+        foreach ($rows as $row) {
+            $results[] = [
+                'content'      => $row['answer'],
+                'source_url'   => '',
+                'source_title' => ($row['category'] === 'presale' ? '[售前] ' : '[售后] ') . $row['question'],
+                'source_type'  => 'sales_script',
+                'score'        => 0.45,
+                '_id'          => (int) $row['id'],
+                '_keywords'    => $row['trigger_keywords'] ?? '',
+            ];
+        }
+        return $results;
+    }
+
+    /**
+     * Boost scores for results whose trigger_keywords match the query.
+     */
+    private static function boost_by_keywords($results, $query) {
+        if (empty($results)) return $results;
+
+        $query_lower = mb_strtolower($query);
+
+        foreach ($results as &$r) {
+            $keywords = $r['_keywords'] ?? '';
+            if (empty($keywords)) continue;
+
+            $kw_list = array_map('trim', explode(',', $keywords));
+            $matched = 0;
+            foreach ($kw_list as $kw) {
+                if (!empty($kw) && mb_stripos($query_lower, mb_strtolower($kw)) !== false) {
+                    $matched++;
+                }
+            }
+
+            if ($matched > 0) {
+                // Boost: +0.2 per matched keyword, capped at 0.95
+                $boost = min(0.2 * $matched, 0.5);
+                $r['score'] = round(min($r['score'] + $boost, 0.95), 3);
+            }
+        }
+        unset($r);
+
+        // Remove internal fields before returning
+        foreach ($results as &$r) {
+            unset($r['_id'], $r['_keywords']);
+        }
+        unset($r);
+
+        return $results;
+    }
+
+    /**
+     * Build a context string for the AI system prompt from search results.
+     *
+     * @param array $results Search results from self::search()
+     * @return string Context text with source annotations
+     */
+    public static function build_context($results) {
+        if (empty($results)) return '';
+
+        $parts = [];
+        foreach ($results as $r) {
+            $url   = $r['source_url'] ?? '';
+            $title = $r['source_title'] ?? '';
+            $content = $r['content'] ?? '';
+            $type = $r['source_type'] ?? '';
+
+            // Parent documents: give full content (they're structured, ~1500 chars)
+            // Other results: truncate to ~300 chars
+            if ($type === 'product_parent') {
+                $short = $content; // full structured data
+            } else {
+                $short = mb_substr($content, 0, 300);
+                if (mb_strlen($content) > 300) $short .= '...';
+            }
+
+            $parts[] = "<source url=\"{$url}\" title=\"{$title}\">\n{$short}\n</source>";
+        }
+
+        return "<knowledge_context>\n" . implode("\n", $parts) . "\n</knowledge_context>";
+    }
+
+    /**
+     * Count knowledge base entries.
+     *
+     * @return int
+     */
+    public static function get_knowledge_count() {
+        global $wpdb;
+        return (int) $wpdb->get_var(
+            "SELECT COUNT(*) FROM {$wpdb->prefix}lisun_knowledge_chunks WHERE is_active = 1"
+        );
+    }
+}
