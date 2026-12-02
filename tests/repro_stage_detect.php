@@ -77,11 +77,10 @@ echo "  stageQuestionsAsked=1, max=1, pending=[parameters]\n";
 echo "  → locked=" . ($caseB['locked'] ? 'yes' : 'no') . " pending=" . json_encode($caseB['pending']) . "\n";
 check('配额耗尽时不应继续排队提问', $caseB['locked'] === true || empty($caseB['pending']));
 
-// ── BUG-005：纯联系方式询问不在配额管控内 ──
-echo "\n[BUG-005] 联系方式收集不受配额约束\n";
-$src = file_get_contents($root . '/includes/class-stage-analyzer.php');
-$hasContactItem = (bool) preg_match("/'(name|contact|phone|email)'\s*=>/i", $src);
-check('阶段项中未定义联系方式槽位（AI 可无限次索要）', !$hasContactItem, $hasContactItem ? '已定义' : '确实缺失，与截图现象一致');
+// ── 备注 ──
+// 早期版本此处误将"联系方式重复询问"登记为缺陷。
+// 表单 19670 为必填，未填不能进入对话，故对话中再问联系方式属设计问题而非独立缺陷；
+// 该条已移出本用例，改由 docs/ISSUES.md 的 Q-01 待验证项跟踪。
 
 // ── 汇总 ──
 echo "\n" . str_repeat('-', 72), "\n";
