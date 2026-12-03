@@ -14,7 +14,14 @@
 $root  = dirname(__DIR__);
 $filter = $argv[1] ?? '';
 
-$files = glob(__DIR__ . '/repro_*.php') ?: [];
+// 用例命名约定：
+//   repro_*.php  已复现的缺陷（修复前失败、修复后应通过）
+//   reg_*.php    回归保护（必须始终通过）
+$files = array_merge(
+    glob(__DIR__ . '/repro_*.php') ?: [],
+    glob(__DIR__ . '/reg_*.php') ?: []
+);
+sort($files);
 if ($filter !== '') {
     $files = array_values(array_filter($files, fn($f) => stripos(basename($f), $filter) !== false));
 }

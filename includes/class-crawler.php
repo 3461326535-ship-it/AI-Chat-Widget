@@ -45,6 +45,63 @@ class LISUN_Online_Chat_Crawler {
     /**
      * Re-index a single post immediately after it's published or updated.
      */
+    /**
+     * Collect the vectors already stored for one URL, keyed by content hash.
+     *
+     * Used so a re-index can carry vectors over to unchanged chunks instead of
+     * dropping them and forcing a full re-embed.
+     *
+     * @param string $table
+     * @param string $url
+     * @return array{0:array<string,array>,1:bool} [map, has_binary_column]
+     */
+    private static function existing_vectors_by_content($table, $url) {
+        global $wpdb;
+
+        $has_bin = (bool) $wpdb->get_var($wpdb->prepare(
+            "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND COLUMN_NAME = 'embedding_bin'",
+            $table
+        ));
+
+        $cols = $has_bin ? 'content, embedding, embedding_bin' : 'content, embedding';
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT {$cols} FROM `{$table}` WHERE source_url = %s AND embedding IS NOT NULL",
+            $url
+        ), ARRAY_A);
+
+        $map = [];
+        foreach ((array) $rows as $r) {
+            $key = md5(trim((string) $r['content']));
+            $entry = ['embedding' => $r['embedding']];
+            if ($has_bin && isset($r['embedding_bin']) && $r['embedding_bin'] !== null) {
+                $entry['embedding_bin'] = $r['embedding_bin'];
+            }
+            $map[$key] = $entry;
+        }
+        return [$map, $has_bin];
+    }
+
+    /**
+     * Attach a previously computed vector to a row about to be inserted.
+     *
+     * @param array $row        Row data
+     * @param array $vector_map md5(content) => vector payload
+     * @param bool  $has_bin    Whether the binary column exists
+     * @return array Row with embedding fields when the text is unchanged
+     */
+    private static function with_reused_vector(array $row, array $vector_map, $has_bin) {
+        $key = md5(trim((string) ($row['content'] ?? '')));
+        if (!isset($vector_map[$key])) return $row;
+
+        $row['embedding']    = $vector_map[$key]['embedding'];
+        $row['content_hash'] = $key;
+        if ($has_bin && isset($vector_map[$key]['embedding_bin'])) {
+            $row['embedding_bin'] = $vector_map[$key]['embedding_bin'];
+        }
+        return $row;
+    }
+
     public static function on_save_post($post_id, $post, $update) {
         if (defined('DOING_AUTOSAVE') && DOING_AUTOSAVE) return;
         if (wp_is_post_revision($post_id)) return;
@@ -63,6 +120,14 @@ class LISUN_Online_Chat_Crawler {
         global $wpdb;
         $table = $wpdb->prefix . 'lisun_knowledge_chunks';
 
+        // ★ Reuse existing vectors.
+        // Re-indexing used to DELETE the old chunks and INSERT fresh ones with no
+        // embedding at all, so every edit of a product/standard/case page silently
+        // threw away that page's vectors and it had to be re-embedded (measured:
+        // 4969 chunks ≈ 20 min of API calls). Keep the vectors of chunks whose
+        // text did not change.
+        list($vector_map, $has_bin) = self::existing_vectors_by_content($table, $url);
+
         // Delete old chunks for this URL
         $wpdb->delete($table, ['source_url' => $url], ['%s']);
 
@@ -71,7 +136,8 @@ class LISUN_Online_Chat_Crawler {
             $result = self::structurize_product_content($content, $post->post_title);
             if ($result && is_array($result) && count($result) === 2) {
                 list($parent, $children) = $result;
-                $wpdb->insert($table, [
+
+                $row = [
                     'source_url'   => $url,
                     'source_title' => $post->post_title,
                     'source_type'  => 'product_parent',
@@ -79,9 +145,11 @@ class LISUN_Online_Chat_Crawler {
                     'chunk_index'  => 0,
                     'last_updated' => current_time('mysql'),
                     'is_active'    => 1,
-                ], ['%s', '%s', '%s', '%s', '%d', '%s', '%d']);
+                ];
+                $wpdb->insert($table, self::with_reused_vector($row, $vector_map, $has_bin));
+
                 foreach ($children as $i => $child) {
-                    $wpdb->insert($table, [
+                    $row = [
                         'source_url'   => $url,
                         'source_title' => $post->post_title,
                         'source_type'  => 'product_child',
@@ -89,10 +157,12 @@ class LISUN_Online_Chat_Crawler {
                         'chunk_index'  => $i + 1,
                         'last_updated' => current_time('mysql'),
                         'is_active'    => 1,
-                    ], ['%s', '%s', '%s', '%s', '%d', '%s', '%d']);
+                    ];
+                    $wpdb->insert($table, self::with_reused_vector($row, $vector_map, $has_bin));
                 }
-                $chunk_idx = 1 + count($children);
-                error_log("[lisun online chat] Real-time re-index (parent-child): {$post->post_title} → 1 parent + " . count($children) . " children");
+
+                error_log("[lisun online chat] Real-time re-index (parent-child): {$post->post_title} → 1 parent + "
+                    . count($children) . " children, reusable vectors: " . count($vector_map));
                 return;
             }
         }
@@ -103,7 +173,7 @@ class LISUN_Online_Chat_Crawler {
         $chunk_idx = 0;
         foreach ($chunks as $chunk) {
             if (mb_strlen(trim($chunk)) < 20) continue;
-            $wpdb->insert($table, [
+            $row = [
                 'source_url'   => $url,
                 'source_title' => $post->post_title,
                 'source_type'  => $fallback_type,
@@ -111,7 +181,8 @@ class LISUN_Online_Chat_Crawler {
                 'chunk_index'  => $chunk_idx,
                 'last_updated' => current_time('mysql'),
                 'is_active'    => 1,
-            ], ['%s', '%s', '%s', '%s', '%d', '%s', '%d']);
+            ];
+            $wpdb->insert($table, self::with_reused_vector($row, $vector_map, $has_bin));
             $chunk_idx++;
         }
 
@@ -206,6 +277,8 @@ class LISUN_Online_Chat_Crawler {
             }
 
             // ── Delete old chunks for this URL, then insert fresh ones ──
+            // Carry over vectors of chunks whose text did not change.
+            list($vector_map, $has_bin) = self::existing_vectors_by_content($table, $url);
             $wpdb->delete($table, ['source_url' => $url], ['%s']);
 
             // ★ Structured extraction for product pages (Parent-Child pattern)
@@ -214,7 +287,7 @@ class LISUN_Online_Chat_Crawler {
                 if ($result && is_array($result) && count($result) === 2) {
                     list($parent, $children) = $result;
                     // Store parent (complete product data — used as context for LLM)
-                    $wpdb->insert($table, [
+                    $wpdb->insert($table, self::with_reused_vector([
                         'source_url'   => $url,
                         'source_title' => $post->post_title,
                         'source_type'  => 'product_parent',
@@ -222,12 +295,12 @@ class LISUN_Online_Chat_Crawler {
                         'chunk_index'  => 0,
                         'last_updated' => current_time('mysql'),
                         'is_active'    => 1,
-                    ], ['%s', '%s', '%s', '%s', '%d', '%s', '%d']);
+                    ], $vector_map, $has_bin), ['%s', '%s', '%s', '%s', '%d', '%s', '%d']);
                     $stats['chunks_created']++;
 
                     // Store children (individual fields — used for precise search matching)
                     foreach ($children as $i => $child) {
-                        $wpdb->insert($table, [
+                        $wpdb->insert($table, self::with_reused_vector([
                             'source_url'   => $url,
                             'source_title' => $post->post_title,
                             'source_type'  => 'product_child',
@@ -235,7 +308,7 @@ class LISUN_Online_Chat_Crawler {
                             'chunk_index'  => $i + 1,
                             'last_updated' => current_time('mysql'),
                             'is_active'    => 1,
-                        ], ['%s', '%s', '%s', '%s', '%d', '%s', '%d']);
+                        ], $vector_map, $has_bin), ['%s', '%s', '%s', '%s', '%d', '%s', '%d']);
                         $stats['chunks_created']++;
                     }
                     $seen_urls[] = $url;
@@ -251,7 +324,7 @@ class LISUN_Online_Chat_Crawler {
             $chunk_idx = 0;
             foreach ($chunks as $chunk) {
                 if (mb_strlen(trim($chunk)) < 20) continue;
-                $wpdb->insert($table, [
+                $wpdb->insert($table, self::with_reused_vector([
                     'source_url'   => $url,
                     'source_title' => $post->post_title,
                     'source_type'  => $fallback_type,
@@ -259,7 +332,7 @@ class LISUN_Online_Chat_Crawler {
                     'chunk_index'  => $chunk_idx,
                     'last_updated' => current_time('mysql'),
                     'is_active'    => 1,
-                ], ['%s', '%s', '%s', '%s', '%d', '%s', '%d']);
+                ], $vector_map, $has_bin), ['%s', '%s', '%s', '%s', '%d', '%s', '%d']);
                 $chunk_idx++;
                 $stats['chunks_created']++;
             }
@@ -288,6 +361,7 @@ class LISUN_Online_Chat_Crawler {
                 continue;
             }
 
+            list($extra_vec_map, $extra_has_bin) = self::existing_vectors_by_content($table, $extra_url);
             $wpdb->delete($table, ['source_url' => $extra_url], ['%s']);
 
             $title = self::guess_title_from_url($extra_url);
@@ -295,7 +369,7 @@ class LISUN_Online_Chat_Crawler {
             $chunk_idx = 0;
             foreach ($chunks as $chunk) {
                 if (mb_strlen(trim($chunk)) < 20) continue;
-                $wpdb->insert($table, [
+                $wpdb->insert($table, self::with_reused_vector([
                     'source_url'   => $extra_url,
                     'source_title' => $title,
                     'source_type'  => 'page',
@@ -303,7 +377,7 @@ class LISUN_Online_Chat_Crawler {
                     'chunk_index'  => $chunk_idx,
                     'last_updated' => current_time('mysql'),
                     'is_active'    => 1,
-                ], ['%s', '%s', '%s', '%s', '%d', '%s', '%d']);
+                ], $extra_vec_map, $extra_has_bin), ['%s', '%s', '%s', '%s', '%d', '%s', '%d']);
                 $chunk_idx++;
                 $stats['chunks_created']++;
             }
@@ -784,6 +858,7 @@ Rules:
             $raw = self::extract_clean_content($post);
             if (mb_strlen(trim($raw)) < self::MIN_CONTENT_LEN) continue;
 
+            list($vector_map, $has_bin) = self::existing_vectors_by_content($table, $url);
             $wpdb->delete($table, ['source_url' => $url], ['%s']);
 
             if ($post->post_type === 'products') {
@@ -791,18 +866,18 @@ Rules:
                 $result = self::structurize_product_content($raw, $post->post_title);
                 if ($result && is_array($result) && count($result) === 2) {
                     list($parent, $children) = $result;
-                    $wpdb->insert($table, [
+                    $wpdb->insert($table, self::with_reused_vector([
                         'source_url'=>$url, 'source_title'=>$post->post_title,
                         'source_type'=>'product_parent', 'content'=>$parent,
                         'chunk_index'=>0, 'last_updated'=>current_time('mysql'), 'is_active'=>1,
-                    ], ['%s','%s','%s','%s','%d','%s','%d']);
+                    ], $vector_map, $has_bin), ['%s','%s','%s','%s','%d','%s','%d']);
                     $chunks++;
                     foreach ($children as $i => $child) {
-                        $wpdb->insert($table, [
+                        $wpdb->insert($table, self::with_reused_vector([
                             'source_url'=>$url, 'source_title'=>$post->post_title,
                             'source_type'=>'product_child', 'content'=>$child,
                             'chunk_index'=>$i+1, 'last_updated'=>current_time('mysql'), 'is_active'=>1,
-                        ], ['%s','%s','%s','%s','%d','%s','%d']);
+                        ], $vector_map, $has_bin), ['%s','%s','%s','%s','%d','%s','%d']);
                         $chunks++;
                     }
                     $pages++;
@@ -810,11 +885,11 @@ Rules:
                     // ★ Fallback: LLM failed or unavailable — store raw content as product_parent
                     error_log('[lisun online chat] Product structuring failed for: ' . $post->post_title . ' — using raw content fallback');
                     $content = "## {$post->post_title}\n\n{$raw}";
-                    $wpdb->insert($table, [
+                    $wpdb->insert($table, self::with_reused_vector([
                         'source_url'=>$url, 'source_title'=>$post->post_title,
                         'source_type'=>'product_parent', 'content'=>$content,
                         'chunk_index'=>0, 'last_updated'=>current_time('mysql'), 'is_active'=>1,
-                    ], ['%s','%s','%s','%s','%d','%s','%d']);
+                    ], $vector_map, $has_bin), ['%s','%s','%s','%s','%d','%s','%d']);
                     $chunks++;
                     $pages++;
                 }
@@ -822,12 +897,12 @@ Rules:
                 // ★ Single clean chunk for standards, cases, pages (no splitting, no LLM)
                 $title = $post->post_title;
                 $content = "## {$title}\n\n{$raw}";
-                $wpdb->insert($table, [
+                $wpdb->insert($table, self::with_reused_vector([
                     'source_url'=>$url, 'source_title'=>$title,
                     'source_type'=>$post->post_type . '_single', // 'standards_single', 'cases_single', 'page_single'
                     'content'=>$content,
                     'chunk_index'=>0, 'last_updated'=>current_time('mysql'), 'is_active'=>1,
-                ], ['%s','%s','%s','%s','%d','%s','%d']);
+                ], $vector_map, $has_bin), ['%s','%s','%s','%s','%d','%s','%d']);
                 $chunks++;
                 $pages++;
             }

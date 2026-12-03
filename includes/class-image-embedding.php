@@ -117,6 +117,25 @@ class LISUN_Online_Chat_Image_Embedding {
     }
 
     /**
+     * Whether the packed-binary vector column exists (cached per request).
+     *
+     * @return bool
+     */
+    private static function has_binary_column() {
+        static $has = null;
+        if ($has !== null) return $has;
+
+        global $wpdb;
+        $col = $wpdb->get_var($wpdb->prepare(
+            "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND COLUMN_NAME = %s",
+            self::get_table(), LISUN_Online_Chat_Vector_Codec::BIN_COLUMN
+        ));
+        $has = !empty($col);
+        return $has;
+    }
+
+    /**
      * Create or update the image descriptions table.
      */
     public static function create_table() {
@@ -629,18 +648,27 @@ class LISUN_Online_Chat_Image_Embedding {
                 }
             }
 
+            // Dual-write: keep legacy JSON for rollback, also store packed binary.
+            $bin = '';
+            if (!empty($vector) && self::has_binary_column()) {
+                $bin = LISUN_Online_Chat_Vector_Codec::encode($vector);
+            }
+
             // Upsert
             if ($existing) {
-                $wpdb->update($table, [
+                $fields = [
                     'product_name'      => $img['name'],
                     'image_url'         => $img['image_url'],
                     'image_description' => $description ?? '',
                     'embedding'         => $embedding_json,
                     'image_hash'        => $hash,
                     'updated_at'        => current_time('mysql'),
-                ], ['id' => $existing->id], ['%s', '%s', '%s', '%s', '%s', '%s'], ['%d']);
+                ];
+                $fmts = ['%s', '%s', '%s', '%s', '%s', '%s'];
+                if ($bin !== '') { $fields[LISUN_Online_Chat_Vector_Codec::BIN_COLUMN] = $bin; $fmts[] = '%s'; }
+                $wpdb->update($table, $fields, ['id' => $existing->id], $fmts, ['%d']);
             } else {
-                $wpdb->insert($table, [
+                $fields = [
                     'product_code'      => $img['code'],
                     'product_name'      => $img['name'],
                     'image_url'         => $img['image_url'],
@@ -649,7 +677,10 @@ class LISUN_Online_Chat_Image_Embedding {
                     'image_hash'        => $hash,
                     'created_at'        => current_time('mysql'),
                     'updated_at'        => current_time('mysql'),
-                ], ['%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s']);
+                ];
+                $fmts = ['%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s'];
+                if ($bin !== '') { $fields[LISUN_Online_Chat_Vector_Codec::BIN_COLUMN] = $bin; $fmts[] = '%s'; }
+                $wpdb->insert($table, $fields, $fmts);
             }
 
             $processed++;
@@ -689,11 +720,16 @@ class LISUN_Online_Chat_Image_Embedding {
         global $wpdb;
         $table = self::get_table();
 
-        // Load all rows that have an embedding vector
+        // Load all rows that have an embedding vector.
+        // Prefer the packed binary column (1/4 size, no JSON parse).
+        $has_bin = self::has_binary_column();
+        $vec_cols = $has_bin ? 'embedding_bin, embedding' : 'embedding';
+        $where    = $has_bin ? "(embedding IS NOT NULL OR embedding_bin IS NOT NULL)" : "embedding IS NOT NULL";
+
         $rows = $wpdb->get_results(
-            "SELECT product_code, product_name, image_url, image_description, embedding
+            "SELECT product_code, product_name, image_url, image_description, {$vec_cols}
              FROM {$table}
-             WHERE embedding IS NOT NULL",
+             WHERE {$where}",
             ARRAY_A
         );
 
@@ -705,8 +741,10 @@ class LISUN_Online_Chat_Image_Embedding {
         // Compute cosine similarity for every row
         $scored = [];
         foreach ($rows as $row) {
-            $stored_vector = json_decode($row['embedding'], true);
-            if (!is_array($stored_vector) || count($stored_vector) !== count($query_vector)) {
+            $stored_vector = LISUN_Online_Chat_Vector_Codec::decode(
+                $row[LISUN_Online_Chat_Vector_Codec::BIN_COLUMN] ?? $row['embedding']
+            );
+            if (empty($stored_vector) || count($stored_vector) !== count($query_vector)) {
                 continue;
             }
             $score = self::cosine_similarity($query_vector, $stored_vector);
