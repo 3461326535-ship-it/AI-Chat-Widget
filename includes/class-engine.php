@@ -404,7 +404,11 @@ class LISUN_Online_Chat_Engine {
         $system_prompt = self::build_system_prompt($context, $profile_context, $is_profile, $consult_type);
         // 鈽?Inject stage-aware instruction (three-stage state machine + follow-up quota)
         if ($stage_result && is_array($stage_result) && !empty($stage_result['stage'])) {
-            $stage_instruction = LISUN_Online_Chat_Stage_Analyzer::build_stage_instruction($stage_result, $consult_type);
+            // One controller for question quantity, one source for question content.
+            // The generic stage queue formerly appended "Ask ONE question: what
+            // products do you need to test?" *after* the category-specific
+            // selection block, overriding chamber dimensions/range in practice.
+            $stage_instruction = self::stage_instruction_for_category($stage_result, $context, $consult_type);
             if (!empty($stage_instruction)) {
                 $system_prompt .= "\n\n" . $stage_instruction;
             }
@@ -419,7 +423,15 @@ class LISUN_Online_Chat_Engine {
                 'content' => $msg['content'],
             ];
         }
-        $messages[] = ['role' => 'user', 'content' => $query];
+        // /chat persists the current user message before loading history. Avoid
+        // presenting that same message twice to the LLM; for a merged rapid
+        // message, use the merged text as the last user turn instead.
+        $last = count($messages) - 1;
+        if ($last >= 0 && $messages[$last]['role'] === 'user') {
+            $messages[$last]['content'] = $query;
+        } else {
+            $messages[] = ['role' => 'user', 'content' => $query];
+        }
 
         // Multi-provider failover
         $failover = new LISUN_Online_Chat_LLM_Failover();
@@ -667,6 +679,19 @@ class LISUN_Online_Chat_Engine {
         return $text;
     }
 
+    /** Keep stage quotas while selecting actual questions from the ERP category. */
+    private static function stage_instruction_for_category($stage_result, $context, $consult_type) {
+        $stage_for_prompt = $stage_result;
+        if ($consult_type !== 'after_sale' && empty($stage_result['locked'])) {
+            $selection = self::selection_questions($context);
+            if ($selection && !empty($selection['category']) && !empty($selection['questions'])) {
+                $stage_for_prompt['next_question'] = $selection['questions'][0];
+                $stage_for_prompt['stage_purpose'] = 'Clarify ' . $selection['category'] . ' selection';
+            }
+        }
+        return LISUN_Online_Chat_Stage_Analyzer::build_stage_instruction($stage_for_prompt, $consult_type);
+    }
+
     private static function build_system_prompt($context, $profile_context, $is_profile, $consult_type = '') {
         $prompt = self::get_system_prompt($consult_type);
         if ($context) $prompt .= "\n\nReference data (use for accuracy, but do NOT cite sources in your reply):\n{$context}";
@@ -691,10 +716,21 @@ class LISUN_Online_Chat_Engine {
                      . "\n- Never ask for something the customer already told you in this conversation."
                      . "\n- Open by addressing what the customer asked for. Do NOT open with"
                      . " \"what kind of test instruments are you looking for?\" when their request is known."
-                     . "\n- A greeting has already been sent to the customer, so do NOT introduce yourself"
-                     . " again. Go straight to substance: confirm their requirement, give the likely"
-                     . " instrument direction, then ask at most 2 targeted questions."
                      . self::known_customer_section();
+            $has_assistant = false;
+            foreach (self::$current_history as $turn) {
+                if (($turn['role'] ?? '') === 'assistant') { $has_assistant = true; break; }
+            }
+            if (!$has_assistant) {
+                $prompt .= "\n- This is your FIRST reply after the pre-chat form. Introduce yourself"
+                         . " briefly as {agent_name} at LISUN, then directly address the customer's"
+                         . " request and give a grounded product direction before asking at most"
+                         . " ONE category-specific question. Do not quote the form text verbatim.";
+                $prompt = self::replace_agent_placeholders($prompt, 'pre_sale');
+            } else {
+                $prompt .= "\n- An earlier greeting/reply already introduced you. Do NOT introduce"
+                         . " yourself again; go straight to the customer's current request.";
+            }
         }
 
         // 鈽?Model-number grounding.
@@ -717,7 +753,11 @@ class LISUN_Online_Chat_Engine {
 
         if ($profile_context) $prompt .= "\n\n{$profile_context}\nDo NOT re-ask for collected info.";
         if ($is_profile) $prompt .= "\n\nUser is sharing contact info. Acknowledge warmly.";
-        else $prompt .= "\n\nRedirect pricing questions to contact details. Never disclose prices.";
+        elseif ($consult_type !== 'after_sale') {
+            $prompt .= "\n\nNever invent or disclose a price. For a quotation, say the sales"
+                     . " team will prepare a formal quote. When this customer's profile has"
+                     . " contact details, use those on file and do NOT ask for them again.";
+        }
 
         // ★ Selection questions per category.
         // Business complaint: "业务员抱怨的一直提问" — the bot asks one thing at a
@@ -736,7 +776,7 @@ class LISUN_Online_Chat_Engine {
                               . $ask['typical']
                             : '')
                          . "\n\nRules for asking:"
-                         . "\n1. Ask at most {$ask['max']} of these per message — conversational, not a questionnaire."
+                         . "\n1. Ask at most ONE of these per chat reply — conversational, not a questionnaire."
                          . "\n2. Skip anything the customer already told you in this conversation."
                          . "\n3. Never ask for name, email, phone or company — the form already collected them."
                          . "\n4. Always give a preliminary recommendation first, then ask."
@@ -1047,7 +1087,7 @@ class LISUN_Online_Chat_Engine {
         if ($consult_type === 'pre_sale') {
             $prompt = get_option('lisun_online_system_prompt_presale', '');
             if (empty($prompt)) $prompt = lisun_online_chat_default_prompt_presale();
-            return self::replace_agent_placeholders($prompt, 'pre_sale');
+            return self::replace_agent_placeholders(self::normalise_presale_prompt($prompt), 'pre_sale');
         }
         if ($consult_type === 'after_sale') {
             $prompt = get_option('lisun_online_system_prompt_aftersale', '');
@@ -1057,7 +1097,28 @@ class LISUN_Online_Chat_Engine {
         // Default / fallback: use pre-sale persona
         $prompt = get_option('lisun_online_system_prompt_presale', '');
         if (empty($prompt)) $prompt = lisun_online_chat_default_prompt_presale();
-        return self::replace_agent_placeholders($prompt, 'pre_sale');
+        return self::replace_agent_placeholders(self::normalise_presale_prompt($prompt), 'pre_sale');
+    }
+
+    /**
+     * Remove three conflicting legacy rules from stored pre-sale prompts.
+     * WordPress options created at activation are not overwritten when plugin
+     * defaults change. Match known legacy wording only; preserve other custom
+     * guidance supplied by the site administrator.
+     */
+    private static function normalise_presale_prompt($prompt) {
+        $replacements = [
+            '/^3\. NEVER disclose pricing directly\. Redirect:.*Could you share your email and phone number\?"?\s*$/mi'
+                => '3. Do not invent or disclose prices. The sales team prepares quotations using the contact details collected before chat.',
+            '/^4\. Be consultative[^\r\n]*what products they need to test[^\r\n]*budget range\.[ \t]*$/mi'
+                => '4. Address the customer\'s stated request first. Ask at most one useful unanswered category-specific question.',
+            '/^5\. Collect lead info naturally: name, company, email, phone, product interest, quantity, application\.\s*$/mi'
+                => '5. Use the contact details already collected in the form. Clarify only missing product/application requirements.',
+        ];
+        foreach ($replacements as $pattern => $replacement) {
+            $prompt = preg_replace($pattern, $replacement, $prompt);
+        }
+        return $prompt;
     }
 
     /**
@@ -1070,10 +1131,13 @@ class LISUN_Online_Chat_Engine {
      */
     private static function replace_agent_placeholders($prompt, $type) {
         // Replace type-specific placeholders ({agent_name}, {agent_title})
-        $name  = get_option("lisun_online_{$type}_agent_name", '');
-        $title = get_option("lisun_online_{$type}_agent_title", '');
-        if ($name)  $prompt = str_replace('{agent_name}', $name, $prompt);
-        if ($title) $prompt = str_replace('{agent_title}', $title, $prompt);
+        // Settings keys use presale/aftersale (no underscore), while consultType
+        // values use pre_sale/after_sale. Using the latter in an option key left
+        // literal {agent_name} in live replies.
+        $prefix = ($type === 'after_sale') ? 'aftersale' : 'presale';
+        $name  = get_option("lisun_online_{$prefix}_agent_name", $prefix === 'aftersale' ? 'Jacky' : 'Sam');
+        $title = get_option("lisun_online_{$prefix}_agent_title", $prefix === 'aftersale' ? 'Service Support Engineer' : 'Sales Supervisor');
+        $prompt = str_replace(['{agent_name}', '{agent_title}'], [$name, $title], $prompt);
 
         // Replace all-agent placeholders (used in reception/general prompt)
         $presale_name  = get_option('lisun_online_presale_agent_name', 'Sam');

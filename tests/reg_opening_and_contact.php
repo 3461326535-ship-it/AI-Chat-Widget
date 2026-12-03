@@ -23,10 +23,10 @@ function set_transient($n, $v, $t) { return true; }
 if (!function_exists('lisun_online_chat_default_prompt_presale')) {
     // 故意保留旧的、有问题的规则，验证硬规则能覆盖它
     function lisun_online_chat_default_prompt_presale() {
-        return "You are {agent_name}. NEVER disclose pricing directly. "
-             . "Redirect: \"Could you share your email and phone number?\" "
-             . "Collect lead info naturally: name, company, email, phone. "
-             . "Ask about their testing requirements and what products they need to test.";
+        return "You are {agent_name}.\n"
+             . "3. NEVER disclose pricing directly. Redirect: \"For pricing and a detailed quotation, let me have our sales team prepare one for you. Could you share your email and phone number?\"\n"
+             . "4. Be consultative — ask about their testing requirements, what products they need to test, testing standards they follow (IEC, UL, EN, GB, etc.), and their budget range.\n"
+             . "5. Collect lead info naturally: name, company, email, phone, product interest, quantity, application.";
     }
 }
 if (!function_exists('lisun_online_chat_default_prompt_aftersale')) {
@@ -78,16 +78,20 @@ check('问价格时不得索要邮箱', preg_match('/Do NOT ask for email or pho
 check('禁止用开场问句忽略留言',
     preg_match('/Do NOT open with .what kind of test instruments/i', $prompt) === 1);
 
-// ── 3. 禁止重复自我介绍 ──
-echo "\n[3] 禁止重复自我介绍\n";
-check('已有 greeting 则不再自我介绍', preg_match('/do NOT introduce yourself again/i', $prompt) === 1);
+// ── 3. 首轮动态自我介绍，后续不重复 ──
+echo "\n[3] 首轮动态身份与后续去重\n";
+check('首轮由 LLM 简短介绍身份', strpos($prompt, 'This is your FIRST reply') !== false);
+$histProp = new ReflectionProperty('LISUN_Online_Chat_Engine', 'current_history');
+$histProp->setValue(null, [['role' => 'assistant', 'content' => 'Hello from Sam.']]);
+$laterPrompt = $buildPrompt->invoke(null, '', '', false, 'pre_sale');
+check('后续不重复自我介绍', strpos($laterPrompt, 'Do NOT introduce yourself') !== false);
+$histProp->setValue(null, []);
 
-// ── 4. 硬规则必须排在旧规则之后（覆盖语义）──
-echo "\n[4] 硬规则位置\n";
-$posOld = strpos($prompt, 'Could you share your email and phone number');
-$posNew = strpos($prompt, 'HARD RULES');
-check('旧规则出现在前面（作为被覆盖对象）', $posOld !== false && $posNew !== false);
-check('硬规则在旧规则之后', $posNew > $posOld, "old={$posOld} new={$posNew}");
+// ── 4. 旧配置指令在运行时定向替换，不能继续要求邮箱 ──
+echo "\n[4] 旧配置迁移\n";
+check('不再包含旧的报价索要邮箱规则', strpos($prompt, 'Could you share your email and phone number') === false);
+check('不再包含旧的通用 EUT 问题规则', strpos($prompt, 'what products they need to test') === false);
+check('保留硬规则', strpos($prompt, 'HARD RULES') !== false);
 
 // ── 5. 售后不受影响 ──
 echo "\n[5] 售后不注入售前硬规则\n";

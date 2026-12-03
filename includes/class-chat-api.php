@@ -524,7 +524,22 @@ class LISUN_Online_Chat_API {
         }
         LISUN_Online_Chat_Session::save_profile($sid, $profile);
 
-        // Add personalized AI greeting
+        // For pre-sale enquiries with a form message, /chat will generate the
+        // FIRST assistant reply using RAG and the customer's actual request.
+        // The frontend replays that message once after /lead; sending a canned
+        // greeting here would pre-empt the LLM and ask generic questions.
+        // Keep the existing fixed greeting for after-sales (PI first) and for
+        // forms without a message (no automatic /chat call to answer them).
+        if ($consult_type === 'pre_sale' && trim($message) !== '') {
+            $display_email = $email ?: 'your email';
+            $display_name  = $first_name ?: ($full_name ?: 'valued customer');
+            return new WP_REST_Response([
+                'ok'       => true,
+                'response' => "Thank you, {$display_name}! Your inquiry has been received. Our sales team will reach out to you at **{$display_email}** within 24 hours. Please keep an eye on your inbox!",
+            ], 200);
+        }
+
+        // Add personalized AI greeting for after-sale and blank-message forms.
         $agent_name   = ($consult_type === 'after_sale')
             ? get_option('lisun_online_aftersale_agent_name', 'Jacky')
             : get_option('lisun_online_presale_agent_name', 'Sam');
