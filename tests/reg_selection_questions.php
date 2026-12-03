@@ -12,6 +12,8 @@
  *
  * 本用例锁定品类识别与字段选取。
  */
+require_once __DIR__ . '/_bootstrap.php';
+
 $GLOBALS['__options'] = [];
 function get_option($n, $d = false) { return $GLOBALS['__options'][$n] ?? $d; }
 function get_transient($n) { return false; }
@@ -54,7 +56,9 @@ echo "\n[2] 品类识别\n";
 $ctxEmc = "<product>\nModel: ESD61000-2\nName: ESD Simulator\nCategory: EMI and EMC Test System\nDescription: ...\n</product>";
 $r = $sel->invoke(null, $ctxEmc);
 check('EMC 品类被识别', ($r['category'] ?? '') === 'EMI and EMC Test System', $r['category'] ?? 'null');
-check('返回 3 个问题', count($r['questions'] ?? []) === 3);
+$maxQ = (int) $cfg['ask_policy']['max_questions_per_message'];
+check('问题数等于上限', count($r['questions'] ?? []) === $maxQ, count($r['questions'] ?? []) . " / {$maxQ}");
+check('带典型需求（客户不答时用）', !empty($r['typical']), $r['typical'] ?? '空');
 check('问题含 standard 或 test level',
     stripos(implode(' ', $r['questions']), 'standard') !== false
     || stripos(implode(' ', $r['questions']), 'test level') !== false);
@@ -93,8 +97,7 @@ foreach ([$ctxEmc, $ctxEnv, $ctxIp, $ctxFlame, ''] as $i => $c) {
 }
 
 // ── 6. 不询问联系方式 ──
-echo "\n[6] 不询问联系方式\n";
-$allQ = [];
+echo "\n[6] 不询问联系方式\n";$allQ = [];
 foreach ($cfg['by_category'] as $cat) { $allQ = array_merge($allQ, $cat['must_ask'] ?? []); }
 $allQ = array_merge($allQ, $cfg['default']['must_ask'] ?? [], $cfg['flame_and_fire']['must_ask'] ?? []);
 $bad = [];

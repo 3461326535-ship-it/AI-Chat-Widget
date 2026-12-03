@@ -8,6 +8,8 @@ class LISUN_Online_Chat_Engine {
     private static $current_history = [];
     /** @var array Profile snapshot, set by generate_response() for use by stage analyzer */
     private static $current_profile = [];
+    /** @var string Dominant product category of this turn's retrieval, set by generate_response() */
+    private static $current_category = '';
 
     public static function init() {
         // Lazy-load: products are loaded on-demand via load_products(), not on every init
@@ -310,7 +312,7 @@ class LISUN_Online_Chat_Engine {
                     $sources[] = [
                         'nameEn'       => $title,
                         'code'         => $code,
-                        'categoryName' => $r['source_type'] ?? '',
+                        'categoryName' => self::category_of_code($code) ?: ($r['source_type'] ?? ''),
                         'score'        => $r['score'] ?? 0,
                         'url'          => $r['source_url'] ?? '',
                     ];
@@ -394,9 +396,12 @@ class LISUN_Online_Chat_Engine {
             }
         }
 
+        // Determine this turn's dominant catalogue category so the system prompt
+        // can ask the right selection questions instead of generic ones.
+        self::$current_category = self::dominant_category($sources, $query);
+
         // Build system prompt (includes product context + profile context)
         $system_prompt = self::build_system_prompt($context, $profile_context, $is_profile, $consult_type);
-
         // 鈽?Inject stage-aware instruction (three-stage state machine + follow-up quota)
         if ($stage_result && is_array($stage_result) && !empty($stage_result['stage'])) {
             $stage_instruction = LISUN_Online_Chat_Stage_Analyzer::build_stage_instruction($stage_result, $consult_type);
@@ -700,15 +705,136 @@ class LISUN_Online_Chat_Engine {
                          . ($ask['category'] ? " ({$ask['category']})" : "")
                          . ", taken from what our sales engineers actually ask:\n- "
                          . implode("\n- ", $ask['questions'])
+                         . ($ask['typical'] !== ''
+                            ? "\n\nTYPICAL REQUIREMENT in this category (context only — NOT a LISUN spec):\n"
+                              . $ask['typical']
+                            : '')
                          . "\n\nRules for asking:"
-                         . "\n1. Ask at most {$ask['max']} of these, ALL IN ONE message — never one at a time."
+                         . "\n1. Ask at most {$ask['max']} of these per message — conversational, not a questionnaire."
                          . "\n2. Skip anything the customer already told you in this conversation."
                          . "\n3. Never ask for name, email, phone or company — the form already collected them."
                          . "\n4. Always give a preliminary recommendation first, then ask."
-                         . "\n5. Once these are answered, recommend a concrete model and stop asking.";
+                         . "\n5. Once these are answered, recommend a concrete model and stop asking."
+                         . "\n6. IF THE CUSTOMER IGNORES A QUESTION, do not stall and do not go silent on it."
+                         . " State the typical requirement above, recommend on that basis, and invite"
+                         . " correction in one short sentence (e.g. \"Most customers need X — does that fit,"
+                         . " or do you need something larger?\"). This keeps the conversation moving while"
+                         . " still giving the customer an easy way to correct you."
+                         . "\n7. Never leave a required field simply unaddressed: either get the answer,"
+                         . " or state the assumption you are proceeding with so the sales engineer can confirm it later.";
+
+                // Hard guard against repeating a question already put to the customer.
+                $asked = self::asked_questions(self::$current_history);
+                if ($asked) {
+                    $prompt .= "\n\nYOU ALREADY ASKED THESE EARLIER — do NOT ask them again:\n- "
+                             . implode("\n- ", $asked)
+                             . "\nIf the customer did not answer, offer concrete options or a recommendation"
+                             . " instead of re-asking the same thing in different words.";
+                }
             }
         }
         return $prompt;
+    }
+
+    /**
+     * Collect questions the assistant already asked in this conversation.
+     *
+     * Live test showed the bot asking "what products will you test?" in turn 1
+     * and then again in turn 3 — the exact "keeps asking" complaint.
+     *
+     * @param array $history
+     * @return string[] Distinct questions, most recent last
+     */
+    private static function asked_questions($history) {
+        if (empty($history) || !is_array($history)) return [];
+
+        $out = [];
+        foreach ($history as $h) {
+            $role = strtolower((string) ($h['role'] ?? ''));
+            if ($role !== 'assistant') continue;
+
+            $text = (string) ($h['content'] ?? '');
+            if ($text === '') continue;
+
+            // Sentence-ish split, keep the ones that actually ask something
+            foreach (preg_split('/(?<=[?.!])\s+/u', $text) as $sent) {
+                $sent = trim($sent);
+                if ($sent === '' || strpos($sent, '?') === false) continue;
+                if (mb_strlen($sent) < 10 || mb_strlen($sent) > 200) continue;
+                $key = strtolower(preg_replace('/\s+/', ' ', $sent));
+                if (!isset($out[$key])) $out[$key] = $sent;
+            }
+        }
+
+        return array_slice(array_values($out), -6);
+    }
+
+    /**
+     * Decide the dominant catalogue category for this turn.
+     *
+     * Order:
+     *   1. majority category among retrieved products (most reliable)
+     *   2. keyword match on the customer's own words (covers weak retrieval)
+     *
+     * @param array  $sources Retrieved sources with categoryName
+     * @param string $query   Customer message
+     * @return string Category name, or '' when undecided
+     */
+    private static function dominant_category($sources, $query = '') {
+        $skip = ['product', 'product_parent', 'product_child', 'page', 'post', '',
+                 'Other Instruments', '停产不报价', 'Accessories & Fixtures'];
+
+        $counts = [];
+        foreach ((array) $sources as $s) {
+            $c = trim((string) ($s['categoryName'] ?? ''));
+            if (in_array($c, $skip, true)) continue;
+            $counts[$c] = ($counts[$c] ?? 0) + 1;
+        }
+        if ($counts) {
+            arsort($counts);
+            return (string) array_key_first($counts);
+        }
+
+        // Keyword fallback — the customer names the instrument type but retrieval
+        // returned only thin chunks without a product row.
+        $cfg = self::ask_fields();
+        $kwMap = $cfg['category_keywords'] ?? [];
+        $hay = ' ' . strtolower((string) $query) . ' ';
+        foreach ($kwMap as $cat => $kws) {
+            foreach ((array) $kws as $kw) {
+                $kw = strtolower(trim((string) $kw));
+                if ($kw !== '' && strpos($hay, $kw) !== false) return (string) $cat;
+            }
+        }
+        return '';
+    }
+
+    /**
+     * Look up the real category name for a product code.
+     *
+     * RAG search results only carry `source_type` (product / product_parent),
+     * not the catalogue category. Without this the context emits
+     * "Category: product", so per-category question routing never matched and
+     * every conversation fell back to the generic questions.
+     *
+     * @param string $code
+     * @return string Category name, or '' when unknown
+     */
+    private static function category_of_code($code) {
+        static $map = null;
+
+        if ($map === null) {
+            $map = [];
+            foreach ((array) self::get_all_products() as $p) {
+                $c = strtoupper(trim((string) ($p['code'] ?? '')));
+                if ($c === '') continue;
+                $cat = trim((string) ($p['categoryName'] ?? ''));
+                if ($cat !== '' && !isset($map[$c])) $map[$c] = $cat;
+            }
+        }
+
+        $key = strtoupper(trim((string) $code));
+        return $map[$key] ?? '';
     }
 
     /**
@@ -748,9 +874,11 @@ class LISUN_Online_Chat_Engine {
         $default = $cfg['default']['must_ask'] ?? [];
         $by_cat  = $cfg['by_category'] ?? [];
 
-        // 1) Explicit category from retrieved products
-        $detected = '';
-        if ($context !== '' && preg_match_all('/^Category:\s*(.+)$/mi', $context, $m)) {
+        // 1) Category decided by generate_response() from retrieval + keywords
+        $detected = trim((string) self::$current_category);
+
+        // 2) Fall back to a `Category:` line in the context, if present
+        if ($detected === '' && $context !== '' && preg_match_all('/^Category:\s*(.+)$/mi', $context, $m)) {
             $counts = [];
             foreach ($m[1] as $c) {
                 $c = trim($c);
@@ -767,6 +895,9 @@ class LISUN_Online_Chat_Engine {
             ? $by_cat[$detected]['must_ask']
             : null;
         $label = $detected;
+        $typical = ($detected !== '' && isset($by_cat[$detected]['typical']))
+            ? (string) $by_cat[$detected]['typical']
+            : '';
 
         // 2) Flame / fire keywords (categories are inconsistent in the catalogue)
         if ($questions === null) {
@@ -777,6 +908,7 @@ class LISUN_Online_Chat_Engine {
                 if ($kw !== '' && strpos($hay, strtolower($kw)) !== false) {
                     $questions = $flame['must_ask'] ?? [];
                     $label = 'flame & fire resistance';
+                    $typical = (string) ($flame['typical'] ?? '');
                     break;
                 }
             }
@@ -788,6 +920,7 @@ class LISUN_Online_Chat_Engine {
 
         return [
             'category'  => $label,
+            'typical'   => $typical,
             'questions' => array_slice(array_values($questions), 0, $max),
             'max'       => $max,
         ];

@@ -2,7 +2,94 @@
   "_comment": "各品类选型必问字段。来源：ERP 邮件语料 2026-09-01~11-30，38 个客户 88 组问答中业务员实际使用的追问模板（业务员 Sam/Cherry/Rachel 的真实回复）。设计原则：一次问齐，最多 3 个，不逐条追问。",
   "_source": "corpus-out/corpus_pairs.json → question_freq.json",
   "_updated": "2026-12-03",
-
+  "category_keywords": {
+    "_comment": "客户原话 → 品类。用于检索没带回产品行时兜底判断。",
+    "Environmental Test Chamber": [
+      "temperature humidity",
+      "temp humidity",
+      "humidity chamber",
+      "climate chamber",
+      "thermal chamber",
+      "environmental chamber",
+      "high low temperature",
+      "高低温",
+      "恒温恒湿",
+      "温度湿度",
+      "老化箱"
+    ],
+    "EMI and EMC Test System": [
+      "esd",
+      "surge",
+      "emc",
+      "emi",
+      "harmonics",
+      "flicker",
+      "burst",
+      "immunity",
+      "electrostatic",
+      "浪涌",
+      "静电",
+      "传导骚扰",
+      "电磁兼容"
+    ],
+    "Ingress Protection (IP) Tester": [
+      "ip test",
+      "ipx",
+      "waterproof",
+      "ingress protection",
+      "dustproof",
+      "rain test",
+      "防水",
+      "防尘",
+      "淋雨"
+    ],
+    "Electrical Safety Tester": [
+      "hipot",
+      "withstand",
+      "insulation resistance",
+      "earth bond",
+      "leakage current",
+      "electrical safety",
+      "耐压",
+      "绝缘",
+      "接地",
+      "泄漏电流"
+    ],
+    "LED Test Instrument": [
+      "lux meter",
+      "luminance",
+      "ppfd",
+      "cri",
+      "cct",
+      "spectroradiometer",
+      "colorimeter",
+      "照度",
+      "亮度",
+      "色温",
+      "显色指数"
+    ],
+    "Integrating Sphere System": [
+      "integrating sphere",
+      "luminous flux",
+      "sphere system",
+      "积分球",
+      "光通量"
+    ],
+    "Goniophotometer": [
+      "goniophotometer",
+      "distribution curve",
+      "goniometer",
+      "配光曲线",
+      "分布光度计"
+    ],
+    "AC and DC Power Supply": [
+      "power supply",
+      "ac source",
+      "dc source",
+      "变频电源",
+      "直流电源"
+    ]
+  },
   "default": {
     "must_ask": [
       "What product (EUT/DUT) will you test?",
@@ -10,110 +97,133 @@
       "What key parameter or range do you need?"
     ]
   },
-
   "by_category": {
     "EMI and EMC Test System": {
       "must_ask": [
         "What EUT will you test (type and power rating)?",
         "Which specific IEC/EN standard and clause must it meet?",
         "What maximum test level do you need (voltage / current / field strength)?"
-      ]
+      ],
+      "typical": "IEC 61000-4-2 ESD at 4-30 kV, or IEC 61000-4-5 surge at 1-10 kV, single-phase EUT"
     },
     "Environmental Test Chamber": {
       "must_ask": [
         "What are the DUT dimensions and weight?",
         "What temperature and humidity range do you need?",
         "Do you need a specific standard (IEC 60068 / GB/T 2423)?"
-      ]
+      ],
+      "typical": "samples up to 500x500x500 mm, -40 to +150 C, with humidity control"
     },
     "Electrical Safety Tester": {
       "must_ask": [
         "What product will you test?",
         "Which safety standard and clause (IEC 60335 / 62368 / 60884)?",
         "What test level do you need (voltage / current / resistance range)?"
-      ]
+      ],
+      "typical": "IEC 62368 / 60335 / 60884, 5 kV AC withstand plus insulation resistance"
     },
     "Ingress Protection (IP) Tester": {
       "must_ask": [
         "Which IP levels do you need to test?",
         "What is the maximum DUT size and weight?",
         "Do you need automatic swing water spray?"
-      ]
+      ],
+      "typical": "IPX5 and IPX6 (often together with IPX1-IPX4), DUT up to 30 kg"
     },
     "LED Test Instrument": {
       "must_ask": [
         "What parameters do you need to measure (luminous flux / CCT / CRI / PPFD)?",
         "What is the maximum size of the luminaire you will test?",
         "Do you also need LED driver performance or aging testing?"
-      ]
+      ],
+      "typical": "luminous flux, CCT and CRI for luminaires up to 1 m"
     },
     "Integrating Sphere System": {
       "must_ask": [
         "What is the maximum luminaire or lamp size?",
         "What power range do you need to cover?",
         "Which parameters matter most (flux / chromaticity / spectrum)?"
-      ]
+      ],
+      "typical": "lamps up to 2 m with flux up to 50,000 lm"
     },
     "Goniophotometer": {
       "must_ask": [
         "What is the maximum luminaire size and weight?",
         "What type of lamps or luminaires will you measure?",
         "Do you need type C / type A goniometry for a specific standard?"
-      ]
+      ],
+      "typical": "luminaires up to 1.5 m, type C goniometry"
     },
     "Plug and Switch Testing": {
       "must_ask": [
         "What product will you test (plug / socket / switch)?",
         "Which standard and clause (IEC 60884 / 60335 / 61058)?",
         "What is the rated current and voltage?"
-      ]
+      ],
+      "typical": "IEC 60884 / 60335 plug and socket gauges at 10-16 A"
     },
     "Gauges for Plugs and Sockets": {
       "must_ask": [
         "Which standard and gauge type do you need (IEC 60884 / 60906)?",
         "What plug or socket type and rating?"
-      ]
+      ],
+      "typical": "IEC 60884 gauges for 10-16 A plugs"
     },
     "Test Finger, Test Probe, Test Pin": {
       "must_ask": [
         "Which standard figure or probe designation (IEC 61032 / 60529)?",
         "Do you need it for a specific clause of a product standard?"
-      ]
+      ],
+      "typical": "IEC 61032 / 60529 standard probes"
     },
     "AC and DC Power Supply": {
       "must_ask": [
         "What output power and voltage range do you need?",
         "Do you need single-phase or three-phase input?",
         "Any specific waveform or programmable requirement?"
-      ]
+      ],
+      "typical": "single-phase 0-300 V, up to 5 kVA"
     },
     "Electronic Components Test": {
       "must_ask": [
         "What component will you test?",
         "Which standard and parameter must it meet?",
         "What test range do you need?"
-      ]
+      ],
+      "typical": "component-level compliance to the relevant IEC standard"
     }
   },
-
   "flame_and_fire": {
     "_comment": "火焰/阻燃类产品在库中分类不一，按关键词命中。",
-    "keywords": ["flame", "flammab", "burn", "glow wire", "tracking", "UL 94", "IEC 60695", "针焰", "灼热丝", "燃烧"],
+    "keywords": [
+      "flame",
+      "flammab",
+      "burn",
+      "glow wire",
+      "tracking",
+      "UL 94",
+      "IEC 60695",
+      "针焰",
+      "灼热丝",
+      "燃烧"
+    ],
     "must_ask": [
       "Which standard must you meet (UL 94 / IEC 60695-11-x / IEC 60695-2-x)?",
       "What material or product will you test?",
       "Do you need horizontal, vertical testing, or both?"
-    ]
+    ],
+    "typical": "UL 94 horizontal and vertical testing on plastic test bars"
   },
-
   "ask_policy": {
     "_comment": "防止『一直提问』：一次问齐，最多 3 个，问完即给方向，不要逐条挤牙膏。",
-    "max_questions_per_message": 3,
+    "max_questions_per_message": 2,
     "never_ask_twice": true,
     "never_ask_for": [
       "contact information (name / email / phone / company) — already collected by the form",
       "anything the customer already stated in this conversation"
     ],
-    "after_asking": "Give a preliminary recommendation based on what is already known, then ask."
+    "after_asking": "Give a preliminary recommendation based on what is already known, then ask.",
+    "if_no_answer": "Do NOT repeat the same question and do NOT stall. State the typical requirement for this category, recommend on that basis, and invite correction in one short sentence.",
+    "typical_is_not_a_spec": "The `typical` values describe common customer needs for context only. Never present them as the specification of a LISUN product."
   }
 }
