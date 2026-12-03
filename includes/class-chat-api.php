@@ -542,8 +542,13 @@ class LISUN_Online_Chat_API {
             [$greeting_name, $agent_name, $agent_title],
             $greeting_template
         );
+
+        // The customer already told us what they need in the pre-chat form.
+        // Reflect it back so the first message is not a blind "what are you
+        // looking for?" that ignores their submission (live feedback 2026-12-03).
         if ($message && strlen($message) > 2) {
-            $greeting .= " I see you're reaching out about: \"{$message}\".";
+            $quoted = mb_strlen($message) > 120 ? mb_substr($message, 0, 120) . '…' : $message;
+            $greeting .= " I can see your enquiry about \"{$quoted}\" — let me help you with that.";
         }
         LISUN_Online_Chat_Session::add_message($sid, 'assistant', $greeting);
 

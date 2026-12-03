@@ -671,6 +671,32 @@ class LISUN_Online_Chat_Engine {
         $prompt = self::get_system_prompt($consult_type);
         if ($context) $prompt .= "\n\nReference data (use for accuracy, but do NOT cite sources in your reply):\n{$context}";
 
+        // ★ Hard rules that override the configured persona prompt.
+        //
+        // The default pre-sale prompt still says:
+        //   · "NEVER disclose pricing … Could you share your email and phone number?"
+        //   · "Collect lead info naturally: name, company, email, phone …"
+        //   · "ask about their testing requirements, what products they need to test …"
+        // But WPForms already collects all contact details before the chat starts,
+        // and the form message already states what the customer wants. Following
+        // the old rules made the bot (a) ignore the submitted message and open with
+        // "what are you looking for?", and (b) ask for an email that we already have.
+        // Live screenshots 2026-12-03 showed both.
+        if ($consult_type !== 'after_sale') {
+            $prompt .= "\n\nHARD RULES — these override any conflicting instruction above:"
+                     . "\n- Contact details (name, email, phone, company) were ALREADY collected by the"
+                     . " pre-chat form. NEVER ask for them again — not for a quotation, not for follow-up."
+                     . "\n- When the customer asks about price: say the sales team will prepare a formal"
+                     . " quotation and send it to the email address on file. Do NOT ask for email or phone."
+                     . "\n- Never ask for something the customer already told you in this conversation."
+                     . "\n- Open by addressing what the customer asked for. Do NOT open with"
+                     . " \"what kind of test instruments are you looking for?\" when their request is known."
+                     . "\n- A greeting has already been sent to the customer, so do NOT introduce yourself"
+                     . " again. Go straight to substance: confirm their requirement, give the likely"
+                     . " instrument direction, then ask at most 2 targeted questions."
+                     . self::known_customer_section();
+        }
+
         // 鈽?Model-number grounding.
         // Business feedback (2026-07/08): the bot invented model numbers that do
         // not exist (LSG-5060, ZRS-3HN, D-UV-2, XD-80X) or mixed up the model of an
@@ -767,6 +793,33 @@ class LISUN_Online_Chat_Engine {
         }
 
         return array_slice(array_values($out), -6);
+    }
+
+    /**
+     * Describe what we already know about this customer, from the pre-chat form.
+     *
+     * The form message often already contains the whole requirement
+     * ("I need a temperature humidity test chamber"). Repeating it back is fine;
+     * ignoring it and asking "what are you looking for?" is not.
+     *
+     * @return string
+     */
+    private static function known_customer_section() {
+        $profile = is_array(self::$current_profile) ? self::$current_profile : [];
+        $bits = [];
+
+        $msg = trim((string) ($profile['application'] ?? $profile['message'] ?? ''));
+        if ($msg !== '') $bits[] = "- The customer already wrote in the form: \"{$msg}\"";
+
+        $company = trim((string) ($profile['company'] ?? ''));
+        if ($company !== '') $bits[] = "- Company: {$company}";
+
+        $country = trim((string) ($profile['country'] ?? ''));
+        if ($country !== '') $bits[] = "- Country: {$country}";
+
+        if (empty($bits)) return '';
+
+        return "\nALREADY KNOWN — do not ask for these:\n" . implode("\n", $bits);
     }
 
     /**
