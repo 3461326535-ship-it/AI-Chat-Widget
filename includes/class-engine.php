@@ -687,7 +687,110 @@ class LISUN_Online_Chat_Engine {
         if ($profile_context) $prompt .= "\n\n{$profile_context}\nDo NOT re-ask for collected info.";
         if ($is_profile) $prompt .= "\n\nUser is sharing contact info. Acknowledge warmly.";
         else $prompt .= "\n\nRedirect pricing questions to contact details. Never disclose prices.";
+
+        // ★ Selection questions per category.
+        // Business complaint: "业务员抱怨的一直提问" — the bot asks one thing at a
+        // time and never gets to the point. The ERP mail corpus (38 customers,
+        // 88 Q&A, 2026-09~11) shows sales staff already close this in ONE message
+        // with 2–3 targeted questions. We feed those same questions in.
+        if ($consult_type !== 'after_sale') {
+            $ask = self::selection_questions($context);
+            if ($ask) {
+                $prompt .= "\n\nSELECTION QUESTIONS for this product category"
+                         . ($ask['category'] ? " ({$ask['category']})" : "")
+                         . ", taken from what our sales engineers actually ask:\n- "
+                         . implode("\n- ", $ask['questions'])
+                         . "\n\nRules for asking:"
+                         . "\n1. Ask at most {$ask['max']} of these, ALL IN ONE message — never one at a time."
+                         . "\n2. Skip anything the customer already told you in this conversation."
+                         . "\n3. Never ask for name, email, phone or company — the form already collected them."
+                         . "\n4. Always give a preliminary recommendation first, then ask."
+                         . "\n5. Once these are answered, recommend a concrete model and stop asking.";
+            }
+        }
         return $prompt;
+    }
+
+    /**
+     * Load the per-category selection questions (data/ask-fields.json).
+     *
+     * @return array<string,mixed>
+     */
+    private static function ask_fields() {
+        static $cfg = null;
+        if ($cfg !== null) return $cfg;
+
+        $path = LISUN_ONLINE_CHAT_DIR . 'data/ask-fields.json';
+        if (!file_exists($path)) { $cfg = []; return $cfg; }
+
+        $raw = json_decode((string) file_get_contents($path), true);
+        $cfg = is_array($raw) ? $raw : [];
+        return $cfg;
+    }
+
+    /**
+     * Pick the selection questions that fit the retrieved context.
+     *
+     * Category comes from the `Category:` line the context builder emits; when
+     * that is absent (e.g. a knowledge-chunk hit) we fall back to the keyword
+     * list for flame/fire products, then to the generic default.
+     *
+     * @param string $context
+     * @return array{category:string,questions:string[],max:int}|null
+     */
+    private static function selection_questions($context) {
+        $cfg = self::ask_fields();
+        if (empty($cfg)) return null;
+
+        $max = (int) ($cfg['ask_policy']['max_questions_per_message'] ?? 3);
+        if ($max < 1) $max = 3;
+
+        $default = $cfg['default']['must_ask'] ?? [];
+        $by_cat  = $cfg['by_category'] ?? [];
+
+        // 1) Explicit category from retrieved products
+        $detected = '';
+        if ($context !== '' && preg_match_all('/^Category:\s*(.+)$/mi', $context, $m)) {
+            $counts = [];
+            foreach ($m[1] as $c) {
+                $c = trim($c);
+                if ($c === '') continue;
+                $counts[$c] = ($counts[$c] ?? 0) + 1;
+            }
+            if ($counts) {
+                arsort($counts);
+                $detected = (string) array_key_first($counts);
+            }
+        }
+
+        $questions = ($detected !== '' && isset($by_cat[$detected]['must_ask']))
+            ? $by_cat[$detected]['must_ask']
+            : null;
+        $label = $detected;
+
+        // 2) Flame / fire keywords (categories are inconsistent in the catalogue)
+        if ($questions === null) {
+            $flame = $cfg['flame_and_fire'] ?? [];
+            $kws = $flame['keywords'] ?? [];
+            $hay = strtolower($context);
+            foreach ($kws as $kw) {
+                if ($kw !== '' && strpos($hay, strtolower($kw)) !== false) {
+                    $questions = $flame['must_ask'] ?? [];
+                    $label = 'flame & fire resistance';
+                    break;
+                }
+            }
+        }
+
+        // 3) Generic default
+        if ($questions === null) $questions = $default;
+        if (empty($questions)) return null;
+
+        return [
+            'category'  => $label,
+            'questions' => array_slice(array_values($questions), 0, $max),
+            'max'       => $max,
+        ];
     }
 
     /**
