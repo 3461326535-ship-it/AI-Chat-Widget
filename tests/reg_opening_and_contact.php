@@ -47,9 +47,9 @@ function check($label, $ok, $detail = '') {
     printf("  %s %s%s\n", $ok ? '✅' : '❌', $label, $detail ? " — {$detail}" : '');
 }
 
-$profileProp = new ReflectionProperty('LISUN_Online_Chat_Engine', 'current_profile');
-$catProp     = new ReflectionProperty('LISUN_Online_Chat_Engine', 'current_category');
-$buildPrompt = new ReflectionMethod('LISUN_Online_Chat_Engine', 'build_system_prompt');
+$profileProp = lisun_property('LISUN_Online_Chat_Engine', 'current_profile');
+$catProp     = lisun_property('LISUN_Online_Chat_Engine', 'current_category');
+$buildPrompt = lisun_method('LISUN_Online_Chat_Engine', 'build_system_prompt');
 
 echo str_repeat('=', 74), "\n";
 echo "开场回应留言 + 不再索要联系方式\n";
@@ -81,7 +81,7 @@ check('禁止用开场问句忽略留言',
 // ── 3. 首轮动态自我介绍，后续不重复 ──
 echo "\n[3] 首轮动态身份与后续去重\n";
 check('首轮由 LLM 简短介绍身份', strpos($prompt, 'This is your FIRST reply') !== false);
-$histProp = new ReflectionProperty('LISUN_Online_Chat_Engine', 'current_history');
+$histProp = lisun_property('LISUN_Online_Chat_Engine', 'current_history');
 $histProp->setValue(null, [['role' => 'assistant', 'content' => 'Hello from Sam.']]);
 $laterPrompt = $buildPrompt->invoke(null, '', '', false, 'pre_sale');
 check('后续不重复自我介绍', strpos($laterPrompt, 'Do NOT introduce yourself') !== false);

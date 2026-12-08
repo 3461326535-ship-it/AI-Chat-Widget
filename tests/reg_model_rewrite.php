@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/_reflect.php';
 /**
  * 回归测试：型号替换后的可读性
  * 用法: php tests/reg_model_rewrite.php
@@ -24,7 +25,7 @@ function check($label, $ok, $detail = '') {
     printf("  %s %s%s\n", $ok ? '✅' : '❌', $label, $detail ? " — {$detail}" : '');
 }
 
-$m = new ReflectionMethod('LISUN_Online_Chat_Engine', 'sanitise_unverified_models');
+$m = lisun_method('LISUN_Online_Chat_Engine', 'sanitise_unverified_models');
 
 echo str_repeat('=', 74), "\n";
 echo "型号替换可读性\n";

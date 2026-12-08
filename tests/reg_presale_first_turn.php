@@ -26,10 +26,10 @@ function check($label, $ok, $detail = '') {
     echo ($ok ? 'PASS' : 'FAIL') . " $label" . ($detail !== '' ? " — {$detail}" : '') . "\n";
 }
 
-$catProp   = new ReflectionProperty('LISUN_Online_Chat_Engine', 'current_category');
-$profProp  = new ReflectionProperty('LISUN_Online_Chat_Engine', 'current_profile');
-$histProp  = new ReflectionProperty('LISUN_Online_Chat_Engine', 'current_history');
-$stageInstr = new ReflectionMethod('LISUN_Online_Chat_Engine', 'stage_instruction_for_category');
+$catProp   = lisun_property('LISUN_Online_Chat_Engine', 'current_category');
+$profProp  = lisun_property('LISUN_Online_Chat_Engine', 'current_profile');
+$histProp  = lisun_property('LISUN_Online_Chat_Engine', 'current_history');
+$stageInstr = lisun_method('LISUN_Online_Chat_Engine', 'stage_instruction_for_category');
 
 $askQuestion = function (string $query, string $category): array {
     global $catProp, $profProp, $histProp, $stageInstr;
@@ -66,7 +66,7 @@ echo "\n[4] 首轮身份与已知信息\n";
 $profProp->setValue(null, ['application' => 'I need a temperature humidity test chamber']);
 $histProp->setValue(null, [['role' => 'user', 'content' => 'I need a temperature humidity test chamber']]);
 $catProp->setValue(null, 'Environmental Test Chamber');
-$prompt = (new ReflectionMethod('LISUN_Online_Chat_Engine', 'build_system_prompt'))
+$prompt = (lisun_method('LISUN_Online_Chat_Engine', 'build_system_prompt'))
     ->invoke(null, '', '', false, 'pre_sale');
 check('首轮由 LLM 简短介绍身份', strpos($prompt, 'This is your FIRST reply') !== false);
 check('{agent_name} 已替换为 Sam', strpos($prompt, 'briefly as Sam at LISUN') !== false);

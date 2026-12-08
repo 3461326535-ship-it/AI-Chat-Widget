@@ -31,7 +31,7 @@ function check($label, $ok, $detail = '') {
     printf("  %s %s%s\n", $ok ? '✅' : '❌', $label, $detail ? " — {$detail}" : '');
 }
 
-$sel = new ReflectionMethod('LISUN_Online_Chat_Engine', 'selection_questions');
+$sel = lisun_method('LISUN_Online_Chat_Engine', 'selection_questions');
 
 echo str_repeat('=', 74), "\n";
 echo "按品类给出选型必问字段\n";

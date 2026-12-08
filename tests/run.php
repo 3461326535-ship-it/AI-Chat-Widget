@@ -47,8 +47,20 @@ function lisun_child_php_args(): string {
 
     $required = ['mbstring', 'mysqli'];
 
-    $probe_file = tempnam(sys_get_temp_dir(), 'lisun_ext_');
-    file_put_contents($probe_file, '<?php echo implode(",", array_map("strtolower", get_loaded_extensions()));');
+    // tempnam() returns false when the temp dir is missing or unwritable, and
+    // raises a notice when it has to fall back to the system temp dir (seen on
+    // PHP 8.0 with E_ALL). Silence the notice; still guard the false return.
+    $probe_file = @tempnam(sys_get_temp_dir(), 'lisun_ext_');
+    if ($probe_file === false || $probe_file === '') {
+        $probe_file = __DIR__ . DIRECTORY_SEPARATOR . '.ext_probe_' . getmypid() . '.php';
+    }
+    $probe_src = '<?php echo implode(",", array_map("strtolower", get_loaded_extensions()));';
+    if (@file_put_contents($probe_file, $probe_src) === false) {
+        // Cannot write a probe file: run the cases without extra flags rather
+        // than crashing the whole suite. Each case still fails loudly on its own
+        // if a required extension is genuinely missing.
+        return $args;
+    }
 
     // Probe the child as it would run with no flags: the parent may have loaded
     // extensions through -d, which children never inherit.

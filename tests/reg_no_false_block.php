@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/_reflect.php';
 /**
  * 回归测试：真实型号不应被误拦
  * 用法: php tests/reg_no_false_block.php
@@ -30,9 +31,9 @@ function check($label, $ok, $detail = '') {
     printf("  %s %s%s\n", $ok ? 'PASS' : 'FAIL', $label, $detail ? " - {$detail}" : '');
 }
 
-$extract = new ReflectionMethod('LISUN_Online_Chat_Engine', 'extract_model_numbers');
-$find    = new ReflectionMethod('LISUN_Online_Chat_Engine', 'find_unverified_models');
-$known   = new ReflectionMethod('LISUN_Online_Chat_Engine', 'known_catalogue_codes');
+$extract = lisun_method('LISUN_Online_Chat_Engine', 'extract_model_numbers');
+$find    = lisun_method('LISUN_Online_Chat_Engine', 'find_unverified_models');
+$known   = lisun_method('LISUN_Online_Chat_Engine', 'known_catalogue_codes');
 
 echo str_repeat('=', 74), "\n";
 echo "真实型号不应被误拦\n";
@@ -74,7 +75,7 @@ foreach ($realCases as $reply => $label) {
 
 // ── 4. 变体回退到真实父型号 ──
 echo "\n[4] 变体回退\n";
-$resolve = new ReflectionMethod('LISUN_Online_Chat_Engine', 'resolve_catalogue_code');
+$resolve = lisun_method('LISUN_Online_Chat_Engine', 'resolve_catalogue_code');
 $variantCases = [
     'ESD61000-2A'   => 'ESD61000-2',   // 业务员说 30kV 该推 2A，目录只收了主型号
     'ESD61000-2C'   => 'ESD61000-2',
@@ -94,7 +95,7 @@ foreach (['LSG-5060', 'D-UV-2', 'XD-80X', 'ZRS-3HN'] as $fake) {
 
 // ── 5. 替换后的文案 ──
 echo "\n[5] 替换文案\n";
-$san = new ReflectionMethod('LISUN_Online_Chat_Engine', 'sanitise_unverified_models');
+$san = lisun_method('LISUN_Online_Chat_Engine', 'sanitise_unverified_models');
 $out1 = $san->invoke(null, 'The **ESD61000-2A** is our 30kV ESD simulator.', ['ESD61000-2A']);
 check('变体替换为真实父型号', strpos($out1, 'ESD61000-2') !== false && strpos($out1, 'ESD61000-2A') === false);
 

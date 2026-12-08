@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/_reflect.php';
 /**
  * 回归测试：型号幻觉拦截 + 检索分层排序
  * 用法: php tests/repro_model_grounding.php
@@ -17,7 +18,7 @@ require_once $root . '/includes/class-llm.php';
 require_once $root . '/includes/class-engine.php';
 
 function call_private($class, $method, $args) {
-    $r = new ReflectionMethod($class, $method);
+    $r = lisun_method($class, $method);
     return $r->invokeArgs(null, $args);
 }
 
