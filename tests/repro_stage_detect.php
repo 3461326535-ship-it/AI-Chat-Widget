@@ -17,11 +17,6 @@ function set_test_option($name, $value) { $GLOBALS['__options'][$name] = $value;
 $root = dirname(__DIR__);
 require_once $root . '/includes/class-stage-analyzer.php';
 
-function call_private($class, $method, $args) {
-    $r = new ReflectionMethod($class, $method);
-    return $r->invokeArgs(null, $args);
-}
-
 $fail = 0;
 function check($label, $ok, $detail = '') {
     global $fail;
@@ -39,8 +34,7 @@ $history = [
     ['role' => 'user', 'content' => 'What do you recommend?'],
     ['role' => 'assistant', 'content' => 'For LED luminaire testing per IEC 60598, I recommend the LSG-1800B. What is your voltage range?'],
 ];
-$combined = call_private('LISUN_Online_Chat_Stage_Analyzer', 'build_combined_text', [$history, []]);
-$c = call_private('LISUN_Online_Chat_Stage_Analyzer', 'detect_collected', [$combined, 1]);
+$c = LISUN_Online_Chat_Stage_Analyzer::analyze([], $history)['collected'];
 echo "  用户原话: What do you recommend?\n";
 echo "  检出: " . implode(', ', $c) . "\n";
 check('不应把 AI 自述当作客户信息', empty($c), $c ? '实际检出 ' . implode(',', $c) : '');
@@ -50,10 +44,18 @@ echo "\n[BUG-002] country 正则 /\\b([A-Z]{2})\\b/ 误匹配\n";
 $probe = ['CE marked', 'UL listed', 'OK', 'PI 12345', 'AI technology', 'MOQ 1 set'];
 $falsePos = [];
 foreach ($probe as $p) {
-    if (preg_match('/\b([A-Z]{2})\b/', $p)) $falsePos[] = $p;
+    $result = LISUN_Online_Chat_Stage_Analyzer::analyze([], [['role' => 'user', 'content' => $p]]);
+    if (in_array('country', $result['collected'], true)) $falsePos[] = $p;
 }
 echo "  测试样本: " . implode(' | ', $probe) . "\n";
 check('不应把非国家代码缩写识别为国家', empty($falsePos), '误判 ' . count($falsePos) . ' 例');
+
+foreach (['US', 'India', 'United Kingdom'] as $country) {
+    $result = LISUN_Online_Chat_Stage_Analyzer::analyze(['country' => $country], []);
+    check('profile country remains recognized: ' . $country, in_array('country', $result['collected'], true));
+}
+$result = LISUN_Online_Chat_Stage_Analyzer::analyze([], [['role' => 'user', 'content' => 'We are in Germany']]);
+check('explicit user country remains recognized', in_array('country', $result['collected'], true));
 
 // ── BUG-003：核心信息达标后仍可能继续追问 ──
 echo "\n[BUG-003] 核心信息齐备时是否停止追问\n";

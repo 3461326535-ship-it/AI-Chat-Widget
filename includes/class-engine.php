@@ -8,6 +8,8 @@ class LISUN_Online_Chat_Engine {
     private static $current_history = [];
     /** @var array Profile snapshot, set by generate_response() for use by stage analyzer */
     private static $current_profile = [];
+    /** @var string Dominant product category of this turn's retrieval, set by generate_response() */
+    private static $current_category = '';
 
     public static function init() {
         // Lazy-load: products are loaded on-demand via load_products(), not on every init
@@ -50,6 +52,19 @@ class LISUN_Online_Chat_Engine {
         return count(self::$products);
     }
 
+    /**
+     * Public accessor for the loaded product catalogue.
+     *
+     * RAG needs the raw catalogue (to match declared standards) but
+     * $products is private and load_products() returns void.
+     *
+     * @return array<int,array>
+     */
+    public static function get_all_products() {
+        self::load_products();
+        return self::$products;
+    }
+
     public static function search_products($query, $top_k = 5) {
         self::load_products();
         $top_k = (int) get_option('lisun_online_search_top_k', 5);
@@ -74,7 +89,7 @@ class LISUN_Online_Chat_Engine {
         }
         // IDF weighting: rare, specific terms (e.g. "ppfd") must outweigh
         // generic terms (e.g. "tester") that show up in dozens of products.
-        // Otherwise "ppfd tester" returns a wall of generic "… Tester" products
+        // Otherwise "ppfd tester" returns a wall of generic "— Tester" products
         // (all tied at 0.5) and buries the actual PPFD meters.
         $idf = self::compute_idf($query_tokens);
         $idf_sum = array_sum($idf);
@@ -213,7 +228,7 @@ class LISUN_Online_Chat_Engine {
     public static function is_trivial_query($message, $history = []) {
         $msg = trim($message);
 
-        // Very short messages (≤3 chars with no context)
+        // Very short messages (<= 3 chars with no context)
         if (mb_strlen($msg) <= 3) {
             // Allow if history has substance (products/standards discussed)
             if (!empty($history) && self::history_has_substance($history)) return false;
@@ -298,7 +313,7 @@ class LISUN_Online_Chat_Engine {
                     $sources[] = [
                         'nameEn'       => $title,
                         'code'         => $code,
-                        'categoryName' => $r['source_type'] ?? '',
+                        'categoryName' => self::category_of_code($code) ?: ($r['source_type'] ?? ''),
                         'score'        => $r['score'] ?? 0,
                         'url'          => $r['source_url'] ?? '',
                     ];
@@ -316,7 +331,7 @@ class LISUN_Online_Chat_Engine {
             }
         }
 
-        // ★ Image embedding search: when user uploads a product image,
+        // Image embedding search: when user uploads a product image,
         // use vision to describe it and find matching products from our catalog
         if (!empty($images)) {
             $img_embed_result = LISUN_Online_Chat_Image_Embedding::match_user_image($images[0], 3);
@@ -382,12 +397,19 @@ class LISUN_Online_Chat_Engine {
             }
         }
 
+        // Determine this turn's dominant catalogue category so the system prompt
+        // can ask the right selection questions instead of generic ones.
+        self::$current_category = self::dominant_category($sources, $query);
+
         // Build system prompt (includes product context + profile context)
         $system_prompt = self::build_system_prompt($context, $profile_context, $is_profile, $consult_type);
-
-        // ★ Inject stage-aware instruction (three-stage state machine + follow-up quota)
+        // Inject stage-aware instruction (three-stage state machine + follow-up quota)
         if ($stage_result && is_array($stage_result) && !empty($stage_result['stage'])) {
-            $stage_instruction = LISUN_Online_Chat_Stage_Analyzer::build_stage_instruction($stage_result, $consult_type);
+            // One controller for question quantity, one source for question content.
+            // The generic stage queue formerly appended "Ask ONE question: what
+            // products do you need to test?" *after* the category-specific
+            // selection block, overriding chamber dimensions/range in practice.
+            $stage_instruction = self::stage_instruction_for_category($stage_result, $context, $consult_type);
             if (!empty($stage_instruction)) {
                 $system_prompt .= "\n\n" . $stage_instruction;
             }
@@ -402,7 +424,15 @@ class LISUN_Online_Chat_Engine {
                 'content' => $msg['content'],
             ];
         }
-        $messages[] = ['role' => 'user', 'content' => $query];
+        // /chat persists the current user message before loading history. Avoid
+        // presenting that same message twice to the LLM; for a merged rapid
+        // message, use the merged text as the last user turn instead.
+        $last = count($messages) - 1;
+        if ($last >= 0 && $messages[$last]['role'] === 'user') {
+            $messages[$last]['content'] = $query;
+        } else {
+            $messages[] = ['role' => 'user', 'content' => $query];
+        }
 
         // Multi-provider failover
         $failover = new LISUN_Online_Chat_LLM_Failover();
@@ -426,8 +456,22 @@ class LISUN_Online_Chat_Engine {
             ];
         }
 
+        // Post-generation model-number gate.
+        // The prompt already whitelists retrieved model numbers, but a model can
+        // still slip in a fabricated code. Business feedback showed customers were
+        // quoted LSG-5060 / ZRS-3HN / D-UV-2 / XD-80X — none of which exist in the
+        // 730-product catalogue. Rather than shipping a wrong part number, strip
+        // any unrecognised code and fall back to a safe clarifying reply.
+        $answer = $result['response'];
+        $unverified = self::find_unverified_models($answer, $context);
+        if (!empty($unverified)) {
+            error_log('[lisun online chat] Blocked unverified model number(s) in reply: '
+                . implode(', ', $unverified) . ' | query: ' . mb_substr($query, 0, 120));
+            $answer = self::sanitise_unverified_models($answer, $unverified);
+        }
+
         return [
-            'response' => $result['response'],
+            'response' => $answer,
             'source'   => $result['source'],
             'sources'  => array_map(function($s) {
                 return [
@@ -442,13 +486,618 @@ class LISUN_Online_Chat_Engine {
         ];
     }
 
+    /**
+     * Find model numbers in the reply that do not exist in the product catalogue.
+     *
+     * Ground truth is the catalogue (730 real SKUs), not just this turn's
+     * retrieved context. The model may legitimately name a real product that
+     * retrieval did not surface this time; blocking that produced awkward
+     * replacements like "the suitable model wavelength range".
+     *
+     * What we DO block is a code that exists nowhere in the catalogue — that is
+     * the fabrication the business reported (LSG-5060, ZRS-3HN, D-UV-2, XD-80X).
+     *
+     * @param string $answer  Generated reply
+     * @param string $context Retrieved context (kept for signature compatibility)
+     * @return string[] Model codes that appear invented
+     */
+    private static function find_unverified_models($answer, $context = '') {
+        $inAnswer = self::extract_model_numbers($answer);
+        if (empty($inAnswer)) return [];
+
+        $known = self::known_catalogue_codes();
+        $bad = [];
+        foreach ($inAnswer as $m) {
+            if (isset($known[strtoupper($m)])) continue;
+            // Punctuation-insensitive second pass: the model sometimes writes
+            // "ESD-61000-2" for catalogue code "ESD61000-2". Both normalise to
+            // the same key, so an existing product is never blocked on hyphenation.
+            if (isset($known[self::normalise_code($m)])) continue;
+            $bad[] = $m;
+        }
+        return $bad;
+    }
+
+    /**
+     * Normalise a code for punctuation-insensitive comparison.
+     *
+     * @param string $code
+     * @return string Upper-case, alphanumeric only
+     */
+    private static function normalise_code($code) {
+        return preg_replace('/[^A-Z0-9]/', '', strtoupper((string) $code));
+    }
+
+    /**
+     * All real product codes from products.json, upper-cased for lookup.
+     *
+     * Also includes codes embedded in product names ("Foo (LSG-1890B)") so a
+     * code mentioned only inside a name still counts as real.
+     *
+     * @return array<string,bool>
+     */
+    private static function known_catalogue_codes() {
+        static $codes = null;
+        if ($codes !== null) return $codes;
+
+        $codes = [];
+        $products = self::get_all_products();
+        foreach ((array) $products as $p) {
+            $code = trim((string) ($p['code'] ?? ''));
+            if ($code !== '') {
+                $codes[strtoupper($code)] = true;
+                $codes[self::normalise_code($code)] = true;
+
+                // Composite SKUs such as "LPCE-2(LMS-9000CUV)" or "LSG-1890B/2"
+                // are also valid when a customer or the model names one part.
+                $parts = preg_split('/[()\[\]\/,;+]+/', $code);
+                foreach ((array) $parts as $seg) {
+                    $seg = trim($seg);
+                    if (strlen($seg) < 4) continue;
+                    $codes[strtoupper($seg)] = true;
+                    $codes[self::normalise_code($seg)] = true;
+                }
+            }
+
+            // Codes embedded in the human-readable name
+            foreach (self::extract_model_numbers($code) as $c) {
+                $codes[strtoupper($c)] = true;
+                $codes[self::normalise_code($c)] = true;
+            }
+            foreach (self::extract_model_numbers((string) ($p['nameEn'] ?? '')) as $c) {
+                $codes[strtoupper($c)] = true;
+                $codes[self::normalise_code($c)] = true;
+            }
+        }
+        return $codes;
+    }
+
+    /**
+     * Resolve a model string to the real catalogue spelling.
+     *
+     * Tries, in order:
+     *   1. exact match
+     *   2. punctuation/case-insensitive match
+     *   3. parent SKU — strip a trailing variant letter(s), e.g.
+     *      "ESD61000-2A" → "ESD61000-2" (the catalogue lists only the base SKU,
+     *      while sales talk about 2A/2C variants)
+     *
+     * @param string $model
+     * @return string|null Catalogue spelling, or null when nothing matches
+     */
+    private static function resolve_catalogue_code($model) {
+        $map = self::catalogue_code_map();
+
+        $raw = strtoupper(trim((string) $model));
+        if ($raw !== '' && isset($map[$raw])) return $map[$raw];
+
+        $norm = self::normalise_code($model);
+        if ($norm === '') return null;
+        if (isset($map[$norm])) return $map[$norm];
+
+        // Strip trailing variant letters (1–3) and retry.
+        $trimmed = rtrim($norm, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ');
+        if ($trimmed !== '' && $trimmed !== $norm && isset($map[$trimmed])) {
+            return $map[$trimmed];
+        }
+
+        return null;
+    }
+
+    /**
+     * Map of normalised code → original catalogue spelling.
+     *
+     * @return array<string,string>
+     */
+    private static function catalogue_code_map() {
+        static $map = null;
+        if ($map !== null) return $map;
+
+        $map = [];
+        $products = self::get_all_products();
+        foreach ((array) $products as $p) {
+            $code = trim((string) ($p['code'] ?? ''));
+            if ($code === '') continue;
+
+            $map[self::normalise_code($code)] = $code;
+
+            foreach (preg_split('/[()\[\]\/,;+]+/', $code) ?: [] as $seg) {
+                $seg = trim($seg);
+                if (strlen($seg) < 4) continue;
+                if (!isset($map[self::normalise_code($seg)])) $map[self::normalise_code($seg)] = $seg;
+            }
+
+            foreach (self::extract_model_numbers($code) as $c) {
+                if (!isset($map[self::normalise_code($c)])) $map[self::normalise_code($c)] = $c;
+            }
+            foreach (self::extract_model_numbers((string) ($p['nameEn'] ?? '')) as $c) {
+                if (!isset($map[self::normalise_code($c)])) $map[self::normalise_code($c)] = $c;
+            }
+        }
+        return $map;
+    }
+
+    /**
+     * Replace unsupported model numbers with a neutral phrase.
+     *
+     * We keep the rest of the sentence intact so the reply still reads naturally;
+     * the claim about a specific (invented) part is what we remove.
+     *
+     * @param string   $answer
+     * @param string[] $badModels
+     * @return string
+     */
+    private static function sanitise_unverified_models($answer, array $badModels) {
+        $text = $answer;
+        foreach ($badModels as $m) {
+            // If a parent SKU exists in the catalogue (e.g. "ESD61000-2A" →
+            // "ESD61000-2"), substitute the real base model instead of dropping
+            // the model entirely. Falls back to a neutral phrase.
+            $resolved = self::resolve_catalogue_code($m);
+            $replacement = $resolved !== null ? $resolved : 'suitable model';
+
+            $q = preg_quote($m, '/');
+
+            // 1) Determiner + model → keep the determiner.
+            $text = preg_replace(
+                '/\b(the|a|an|our|your|this|these|those)\s+' . $q . '\b/i',
+                '$1 ' . $replacement,
+                $text
+            );
+
+            // 2) Bare occurrence.
+            $text = preg_replace('/\b' . $q . '\b/i', $replacement, $text);
+        }
+
+        // Tidy artefacts produced by the substitution.
+        $text = preg_replace('/\b(the|a|an|our|your)\s+\1\b/i', '$1', $text);
+        $text = preg_replace('/\bsuitable model\s+model\b/i', 'suitable model', $text);
+        $text = preg_replace('/(\b[A-Za-z0-9-]+)\s+\1\b/', '$1', $text);
+
+        if ($badModels) {
+            $text = rtrim($text) . "\n\nLet me confirm the exact model for your requirement before quoting.";
+        }
+        return $text;
+    }
+
+    /**
+     * Keep stage quotas while selecting actual questions from the ERP category.
+     *
+     * The stage machine decides *whether* a question may be asked; the category
+     * config decides *which* one. Two cases need the override:
+     *   1. Stage is open and offers a generic question (e.g. "what product do you
+     *      need to test?") — replace it with the category's first field.
+     *   2. Stage locked itself because the core-info threshold was reached, but
+     *      nothing has been asked yet and the category has a field that actually
+     *      decides the model (chamber dimensions). Locking there would drop that
+     *      question entirely; ask it once and let the next turn lock.
+     */
+    private static function stage_instruction_for_category($stage_result, $context, $consult_type) {
+        $stage_for_prompt = $stage_result;
+        if ($consult_type !== 'after_sale') {
+            $selection = self::selection_questions($context);
+            if ($selection && !empty($selection['category']) && !empty($selection['questions'])) {
+                $stage_no     = (int) ($stage_result['stage'] ?? 0);
+                $asked        = (int) ($stage_result['questions_asked'] ?? 0);
+                $stage_max    = max(1, (int) get_option('lisun_online_stage_max_questions', 1));
+                $quota_left   = $asked < $stage_max;
+
+                if (empty($stage_result['locked'])) {
+                    $stage_for_prompt['next_question'] = $selection['questions'][0];
+                    $stage_for_prompt['stage_purpose'] = 'Clarify ' . $selection['category'] . ' selection';
+                } elseif ($quota_left && $asked === 0 && $stage_no >= 1 && $stage_no < 4) {
+                    $stage_for_prompt['locked']        = false;
+                    $stage_for_prompt['next_question'] = $selection['questions'][0];
+                    $stage_for_prompt['stage_purpose'] = 'Clarify ' . $selection['category'] . ' selection';
+                }
+            }
+        }
+        return LISUN_Online_Chat_Stage_Analyzer::build_stage_instruction($stage_for_prompt, $consult_type);
+    }
+
     private static function build_system_prompt($context, $profile_context, $is_profile, $consult_type = '') {
         $prompt = self::get_system_prompt($consult_type);
         if ($context) $prompt .= "\n\nReference data (use for accuracy, but do NOT cite sources in your reply):\n{$context}";
+
+        // ★ Hard rules that override the configured persona prompt.
+        //
+        // The default pre-sale prompt still says:
+        //   · "NEVER disclose pricing … Could you share your email and phone number?"
+        //   · "Collect lead info naturally: name, company, email, phone …"
+        //   · "ask about their testing requirements, what products they need to test …"
+        // But WPForms already collects all contact details before the chat starts,
+        // and the form message already states what the customer wants. Following
+        // the old rules made the bot (a) ignore the submitted message and open with
+        // "what are you looking for?", and (b) ask for an email that we already have.
+        // Live screenshots 2026-12-03 showed both.
+        if ($consult_type !== 'after_sale') {
+            $prompt .= "\n\nHARD RULES — these override any conflicting instruction above:"
+                     . "\n- Contact details (name, email, phone, company) were ALREADY collected by the"
+                     . " pre-chat form. NEVER ask for them again — not for a quotation, not for follow-up."
+                     . "\n- When the customer asks about price: say the sales team will prepare a formal"
+                     . " quotation and send it to the email address on file. Do NOT ask for email or phone."
+                     . "\n- Never ask for something the customer already told you in this conversation."
+                     . "\n- Open by addressing what the customer asked for. Do NOT open with"
+                     . " \"what kind of test instruments are you looking for?\" when their request is known."
+                     . self::known_customer_section();
+            $has_assistant = false;
+            foreach (self::$current_history as $turn) {
+                if (($turn['role'] ?? '') === 'assistant') { $has_assistant = true; break; }
+            }
+            if (!$has_assistant) {
+                $prompt .= "\n- This is your FIRST reply after the pre-chat form. Introduce yourself"
+                         . " briefly as {agent_name} at LISUN, then directly address the customer's"
+                         . " request and give a grounded product direction before asking at most"
+                         . " ONE category-specific question. Do not quote the form text verbatim.";
+                $prompt = self::replace_agent_placeholders($prompt, 'pre_sale');
+            } else {
+                $prompt .= "\n- An earlier greeting/reply already introduced you. Do NOT introduce"
+                         . " yourself again; go straight to the customer's current request.";
+            }
+        }
+
+        // Model-number grounding.
+        // Business feedback (2026-07/08): the bot invented model numbers that do
+        // not exist (LSG-5060, ZRS-3HN, D-UV-2, XD-80X) or mixed up the model of an
+        // existing product.  Root cause is retrieval handing the model the wrong
+        // context, but a prompt-level whitelist stops the worst case: a fabricated
+        // part number reaching the customer.
+        $allowed = self::extract_model_numbers($context);
+        if ($allowed) {
+            $prompt .= "\n\nALLOWED MODEL NUMBERS (from retrieved catalogue data):\n"
+                     . implode(', ', $allowed)
+                     . "\nOnly mention model numbers from this list. Never invent a model number."
+                     . " If none of these fit the customer's requirement, describe the product type"
+                     . " and ask a clarifying question instead of guessing a model.";
+        } else {
+            $prompt .= "\n\nNo specific model number was retrieved for this question."
+                     . " Do NOT invent or guess a model number — describe the product category instead.";
+        }
+
         if ($profile_context) $prompt .= "\n\n{$profile_context}\nDo NOT re-ask for collected info.";
         if ($is_profile) $prompt .= "\n\nUser is sharing contact info. Acknowledge warmly.";
-        else $prompt .= "\n\nRedirect pricing questions to contact details. Never disclose prices.";
+        elseif ($consult_type !== 'after_sale') {
+            $prompt .= "\n\nNever invent or disclose a price. For a quotation, say the sales"
+                     . " team will prepare a formal quote. When this customer's profile has"
+                     . " contact details, use those on file and do NOT ask for them again.";
+        }
+
+        // ★ Selection questions per category.
+        // Business complaint: "业务员抱怨的一直提问" — the bot asks one thing at a
+        // time and never gets to the point. The ERP mail corpus (38 customers,
+        // 88 Q&A, 2026-09~11) shows sales staff already close this in ONE message
+        // with 2–3 targeted questions. We feed those same questions in.
+        if ($consult_type !== 'after_sale') {
+            $ask = self::selection_questions($context);
+            if ($ask) {
+                $prompt .= "\n\nSELECTION QUESTIONS for this product category"
+                         . ($ask['category'] ? " ({$ask['category']})" : "")
+                         . ", taken from what our sales engineers actually ask:\n- "
+                         . implode("\n- ", $ask['questions'])
+                         . ($ask['typical'] !== ''
+                            ? "\n\nTYPICAL REQUIREMENT in this category (context only — NOT a LISUN spec):\n"
+                              . $ask['typical']
+                            : '')
+                         . "\n\nRules for asking:"
+                         . "\n1. Ask at most ONE of these per chat reply — conversational, not a questionnaire."
+                         . "\n2. Skip anything the customer already told you in this conversation."
+                         . "\n3. Never ask for name, email, phone or company — the form already collected them."
+                         . "\n4. Always give a preliminary recommendation first, then ask."
+                         . "\n5. Once these are answered, recommend a concrete model and stop asking."
+                         . "\n6. IF THE CUSTOMER IGNORES A QUESTION, do not stall and do not go silent on it."
+                         . " State the typical requirement above, recommend on that basis, and invite"
+                         . " correction in one short sentence (e.g. \"Most customers need X — does that fit,"
+                         . " or do you need something larger?\"). This keeps the conversation moving while"
+                         . " still giving the customer an easy way to correct you."
+                         . "\n7. Never leave a required field simply unaddressed: either get the answer,"
+                         . " or state the assumption you are proceeding with so the sales engineer can confirm it later.";
+
+                // Hard guard against repeating a question already put to the customer.
+                $asked = self::asked_questions(self::$current_history);
+                if ($asked) {
+                    $prompt .= "\n\nYOU ALREADY ASKED THESE EARLIER — do NOT ask them again:\n- "
+                             . implode("\n- ", $asked)
+                             . "\nIf the customer did not answer, offer concrete options or a recommendation"
+                             . " instead of re-asking the same thing in different words.";
+                }
+            }
+        }
         return $prompt;
+    }
+
+    /**
+     * Collect questions the assistant already asked in this conversation.
+     *
+     * Live test showed the bot asking "what products will you test?" in turn 1
+     * and then again in turn 3 — the exact "keeps asking" complaint.
+     *
+     * @param array $history
+     * @return string[] Distinct questions, most recent last
+     */
+    private static function asked_questions($history) {
+        if (empty($history) || !is_array($history)) return [];
+
+        $out = [];
+        foreach ($history as $h) {
+            $role = strtolower((string) ($h['role'] ?? ''));
+            if ($role !== 'assistant') continue;
+
+            $text = (string) ($h['content'] ?? '');
+            if ($text === '') continue;
+
+            // Sentence-ish split, keep the ones that actually ask something
+            foreach (preg_split('/(?<=[?.!])\s+/u', $text) as $sent) {
+                $sent = trim($sent);
+                if ($sent === '' || strpos($sent, '?') === false) continue;
+                if (mb_strlen($sent) < 10 || mb_strlen($sent) > 200) continue;
+                $key = strtolower(preg_replace('/\s+/', ' ', $sent));
+                if (!isset($out[$key])) $out[$key] = $sent;
+            }
+        }
+
+        return array_slice(array_values($out), -6);
+    }
+
+    /**
+     * Describe what we already know about this customer, from the pre-chat form.
+     *
+     * The form message often already contains the whole requirement
+     * ("I need a temperature humidity test chamber"). Repeating it back is fine;
+     * ignoring it and asking "what are you looking for?" is not.
+     *
+     * @return string
+     */
+    private static function known_customer_section() {
+        $profile = is_array(self::$current_profile) ? self::$current_profile : [];
+        $bits = [];
+
+        $msg = trim((string) ($profile['application'] ?? $profile['message'] ?? ''));
+        if ($msg !== '') $bits[] = "- The customer already wrote in the form: \"{$msg}\"";
+
+        $company = trim((string) ($profile['company'] ?? ''));
+        if ($company !== '') $bits[] = "- Company: {$company}";
+
+        $country = trim((string) ($profile['country'] ?? ''));
+        if ($country !== '') $bits[] = "- Country: {$country}";
+
+        if (empty($bits)) return '';
+
+        return "\nALREADY KNOWN — do not ask for these:\n" . implode("\n", $bits);
+    }
+
+    /**
+     * Decide the dominant catalogue category for this turn.
+     *
+     * Order:
+     *   1. majority category among retrieved products (most reliable)
+     *   2. keyword match on the customer's own words (covers weak retrieval)
+     *
+     * @param array  $sources Retrieved sources with categoryName
+     * @param string $query   Customer message
+     * @return string Category name, or '' when undecided
+     */
+    private static function dominant_category($sources, $query = '') {
+        $skip = ['product', 'product_parent', 'product_child', 'page', 'post', '',
+                 'Other Instruments', '停产不报价', 'Accessories & Fixtures'];
+
+        $counts = [];
+        foreach ((array) $sources as $s) {
+            $c = trim((string) ($s['categoryName'] ?? ''));
+            if (in_array($c, $skip, true)) continue;
+            $counts[$c] = ($counts[$c] ?? 0) + 1;
+        }
+        if ($counts) {
+            arsort($counts);
+            return (string) array_key_first($counts);
+        }
+
+        // Keyword fallback — the customer names the instrument type but retrieval
+        // returned only thin chunks without a product row.
+        $cfg = self::ask_fields();
+        $kwMap = $cfg['category_keywords'] ?? [];
+        $hay = ' ' . strtolower((string) $query) . ' ';
+        foreach ($kwMap as $cat => $kws) {
+            foreach ((array) $kws as $kw) {
+                $kw = strtolower(trim((string) $kw));
+                if ($kw !== '' && strpos($hay, $kw) !== false) return (string) $cat;
+            }
+        }
+        return '';
+    }
+
+    /**
+     * Look up the real category name for a product code.
+     *
+     * RAG search results only carry `source_type` (product / product_parent),
+     * not the catalogue category. Without this the context emits
+     * "Category: product", so per-category question routing never matched and
+     * every conversation fell back to the generic questions.
+     *
+     * @param string $code
+     * @return string Category name, or '' when unknown
+     */
+    private static function category_of_code($code) {
+        static $map = null;
+
+        if ($map === null) {
+            $map = [];
+            foreach ((array) self::get_all_products() as $p) {
+                $c = strtoupper(trim((string) ($p['code'] ?? '')));
+                if ($c === '') continue;
+                $cat = trim((string) ($p['categoryName'] ?? ''));
+                if ($cat !== '' && !isset($map[$c])) $map[$c] = $cat;
+            }
+        }
+
+        $key = strtoupper(trim((string) $code));
+        return $map[$key] ?? '';
+    }
+
+    /**
+     * Load the per-category selection questions (data/ask-fields.json).
+     *
+     * @return array<string,mixed>
+     */
+    private static function ask_fields() {
+        static $cfg = null;
+        if ($cfg !== null) return $cfg;
+
+        $path = LISUN_ONLINE_CHAT_DIR . 'data/ask-fields.json';
+        if (!file_exists($path)) { $cfg = []; return $cfg; }
+
+        $raw = json_decode((string) file_get_contents($path), true);
+        $cfg = is_array($raw) ? $raw : [];
+        return $cfg;
+    }
+
+    /**
+     * Pick the selection questions that fit the retrieved context.
+     *
+     * Category comes from the `Category:` line the context builder emits; when
+     * that is absent (e.g. a knowledge-chunk hit) we fall back to the keyword
+     * list for flame/fire products, then to the generic default.
+     *
+     * @param string $context
+     * @return array{category:string,questions:string[],max:int}|null
+     */
+    private static function selection_questions($context) {
+        $cfg = self::ask_fields();
+        if (empty($cfg)) return null;
+
+        $max = (int) ($cfg['ask_policy']['max_questions_per_message'] ?? 3);
+        if ($max < 1) $max = 3;
+
+        $default = $cfg['default']['must_ask'] ?? [];
+        $by_cat  = $cfg['by_category'] ?? [];
+
+        // 1) Category decided by generate_response() from retrieval + keywords
+        $detected = trim((string) self::$current_category);
+
+        // 2) Fall back to a `Category:` line in the context, if present
+        if ($detected === '' && $context !== '' && preg_match_all('/^Category:\s*(.+)$/mi', $context, $m)) {
+            $counts = [];
+            foreach ($m[1] as $c) {
+                $c = trim($c);
+                if ($c === '') continue;
+                $counts[$c] = ($counts[$c] ?? 0) + 1;
+            }
+            if ($counts) {
+                arsort($counts);
+                $detected = (string) array_key_first($counts);
+            }
+        }
+
+        $questions = ($detected !== '' && isset($by_cat[$detected]['must_ask']))
+            ? $by_cat[$detected]['must_ask']
+            : null;
+        $label = $detected;
+        $typical = ($detected !== '' && isset($by_cat[$detected]['typical']))
+            ? (string) $by_cat[$detected]['typical']
+            : '';
+
+        // 2) Flame / fire keywords (categories are inconsistent in the catalogue)
+        if ($questions === null) {
+            $flame = $cfg['flame_and_fire'] ?? [];
+            $kws = $flame['keywords'] ?? [];
+            $hay = strtolower($context);
+            foreach ($kws as $kw) {
+                if ($kw !== '' && strpos($hay, strtolower($kw)) !== false) {
+                    $questions = $flame['must_ask'] ?? [];
+                    $label = 'flame & fire resistance';
+                    $typical = (string) ($flame['typical'] ?? '');
+                    break;
+                }
+            }
+        }
+
+        // 3) Generic default
+        if ($questions === null) $questions = $default;
+        if (empty($questions)) return null;
+
+        return [
+            'category'  => $label,
+            'typical'   => $typical,
+            'questions' => array_slice(array_values($questions), 0, $max),
+            'max'       => $max,
+        ];
+    }
+
+    /**
+     * Extract real model numbers from retrieved context.
+     *
+     * Matches the catalogue's naming convention, e.g. LSG-1890B, ESD61000-2,
+     * EMI-9KB, GDJS-015B, LSBCI-40, HVR-LS.  Deliberately conservative: a token
+     * must contain at least one digit and one letter, and be 4-24 chars.
+     *
+     * @param string $context
+     * @return string[]
+     */
+    private static function extract_model_numbers($context) {
+        if (empty($context)) return [];
+        $models = [];
+
+        // Pattern A: PREFIX + optional separator + digits + optional suffix
+        //   LSG-1890B / ESD61000-2 / GDJS-015B / LSBCI-40 / EMI-9KB / D-UV-2
+        if (preg_match_all('/\b([A-Z]{1,10}-?[0-9][A-Z0-9-]{0,14}[A-Z0-9])\b/', $context, $m)) {
+            foreach ($m[1] as $cand) {
+                // Must look like a product code, not a standard (IEC 60598, ISO 11452-4)
+                if (preg_match('/^(IEC|ISO|GB|EN|UL|CIE|ANSI|DIN|JIS|CISPR|IEEE)/i', $cand)) continue;
+                if (preg_match('/^\d/', $cand)) continue;
+                if (strlen($cand) < 4 || strlen($cand) > 24) continue;
+                // Reject bare unit-like tokens (e.g. "5V", "30KV", "220V")
+                if (preg_match('/^[A-Z]{0,3}\d+[A-Z]{0,3}$/', $cand) && !preg_match('/[A-Z]{2,}/', $cand)) continue;
+                $models[$cand] = true;
+            }
+        }
+
+        // Pattern B: multi-segment codes with letters after a separator
+        //   HVR-LS / KWB-054D / D-UV-2 / ESD61000-2A
+        if (preg_match_all('/\b([A-Z]{1,8}(?:-[A-Z0-9]{1,8}){1,3})\b/', $context, $m2)) {
+            foreach ($m2[1] as $cand) {
+                if (preg_match('/^(IEC|ISO|GB|EN|UL|CIE|ANSI)/i', $cand)) continue;
+                // Require at least one letter inside a segment after the first
+                if (!preg_match('/-[A-Z0-9]*[A-Z]/', $cand)) continue;
+                if (strlen($cand) < 4 || strlen($cand) > 24) continue;
+                $models[$cand] = true;
+            }
+        }
+
+        // Non-maximal suppression: drop any candidate that is a substring of a
+        // longer candidate. Without this, "XD-WAT-CI3000" also yields "CI3000",
+        // and the short fragment fails the catalogue check, corrupting the reply
+        // into "XD-WAT-the recommended model".
+        $keys = array_keys($models);
+        usort($keys, fn($a, $b) => strlen($b) <=> strlen($a));
+        $kept = [];
+        foreach ($keys as $cand) {
+            $shadowed = false;
+            foreach ($kept as $long) {
+                if (stripos($long, $cand) !== false) { $shadowed = true; break; }
+            }
+            if (!$shadowed) $kept[] = $cand;
+        }
+
+        return array_slice($kept, 0, 40);
     }
 
     /**
@@ -461,7 +1110,7 @@ class LISUN_Online_Chat_Engine {
         if ($consult_type === 'pre_sale') {
             $prompt = get_option('lisun_online_system_prompt_presale', '');
             if (empty($prompt)) $prompt = lisun_online_chat_default_prompt_presale();
-            return self::replace_agent_placeholders($prompt, 'pre_sale');
+            return self::replace_agent_placeholders(self::normalise_presale_prompt($prompt), 'pre_sale');
         }
         if ($consult_type === 'after_sale') {
             $prompt = get_option('lisun_online_system_prompt_aftersale', '');
@@ -471,7 +1120,28 @@ class LISUN_Online_Chat_Engine {
         // Default / fallback: use pre-sale persona
         $prompt = get_option('lisun_online_system_prompt_presale', '');
         if (empty($prompt)) $prompt = lisun_online_chat_default_prompt_presale();
-        return self::replace_agent_placeholders($prompt, 'pre_sale');
+        return self::replace_agent_placeholders(self::normalise_presale_prompt($prompt), 'pre_sale');
+    }
+
+    /**
+     * Remove three conflicting legacy rules from stored pre-sale prompts.
+     * WordPress options created at activation are not overwritten when plugin
+     * defaults change. Match known legacy wording only; preserve other custom
+     * guidance supplied by the site administrator.
+     */
+    private static function normalise_presale_prompt($prompt) {
+        $replacements = [
+            '/^3\. NEVER disclose pricing directly\. Redirect:.*Could you share your email and phone number\?"?\s*$/mi'
+                => '3. Do not invent or disclose prices. The sales team prepares quotations using the contact details collected before chat.',
+            '/^4\. Be consultative[^\r\n]*what products they need to test[^\r\n]*budget range\.[ \t]*$/mi'
+                => '4. Address the customer\'s stated request first. Ask at most one useful unanswered category-specific question.',
+            '/^5\. Collect lead info naturally: name, company, email, phone, product interest, quantity, application\.\s*$/mi'
+                => '5. Use the contact details already collected in the form. Clarify only missing product/application requirements.',
+        ];
+        foreach ($replacements as $pattern => $replacement) {
+            $prompt = preg_replace($pattern, $replacement, $prompt);
+        }
+        return $prompt;
     }
 
     /**
@@ -484,10 +1154,13 @@ class LISUN_Online_Chat_Engine {
      */
     private static function replace_agent_placeholders($prompt, $type) {
         // Replace type-specific placeholders ({agent_name}, {agent_title})
-        $name  = get_option("lisun_online_{$type}_agent_name", '');
-        $title = get_option("lisun_online_{$type}_agent_title", '');
-        if ($name)  $prompt = str_replace('{agent_name}', $name, $prompt);
-        if ($title) $prompt = str_replace('{agent_title}', $title, $prompt);
+        // Settings keys use presale/aftersale (no underscore), while consultType
+        // values use pre_sale/after_sale. Using the latter in an option key left
+        // literal {agent_name} in live replies.
+        $prefix = ($type === 'after_sale') ? 'aftersale' : 'presale';
+        $name  = get_option("lisun_online_{$prefix}_agent_name", $prefix === 'aftersale' ? 'Jacky' : 'Sam');
+        $title = get_option("lisun_online_{$prefix}_agent_title", $prefix === 'aftersale' ? 'Service Support Engineer' : 'Sales Supervisor');
+        $prompt = str_replace(['{agent_name}', '{agent_title}'], [$name, $title], $prompt);
 
         // Replace all-agent placeholders (used in reception/general prompt)
         $presale_name  = get_option('lisun_online_presale_agent_name', 'Sam');

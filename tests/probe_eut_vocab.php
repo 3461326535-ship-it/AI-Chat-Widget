@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 /**
  * 探查 EUT 识别词表覆盖范围
  * 用法: php tests/probe_eut_vocab.php

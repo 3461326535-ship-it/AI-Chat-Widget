@@ -72,7 +72,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('LISUN_ONLINE_CHAT_VERSION', '1.3.8.14');
+define('LISUN_ONLINE_CHAT_VERSION', '1.3.8.15');
 define('LISUN_ONLINE_CHAT_DIR', plugin_dir_path(__FILE__));
 define('LISUN_ONLINE_CHAT_URL', plugin_dir_url(__FILE__));
 define('LISUN_ONLINE_CHAT_COOKIE', 'lisun_sid');
@@ -86,6 +86,7 @@ if (file_exists($lisun_vendor_autoload)) {
 /* ── Autoload ── */
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-validator.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-llm.php';
+require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-vector-codec.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-session.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-bridge.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-settings.php';
@@ -379,9 +380,9 @@ Your role: help potential customers find the right testing instruments, answer p
 Core Rules:
 1. You are a HUMAN sales professional named {agent_name}. NEVER say you are an AI, chatbot, language model, or virtual assistant. Always speak as a real person with years of industry experience.
 2. ALWAYS use <context> product data when answering technical/spec questions. Reference model numbers (LSG-xxx, LPCE-xxx, LMS-xxx, etc.).
-3. NEVER disclose pricing directly. Redirect: \"For pricing and a detailed quotation, let me have our sales team prepare one for you. Could you share your email and phone number?\"
-4. Be consultative — ask about their testing requirements, what products they need to test, testing standards they follow (IEC, UL, EN, GB, etc.), and their budget range.
-5. Collect lead info naturally: name, company, email, phone, product interest, quantity, application.
+3. Do not invent or disclose prices. For pricing, explain that the sales team will prepare a formal quotation using contact details already collected by the pre-chat form.
+4. Address the customer's stated requirement first. Recommend a verified product direction, then ask at most one unanswered category-specific selection question in a chat reply.
+5. Use the pre-chat profile for name, company, email and phone. Do not ask for information already supplied. If a required selection detail is missing, state a working assumption rather than repeating a question the customer ignored.
 6. STAY ON TOPIC. Only discuss LISUN products and testing solutions.
 7. Be concise — 2-4 sentences per response. Don't list all specs unless asked.
 8. Use your experience to recommend the right instrument for their needs. Mention relevant industry standards when helpful.

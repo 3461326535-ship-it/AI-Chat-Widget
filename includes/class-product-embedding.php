@@ -79,6 +79,25 @@ class LISUN_Online_Chat_Product_Embedding {
         return (bool) $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $table));
     }
 
+    /**
+     * Whether the packed-binary vector column exists (cached per request).
+     *
+     * @return bool
+     */
+    private static function has_binary_column() {
+        static $has = null;
+        if ($has !== null) return $has;
+
+        global $wpdb;
+        $col = $wpdb->get_var($wpdb->prepare(
+            "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND COLUMN_NAME = %s",
+            self::get_table(), LISUN_Online_Chat_Vector_Codec::BIN_COLUMN
+        ));
+        $has = !empty($col);
+        return $has;
+    }
+
     /* ══════════════════════════════════════════════════════════════
        Product loading + text building
        ══════════════════════════════════════════════════════════════ */
@@ -270,13 +289,20 @@ class LISUN_Online_Chat_Product_Embedding {
                 'embedding'    => json_encode($vector),
                 'content_hash' => $hash,
             ];
+            $formats = ['%s', '%s', '%s', '%s'];
+
+            if (self::has_binary_column()) {
+                $data[LISUN_Online_Chat_Vector_Codec::BIN_COLUMN] = LISUN_Online_Chat_Vector_Codec::encode($vector);
+                $formats[] = '%s';
+            }
 
             $existing = $wpdb->get_var($wpdb->prepare("SELECT id FROM {$table} WHERE code = %s", $code));
             if ($existing) {
-                $wpdb->update($table, $data, ['code' => $code], ['%s', '%s', '%s', '%s'], ['%s']);
+                $wpdb->update($table, $data, ['code' => $code], $formats, ['%s']);
             } else {
                 $data['code'] = $code;
-                $wpdb->insert($table, $data, ['%s', '%s', '%s', '%s', '%s']);
+                $formats[] = '%s';
+                $wpdb->insert($table, $data, $formats);
             }
 
             $processed++;
@@ -355,18 +381,21 @@ class LISUN_Online_Chat_Product_Embedding {
         global $wpdb;
         $table = self::get_table();
 
-        // Scan in chunks rather than loading every vector (each ~2048 floats as
-        // JSON ≈ 36KB) into memory at once — loading all ~2,500 rows would blow
-        // the PHP memory limit on web requests.
+        // Scan in chunks rather than loading every vector at once.
+        // embedding_bin (packed float32) is preferred over legacy JSON.
         $batch  = 400;
         $offset = 0;
         $top    = [];
 
+        $has_bin = self::has_binary_column();
+
         while (true) {
+            $vec_cols = $has_bin ? 'embedding_bin, embedding' : 'embedding';
+            $where    = $has_bin ? "(embedding IS NOT NULL OR embedding_bin IS NOT NULL)" : "embedding IS NOT NULL";
             $rows = $wpdb->get_results($wpdb->prepare(
-                "SELECT code, name_en, content, embedding
+                "SELECT code, name_en, content, {$vec_cols}
                  FROM {$table}
-                 WHERE embedding IS NOT NULL
+                 WHERE {$where}
                  ORDER BY id
                  LIMIT %d OFFSET %d",
                 $batch, $offset
@@ -375,8 +404,8 @@ class LISUN_Online_Chat_Product_Embedding {
             if (empty($rows)) break;
 
             foreach ($rows as $row) {
-                $stored = json_decode($row['embedding'], true);
-                if (!is_array($stored)) continue;
+                $stored = LISUN_Online_Chat_Vector_Codec::decode_row($row, count($query_vector));
+                if (empty($stored)) continue;
 
                 $score = LISUN_Online_Chat_Image_Embedding::cosine_similarity($query_vector, $stored);
                 if ($score < self::MIN_SIMILARITY) continue;

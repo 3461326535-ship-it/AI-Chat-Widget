@@ -25,6 +25,9 @@ class LISUN_Online_Chat_Stage_Analyzer {
         // Stage 1 — Technical Lock
         'EUT' => [
             '/\b(luminaire|LED|ballast|driver|lamp|module|panel|street\s*light|flood\s*light|downlight|bulb|tube|fixture|power\s*supply|inverter|adapter|charger|battery|transformer|capacitor|resistor|surge\s*(?:protector|protective\s*device)|SPD|switch|socket|plug|connector|cable|wire|motor|generator|appliance|household|industrial|lighting)\b/i',
+            // A named test instrument is also a concrete product interest: do not
+            // ask the generic product question again for non-lighting enquiries.
+            '/\b(?:automotive\s+electronics|electronic\s+components?|BCI\s+test\s+system|UV[\s-]*[ABC]?\s+meters?|(?:temperature\s+humidity\s+)?test\s+chambers?|spectroradiometers?|photovoltaic\s+(?:panels?|modules?))\b/i',
         ],
         'parameters' => [
             '/\b\d+[\s-]*(?:V|volt|voltage|A|amp|ampere|W|watt|kW|kilo\s*watt|Hz|hertz|kHz|MHz|lumen|lx|lux|cd|candela|K|kelvin|[°º]C|mm|cm|m\b)/i',
@@ -49,7 +52,8 @@ class LISUN_Online_Chat_Stage_Analyzer {
         'country' => [
             '/\b(?:country|region|located|based|from)[\s:]+([A-Z][a-z]+(?:\s[A-Z][a-z]+){0,3})/i',
             '/\b(?:I|we)(?:\'m|\s+am|\s+are)\s+(?:in|from)\s+([A-Z][a-z]+(?:\s[A-Z][a-z]+){0,3})/i',
-            '/\b([A-Z]{2})\b/',  // ISO country codes (weak — only count if also in profile)
+            // Bare two-letter tokens (UL, CE, UV, AI, OK) are not country
+            // evidence. Profile countries are explicitly labelled by the builder.
         ],
 
         // Stage 3 — Details / Options
@@ -176,6 +180,22 @@ class LISUN_Online_Chat_Stage_Analyzer {
         $stage_items = self::get_stage_items($current_stage);
         $missing = array_diff($stage_items, $collected);
 
+        // The per-stage question quota applies even when a pending queue exists.
+        // Previously pending items were processed first, bypassing max_questions
+        // and allowing the bot to keep asking after the intended limit.
+        if ($questions_asked >= $max_questions && !empty($missing)) {
+            return [
+                'stage'           => $current_stage,
+                'locked'          => true,
+                'questions_asked' => $questions_asked,
+                'core_count'      => $core_count,
+                'collected'       => $collected,
+                'pending'         => [],
+                'next_question'   => '',
+                'stage_purpose'   => 'Question quota exhausted — recommend based on what is known',
+            ];
+        }
+
         // ── Pending Queue processing ──
         // Remove items the user just answered from the pending queue
         if (!empty($pending)) {
@@ -234,20 +254,6 @@ class LISUN_Online_Chat_Stage_Analyzer {
             ];
         }
 
-        // Rule 3: Quota exhausted for current stage → lock
-        if ($questions_asked >= $max_questions) {
-            return [
-                'stage'           => $current_stage,
-                'locked'          => true,
-                'questions_asked' => $questions_asked,
-                'core_count'      => $core_count,
-                'collected'       => $collected,
-                'pending'         => [],
-                'next_question'   => '',
-                'stage_purpose'   => 'Question quota exhausted — recommend based on what is known',
-            ];
-        }
-
         // Rule 4: Can ask one question — queue the rest
         $first_missing = reset($missing);
         $remaining = array_values(array_slice($missing, 1));
@@ -291,7 +297,7 @@ class LISUN_Online_Chat_Stage_Analyzer {
         $pending_str = !empty($pending) ? implode(', ', $pending) : '';
 
         $bubble_rules = "REPLY FORMAT (critical):
-- Use exactly 1-2 short sentences. Total under 80 characters.
+- Use 1-3 concise sentences. Prioritize a useful answer over an arbitrary character count.
 - If answering a question: give the answer/value first, then if needed ask your ONE question.
 - NEVER split a sentence across multiple messages.
 - After your reply, STOP. Do not send follow-up bubbles.\n";
@@ -301,8 +307,7 @@ class LISUN_Online_Chat_Stage_Analyzer {
             return "CONVERSATION STATE: All requirements collected ({$collected}).\n"
                 . "STOP asking technical or business questions.\n"
                 . "Recommend the most suitable product model(s) based on everything you know.\n"
-                . "Transition naturally to collecting contact info for a quotation.\n"
-                . "Example: 'I recommend the LSG-1800B for your IEC 60598 testing. For a quotation, please share your email.'\n"
+                . "The pre-chat form already captured contact details. For a quotation, say the sales team will follow up using details on file; do not ask for them again.\n"
                 . $bubble_rules
                 . "Do NOT ask any more discovery questions.";
         }
@@ -311,20 +316,22 @@ class LISUN_Online_Chat_Stage_Analyzer {
             // Quota exhausted or core info met — force recommendation
             $pending_note = $pending_str ? " Still need: {$pending_str} — ask ONLY if user volunteers info." : '';
             return "CONVERSATION STATE: Core requirements identified ({$collected}).\n"
-                . "STOP asking discovery questions NOW.{$pending_note}\n"
-                . "Directly recommend the most suitable product model(s).\n"
-                . "If you need contact details, collect them naturally: "
-                . "'For a quotation, could you share your email?'\n"
+                . "STOP repeating unanswered discovery questions.{$pending_note}\n"
+                . "Recommend the best grounded option using a clearly labelled typical assumption for any missing detail, and invite a brief correction.\n"
+                . "The pre-chat form already captured contact details. For a quotation, use those on file; do not request them again.\n"
                 . $bubble_rules
-                . "Do NOT ask about EUT, standards, parameters, budget, or any other discovery questions.";
+                . "Do NOT repeat a discovery question the customer did not answer.";
         }
 
         // Can ask ONE question
         $label = self::STAGE_LABELS[$stage] ?? "Stage {$stage}";
         $pending_note = $pending_str ? " After they answer, still need: {$pending_str}." : '';
+        // Do not append a full stop after a question that already ends with "?".
+        $q_text = rtrim((string) $next_q);
+        $q_text = preg_match('/[?.!]$/', $q_text) ? $q_text : $q_text . '.';
         return "CONVERSATION STATE: {$label} — {$purpose}.\n"
             . "Already collected: {$collected}.\n"
-            . "Ask ONE question only: {$next_q}.{$pending_note}\n"
+            . "Ask ONE question only: {$q_text}{$pending_note}\n"
             . "After they answer, move to the next item. Do NOT ask multiple questions.\n"
             . $bubble_rules;
     }
@@ -364,13 +371,9 @@ class LISUN_Online_Chat_Stage_Analyzer {
             $parts[] = $profile['application'];
         }
 
-        // Also include assistant messages to catch echo'd info
-        foreach ($history as $msg) {
-            if (($msg['role'] ?? '') === 'assistant') {
-                $parts[] = $msg['content'] ?? '';
-            }
-        }
-
+        // Only customer-provided information counts as collected. Assistant
+        // suggestions or questions do not mean the customer confirmed a DUT,
+        // parameter, standard or price (regression: repro_stage_detect).
         return implode("\n", $parts);
     }
 

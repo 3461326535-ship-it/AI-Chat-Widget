@@ -80,8 +80,12 @@ foreach ($cases as $c) {
     echo "\n";
 }
 
+foreach (['What do you recommend?', 'We need a system for our lab', 'Can you send a quote?'] as $unknown) {
+    $res = LISUN_Online_Chat_Stage_Analyzer::analyze([], [['role' => 'user', 'content' => $unknown]]);
+    check('generic enquiry does not invent EUT', !in_array('EUT', $res['collected'], true));
+}
+
 echo str_repeat('-', 74), "\n";
-echo "结论：EUT 词表仅覆盖照明/电气类，LISUN 的汽车电子、UV、环境试验、光伏等业务\n";
-echo "      全部无法识别 → 客户说了等于没说 → AI 反复追问 → 业务员抱怨的\"一直问\"。\n";
+echo $fail === 0 ? "全部场景通过；具体产品意向不再触发通用 EUT 问题。\n" : "仍存在未识别的产品意向，见上方失败项。\n";
 echo "失败项：{$fail}\n";
 exit($fail > 0 ? 1 : 0);

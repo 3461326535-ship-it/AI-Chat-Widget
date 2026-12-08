@@ -524,7 +524,22 @@ class LISUN_Online_Chat_API {
         }
         LISUN_Online_Chat_Session::save_profile($sid, $profile);
 
-        // Add personalized AI greeting
+        // For pre-sale enquiries with a form message, /chat will generate the
+        // FIRST assistant reply using RAG and the customer's actual request.
+        // The frontend replays that message once after /lead; sending a canned
+        // greeting here would pre-empt the LLM and ask generic questions.
+        // Keep the existing fixed greeting for after-sales (PI first) and for
+        // forms without a message (no automatic /chat call to answer them).
+        if ($consult_type === 'pre_sale' && trim($message) !== '') {
+            $display_email = $email ?: 'your email';
+            $display_name  = $first_name ?: ($full_name ?: 'valued customer');
+            return new WP_REST_Response([
+                'ok'       => true,
+                'response' => "Thank you, {$display_name}! Your inquiry has been received. Our sales team will reach out to you at **{$display_email}** within 24 hours. Please keep an eye on your inbox!",
+            ], 200);
+        }
+
+        // Add personalized AI greeting for after-sale and blank-message forms.
         $agent_name   = ($consult_type === 'after_sale')
             ? get_option('lisun_online_aftersale_agent_name', 'Jacky')
             : get_option('lisun_online_presale_agent_name', 'Sam');
@@ -542,8 +557,13 @@ class LISUN_Online_Chat_API {
             [$greeting_name, $agent_name, $agent_title],
             $greeting_template
         );
+
+        // The customer already told us what they need in the pre-chat form.
+        // Reflect it back so the first message is not a blind "what are you
+        // looking for?" that ignores their submission (live feedback 2026-12-03).
         if ($message && strlen($message) > 2) {
-            $greeting .= " I see you're reaching out about: \"{$message}\".";
+            $quoted = mb_strlen($message) > 120 ? mb_substr($message, 0, 120) . '…' : $message;
+            $greeting .= " I can see your enquiry about \"{$quoted}\" — let me help you with that.";
         }
         LISUN_Online_Chat_Session::add_message($sid, 'assistant', $greeting);
 
