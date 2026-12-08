@@ -1,0 +1,173 @@
+name: CI
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  php:
+    name: PHP lint and regression (${{ matrix.php }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.0', '8.2']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, curl, mysqli, pdo_mysql
+          coverage: none
+      - name: PHP syntax
+        run: git ls-files -z -- '*.php' ':!vendor/**' | xargs -0 -r -n1 php -l
+      - name: Reject committed local configuration
+        run: |
+          for file in data/config-bridge.json data/geo-config.php; do
+            if [ -e "$file" ] || [ -L "$file" ]; then
+              echo "::error file=$file::Local configuration must not be committed"
+              exit 1
+            fi
+          done
+      - name: Offline smoke and regression tests
+        run: |
+          php -r '$data = json_decode(file_get_contents("data/products.json"), true, 512, JSON_THROW_ON_ERROR); if (!is_array($data) || !$data) exit(1);'
+          shopt -s nullglob
+          for test in tests/reg_*.php tests/repro_*.php; do
+            case "$test" in
+              tests/repro_eut_miss.php|tests/repro_stage_detect.php) continue ;;
+            esac
+            php "$test"
+          done
+      # Existing defects listed in docs/ISSUES.md. Keep them visible; do not block unrelated PRs.
+      - name: Known EUT and stage defects (advisory)
+        run: |
+          for test in tests/repro_eut_miss.php tests/repro_stage_detect.php; do
+            if [ -f "$test" ] && ! php "$test"; then
+              echo "::warning file=$test::Known issue reproduction still fails"
+            fi
+          done
+
+  frontend:
+    name: Frontend and shipped bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check shipped JavaScript
+        run: |
+          git ls-files -z -- '*.js' ':!frontend/**' ':!vendor/**' | xargs -0 -r -n1 node --check
+          if [ -f tools/verify-patched-branch.mjs ]; then
+            node tools/verify-patched-branch.mjs
+          fi
+      - name: Build frontend source if present
+        if: ${{ hashFiles('frontend/package.json') != '' }}
+        working-directory: frontend
+        run: |
+          # Use the official registry without changing the lockfile in the repository.
+          sed -i 's#https://registry.npmmirror.com/#https://registry.npmjs.org/#g' package-lock.json
+          npm ci --no-audit --no-fund
+          npm run build
+      # This prototype has existing lint errors and is not the source of the shipped bundle.
+      - name: Frontend lint (advisory)
+        if: ${{ hashFiles('frontend/package.json') != '' }}
+        working-directory: frontend
+        continue-on-error: true
+        run: npm run lint
+
+  mysql-test-present:
+    name: Detect MySQL integration test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      codec: ${{ steps.detect.outputs.codec }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: detect
+        run: |
+          if [ -f tests/integration/mysql-codec.php ]; then
+            echo 'codec=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'codec=false' >> "$GITHUB_OUTPUT"
+          fi
+
+  mysql:
+    name: MySQL 8 codec integration
+    needs: mysql-test-present
+    if: ${{ needs.mysql-test-present.outputs.codec == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-local-only
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mysqli
+          coverage: none
+      - name: Verify codec and migration against a disposable MySQL service
+        env:
+          LISUN_RUN_MYSQL_CODEC: '1'
+          LISUN_MYSQL_ALLOW_DISPOSABLE_DB: '1'
+          LISUN_MYSQL_HOST: 127.0.0.1
+          LISUN_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+          LISUN_MYSQL_USER: root
+          LISUN_MYSQL_PASS: ci-local-only
+        run: php tests/integration/mysql-codec.php
+
+  gate:
+    name: PR Gate
+    if: ${{ always() }}
+    needs: [php, frontend, mysql-test-present, mysql]
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      PHP_RESULT: ${{ needs.php.result }}
+      FRONTEND_RESULT: ${{ needs.frontend.result }}
+      DETECT_RESULT: ${{ needs.mysql-test-present.result }}
+      MYSQL_PRESENT: ${{ needs.mysql-test-present.outputs.codec }}
+      MYSQL_RESULT: ${{ needs.mysql.result }}
+    steps:
+      - name: Require all applicable checks to pass
+        run: |
+          printf 'PHP=%s frontend=%s detect=%s mysql-present=%s mysql=%s\n' \
+            "$PHP_RESULT" "$FRONTEND_RESULT" "$DETECT_RESULT" "$MYSQL_PRESENT" "$MYSQL_RESULT"
+          [[ "$PHP_RESULT" == success && "$FRONTEND_RESULT" == success && "$DETECT_RESULT" == success ]]
+          if [[ "$MYSQL_PRESENT" == true ]]; then
+            [[ "$MYSQL_RESULT" == success ]]
+          else
+            [[ "$MYSQL_PRESENT" == false && "$MYSQL_RESULT" == skipped ]]
+          fi
