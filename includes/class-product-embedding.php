@@ -404,9 +404,7 @@ class LISUN_Online_Chat_Product_Embedding {
             if (empty($rows)) break;
 
             foreach ($rows as $row) {
-                $stored = LISUN_Online_Chat_Vector_Codec::decode(
-                    $row[LISUN_Online_Chat_Vector_Codec::BIN_COLUMN] ?? $row['embedding']
-                );
+                $stored = LISUN_Online_Chat_Vector_Codec::decode_row($row, count($query_vector));
                 if (empty($stored)) continue;
 
                 $score = LISUN_Online_Chat_Image_Embedding::cosine_similarity($query_vector, $stored);

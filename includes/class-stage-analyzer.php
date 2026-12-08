@@ -25,6 +25,9 @@ class LISUN_Online_Chat_Stage_Analyzer {
         // Stage 1 — Technical Lock
         'EUT' => [
             '/\b(luminaire|LED|ballast|driver|lamp|module|panel|street\s*light|flood\s*light|downlight|bulb|tube|fixture|power\s*supply|inverter|adapter|charger|battery|transformer|capacitor|resistor|surge\s*(?:protector|protective\s*device)|SPD|switch|socket|plug|connector|cable|wire|motor|generator|appliance|household|industrial|lighting)\b/i',
+            // A named test instrument is also a concrete product interest: do not
+            // ask the generic product question again for non-lighting enquiries.
+            '/\b(?:automotive\s+electronics|electronic\s+components?|BCI\s+test\s+system|UV[\s-]*[ABC]?\s+meters?|(?:temperature\s+humidity\s+)?test\s+chambers?|spectroradiometers?|photovoltaic\s+(?:panels?|modules?))\b/i',
         ],
         'parameters' => [
             '/\b\d+[\s-]*(?:V|volt|voltage|A|amp|ampere|W|watt|kW|kilo\s*watt|Hz|hertz|kHz|MHz|lumen|lx|lux|cd|candela|K|kelvin|[°º]C|mm|cm|m\b)/i',
@@ -49,7 +52,8 @@ class LISUN_Online_Chat_Stage_Analyzer {
         'country' => [
             '/\b(?:country|region|located|based|from)[\s:]+([A-Z][a-z]+(?:\s[A-Z][a-z]+){0,3})/i',
             '/\b(?:I|we)(?:\'m|\s+am|\s+are)\s+(?:in|from)\s+([A-Z][a-z]+(?:\s[A-Z][a-z]+){0,3})/i',
-            '/\b([A-Z]{2})\b/',  // ISO country codes (weak — only count if also in profile)
+            // Bare two-letter tokens (UL, CE, UV, AI, OK) are not country
+            // evidence. Profile countries are explicitly labelled by the builder.
         ],
 
         // Stage 3 — Details / Options
@@ -322,9 +326,12 @@ class LISUN_Online_Chat_Stage_Analyzer {
         // Can ask ONE question
         $label = self::STAGE_LABELS[$stage] ?? "Stage {$stage}";
         $pending_note = $pending_str ? " After they answer, still need: {$pending_str}." : '';
+        // Do not append a full stop after a question that already ends with "?".
+        $q_text = rtrim((string) $next_q);
+        $q_text = preg_match('/[?.!]$/', $q_text) ? $q_text : $q_text . '.';
         return "CONVERSATION STATE: {$label} — {$purpose}.\n"
             . "Already collected: {$collected}.\n"
-            . "Ask ONE question only: {$next_q}.{$pending_note}\n"
+            . "Ask ONE question only: {$q_text}{$pending_note}\n"
             . "After they answer, move to the next item. Do NOT ask multiple questions.\n"
             . $bubble_rules;
     }

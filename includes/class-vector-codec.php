@@ -45,49 +45,58 @@ class LISUN_Online_Chat_Vector_Codec {
      * @return string Binary payload (empty string on invalid input)
      */
     public static function encode($vector) {
-        if (!is_array($vector) || empty($vector)) return '';
-        return pack('g*', ...array_map('floatval', array_values($vector)));
+        $vector = self::validate($vector);
+        if (!$vector) return '';
+        $packed = pack('g*', ...$vector);
+        // Finite doubles can overflow when narrowed to float32.
+        return self::decode_binary($packed, count($vector)) ? $packed : '';
     }
 
-    /**
-     * Decode a stored vector into a PHP float array.
-     *
-     * Accepts both the packed binary payload and legacy JSON text.
-     *
-     * @param mixed $stored
-     * @return float[] Empty array on failure
-     */
-    public static function decode($stored) {
-        if (is_array($stored)) return $stored;
-        if (!is_string($stored) || $stored === '') return [];
-
-        $first = ltrim($stored)[0] ?? '';
-        if ($first === '[') {                       // legacy JSON
-            $arr = json_decode($stored, true);
-            return is_array($arr) ? $arr : [];
+    /** Validate a nonempty, sequential vector of finite numbers. */
+    private static function validate($vector, $dimensions = null) {
+        if (!is_array($vector) || !$vector || array_keys($vector) !== range(0, count($vector) - 1)) return [];
+        if ($dimensions !== null && count($vector) !== $dimensions) return [];
+        foreach ($vector as $value) {
+            if ((!is_int($value) && !is_float($value)) || !is_finite((float) $value)) return [];
         }
+        return array_map('floatval', $vector);
+    }
 
-        if (strlen($stored) % 4 !== 0) return [];    // not a float32 payload
-        $unpacked = unpack('g*', $stored);
-        return is_array($unpacked) ? array_values($unpacked) : [];
+    /** Decode legacy JSON only. Never infer binary from arbitrary text bytes. */
+    public static function decode($stored, $dimensions = null) {
+        if (is_string($stored)) {
+            if ((ltrim($stored)[0] ?? '') !== '[') return [];
+            $stored = json_decode($stored, true);
+        }
+        return self::validate($stored, $dimensions);
     }
 
     /**
-     * Whether a stored value is already packed binary.
-     *
-     * @param mixed $stored
-     * @return bool
+     * Decode trusted embedding_bin bytes (unmarked little-endian float32).
+     * Provenance MUST come from the column, not a content heuristic. Existing
+     * packed rows remain compatible, even if their first byte happens to be '['.
      */
-    public static function is_binary($stored) {
-        if (!is_string($stored) || $stored === '') return false;
-        if ((ltrim($stored)[0] ?? '') === '[') return false;
-        return strlen($stored) % 4 === 0;
+    public static function decode_binary($stored, $dimensions = null) {
+        if (!is_string($stored) || $stored === '' || strlen($stored) % 4 !== 0) return [];
+        if ($dimensions !== null && strlen($stored) !== $dimensions * 4) return [];
+        return self::validate(array_values(unpack('g*', $stored)), $dimensions);
+    }
+
+    /** Prefer a valid binary vector; corrupt/empty/wrong-dimension rows fall back. */
+    public static function decode_row($row, $dimensions = null) {
+        $vector = self::decode_binary($row[self::BIN_COLUMN] ?? null, $dimensions);
+        return $vector ?: self::decode($row['embedding'] ?? null, $dimensions);
+    }
+
+    /** Unmarked bytes cannot be identified safely; caller must assert provenance. */
+    public static function is_binary($stored, $trusted_binary_column = false, $dimensions = null) {
+        return $trusted_binary_column && self::decode_binary($stored, $dimensions) !== [];
     }
 
     /**
-     * Ensure the binary column exists on all embedding tables.
+     * Read-only compatibility probe. Schema changes belong to the offline CLI.
      *
-     * @return array<string,bool> table => created/already present
+     * @return array<string,bool> table => column present
      */
     public static function ensure_binary_column() {
         global $wpdb;
@@ -105,8 +114,7 @@ class LISUN_Online_Chat_Vector_Codec {
             ));
             if ($has) { $result[$suffix] = true; continue; }
 
-            $ok = $wpdb->query("ALTER TABLE `{$table}` ADD COLUMN `" . self::BIN_COLUMN . "` LONGBLOB NULL");
-            $result[$suffix] = ($ok !== false);
+            $result[$suffix] = false; // Never run DDL from a runtime codec API.
         }
 
         return $result;
@@ -120,6 +128,7 @@ class LISUN_Online_Chat_Vector_Codec {
      */
     public static function migration_stats($suffix) {
         global $wpdb;
+        if (!isset(self::tables()[$suffix])) throw new InvalidArgumentException('Unknown vector table');
         $table = $wpdb->prefix . $suffix;
         $col = self::BIN_COLUMN;
 
@@ -132,7 +141,9 @@ class LISUN_Online_Chat_Vector_Codec {
 
         $total  = (int) $wpdb->get_var("SELECT COUNT(*) FROM `{$table}` WHERE embedding IS NOT NULL");
         $binary = (int) $wpdb->get_var("SELECT COUNT(*) FROM `{$table}` WHERE `{$col}` IS NOT NULL");
-        return ['total' => $total, 'binary' => $binary, 'legacy' => max(0, $total - $binary)];
+        $legacy = (int) $wpdb->get_var("SELECT COUNT(*) FROM `{$table}` WHERE embedding IS NOT NULL AND `{$col}` IS NULL");
+        if ($wpdb->last_error) throw new RuntimeException('Vector migration statistics failed: ' . $wpdb->last_error);
+        return ['total' => $total, 'binary' => $binary, 'legacy' => $legacy];
     }
 
     /**
@@ -154,6 +165,10 @@ class LISUN_Online_Chat_Vector_Codec {
             return ['processed' => 0, 'remaining' => 0, 'done' => true];
         }
 
+        if (empty(self::ensure_binary_column()[$suffix])) {
+            throw new RuntimeException('Missing binary column; run offline CLI --ensure first');
+        }
+        $limit = max(1, min(5000, (int) $limit));
         $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT id, embedding FROM `{$table}`
              WHERE embedding IS NOT NULL AND `{$col}` IS NULL
@@ -161,18 +176,21 @@ class LISUN_Online_Chat_Vector_Codec {
             $limit
         ), ARRAY_A);
 
+        if ($wpdb->last_error) throw new RuntimeException('Vector migration SELECT failed: ' . $wpdb->last_error);
         $processed = 0;
         foreach ((array) $rows as $row) {
             $vec = self::decode($row['embedding']);
             if (empty($vec)) continue;
-            $wpdb->update(
+            $packed = self::encode($vec);
+            if ($packed === '') continue;
+            $updated = $wpdb->update(
                 $table,
-                [$col => self::encode($vec)],
+                [$col => $packed],
                 ['id' => $row['id']],
                 ['%s'],
                 ['%d']
             );
-            $processed++;
+            if ($updated !== false && $updated > 0) $processed++;
         }
 
         $stats = self::migration_stats($suffix);

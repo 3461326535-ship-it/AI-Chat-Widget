@@ -18,7 +18,7 @@ class LISUN_Online_Chat_Engine {
     public static function load_products() {
         if (self::$loaded) return;
 
-        // Try transient cache first (5 min TTL) 鈥?avoids file I/O + JSON parse on every chat request
+        // Try transient cache first (5 min TTL) — avoids file I/O + JSON parse on every chat request
         $cache = get_transient('lisun_products_cache');
         if ($cache && is_array($cache) && isset($cache['products'], $cache['index'])) {
             self::$products = $cache['products'];
@@ -89,7 +89,7 @@ class LISUN_Online_Chat_Engine {
         }
         // IDF weighting: rare, specific terms (e.g. "ppfd") must outweigh
         // generic terms (e.g. "tester") that show up in dozens of products.
-        // Otherwise "ppfd tester" returns a wall of generic "鈥?Tester" products
+        // Otherwise "ppfd tester" returns a wall of generic "— Tester" products
         // (all tied at 0.5) and buries the actual PPFD meters.
         $idf = self::compute_idf($query_tokens);
         $idf_sum = array_sum($idf);
@@ -222,19 +222,20 @@ class LISUN_Online_Chat_Engine {
      * Messages like "hi", "yes", "ok", "Pre-sales Inquiry" etc.
      * trigger useless searches and pollute the system prompt.
      *
-     * Context-dependent queries like "more info" are NOT blocked here 鈥?     * they're only trivial when there's no prior conversation substance.
+     * Context-dependent queries like "more info" are NOT blocked here —
+     * they're only trivial when there's no prior conversation substance.
      */
     public static function is_trivial_query($message, $history = []) {
         $msg = trim($message);
 
-        // Very short messages (鈮? chars with no context)
+        // Very short messages (<= 3 chars with no context)
         if (mb_strlen($msg) <= 3) {
             // Allow if history has substance (products/standards discussed)
             if (!empty($history) && self::history_has_substance($history)) return false;
             return true;
         }
 
-        // Greetings / acknowledgments 鈥?always trivial
+        // Greetings / acknowledgments — always trivial
         $always_trivial = [
             '/^(hi|hello|hey|good\s*(morning|afternoon|evening)|how\s*are\s*you|welcome)\b/i',
             '/^(yes|no|ok|okay|yep|nope|thanks|thank\s*you|bye|goodbye)\b/i',
@@ -286,7 +287,7 @@ class LISUN_Online_Chat_Engine {
     }
 
     public static function generate_response($query, $history, $profile_context, $consult_type = '', $images = [], $documents = [], $profile = [], $stage_result = null) {
-        // Store for use by build_system_prompt() 鈫?stage analyzer
+        // Store for use by build_system_prompt() → stage analyzer
         self::$current_history = $history;
         self::$current_profile = $profile;
 
@@ -330,7 +331,7 @@ class LISUN_Online_Chat_Engine {
             }
         }
 
-        // 鈽?Image embedding search: when user uploads a product image,
+        // Image embedding search: when user uploads a product image,
         // use vision to describe it and find matching products from our catalog
         if (!empty($images)) {
             $img_embed_result = LISUN_Online_Chat_Image_Embedding::match_user_image($images[0], 3);
@@ -384,13 +385,13 @@ class LISUN_Online_Chat_Engine {
                     . "READ the document contents carefully. "
                     . "If it is a purchase order, RFQ, spec sheet, or technical document, "
                     . "extract ALL line items, model numbers, quantities, parameters, and requirements. "
-                    . "Respond to what the document ACTUALLY contains 鈥?do NOT give generic templates "
+                    . "Respond to what the document ACTUALLY contains — do NOT give generic templates "
                     . "or ask the user to repeat information that is clearly in the document. "
                     . "If the text appears garbled or incomplete, tell the user the document "
                     . "could not be fully read and ask them to describe key requirements directly. -->\n"
                     . implode("\n\n", $doc_parts) . "\n"
                     . "</context>\n\n";
-                // Prepend document context (highest priority 鈥?above image matches and RAG)
+                // Prepend document context (highest priority — above image matches and RAG)
                 $context = $document_context . $context;
                 error_log('[lisun online chat] Document context built from ' . count($doc_parts) . ' document(s)');
             }
@@ -402,7 +403,7 @@ class LISUN_Online_Chat_Engine {
 
         // Build system prompt (includes product context + profile context)
         $system_prompt = self::build_system_prompt($context, $profile_context, $is_profile, $consult_type);
-        // 鈽?Inject stage-aware instruction (three-stage state machine + follow-up quota)
+        // Inject stage-aware instruction (three-stage state machine + follow-up quota)
         if ($stage_result && is_array($stage_result) && !empty($stage_result['stage'])) {
             // One controller for question quantity, one source for question content.
             // The generic stage queue formerly appended "Ask ONE question: what
@@ -414,7 +415,7 @@ class LISUN_Online_Chat_Engine {
             }
         }
 
-        // Build messages history (without system 鈥?each provider handles that separately)
+        // Build messages history (without system — each provider handles that separately)
         $messages = [];
         $recent = array_slice($history, -20);
         foreach ($recent as $msg) {
@@ -455,10 +456,10 @@ class LISUN_Online_Chat_Engine {
             ];
         }
 
-        // 鈽?Post-generation model-number gate.
+        // Post-generation model-number gate.
         // The prompt already whitelists retrieved model numbers, but a model can
         // still slip in a fabricated code. Business feedback showed customers were
-        // quoted LSG-5060 / ZRS-3HN / D-UV-2 / XD-80X 鈥?none of which exist in the
+        // quoted LSG-5060 / ZRS-3HN / D-UV-2 / XD-80X — none of which exist in the
         // 730-product catalogue. Rather than shipping a wrong part number, strip
         // any unrecognised code and fall back to a safe clarifying reply.
         $answer = $result['response'];
@@ -493,7 +494,7 @@ class LISUN_Online_Chat_Engine {
      * retrieval did not surface this time; blocking that produced awkward
      * replacements like "the suitable model wavelength range".
      *
-     * What we DO block is a code that exists nowhere in the catalogue 鈥?that is
+     * What we DO block is a code that exists nowhere in the catalogue — that is
      * the fabrication the business reported (LSG-5060, ZRS-3HN, D-UV-2, XD-80X).
      *
      * @param string $answer  Generated reply
@@ -679,14 +680,36 @@ class LISUN_Online_Chat_Engine {
         return $text;
     }
 
-    /** Keep stage quotas while selecting actual questions from the ERP category. */
+    /**
+     * Keep stage quotas while selecting actual questions from the ERP category.
+     *
+     * The stage machine decides *whether* a question may be asked; the category
+     * config decides *which* one. Two cases need the override:
+     *   1. Stage is open and offers a generic question (e.g. "what product do you
+     *      need to test?") — replace it with the category's first field.
+     *   2. Stage locked itself because the core-info threshold was reached, but
+     *      nothing has been asked yet and the category has a field that actually
+     *      decides the model (chamber dimensions). Locking there would drop that
+     *      question entirely; ask it once and let the next turn lock.
+     */
     private static function stage_instruction_for_category($stage_result, $context, $consult_type) {
         $stage_for_prompt = $stage_result;
-        if ($consult_type !== 'after_sale' && empty($stage_result['locked'])) {
+        if ($consult_type !== 'after_sale') {
             $selection = self::selection_questions($context);
             if ($selection && !empty($selection['category']) && !empty($selection['questions'])) {
-                $stage_for_prompt['next_question'] = $selection['questions'][0];
-                $stage_for_prompt['stage_purpose'] = 'Clarify ' . $selection['category'] . ' selection';
+                $stage_no     = (int) ($stage_result['stage'] ?? 0);
+                $asked        = (int) ($stage_result['questions_asked'] ?? 0);
+                $stage_max    = max(1, (int) get_option('lisun_online_stage_max_questions', 1));
+                $quota_left   = $asked < $stage_max;
+
+                if (empty($stage_result['locked'])) {
+                    $stage_for_prompt['next_question'] = $selection['questions'][0];
+                    $stage_for_prompt['stage_purpose'] = 'Clarify ' . $selection['category'] . ' selection';
+                } elseif ($quota_left && $asked === 0 && $stage_no >= 1 && $stage_no < 4) {
+                    $stage_for_prompt['locked']        = false;
+                    $stage_for_prompt['next_question'] = $selection['questions'][0];
+                    $stage_for_prompt['stage_purpose'] = 'Clarify ' . $selection['category'] . ' selection';
+                }
             }
         }
         return LISUN_Online_Chat_Stage_Analyzer::build_stage_instruction($stage_for_prompt, $consult_type);
@@ -733,7 +756,7 @@ class LISUN_Online_Chat_Engine {
             }
         }
 
-        // 鈽?Model-number grounding.
+        // Model-number grounding.
         // Business feedback (2026-07/08): the bot invented model numbers that do
         // not exist (LSG-5060, ZRS-3HN, D-UV-2, XD-80X) or mixed up the model of an
         // existing product.  Root cause is retrieval handing the model the wrong
@@ -748,7 +771,7 @@ class LISUN_Online_Chat_Engine {
                      . " and ask a clarifying question instead of guessing a model.";
         } else {
             $prompt .= "\n\nNo specific model number was retrieved for this question."
-                     . " Do NOT invent or guess a model number 鈥?describe the product category instead.";
+                     . " Do NOT invent or guess a model number — describe the product category instead.";
         }
 
         if ($profile_context) $prompt .= "\n\n{$profile_context}\nDo NOT re-ask for collected info.";

@@ -411,14 +411,14 @@ class LISUN_Online_Chat_Text_Embedding {
         $top    = [];
 
         $has_bin = self::has_binary_column();
+        // When every row already has a packed vector, shipping the ~36 KB JSON
+        // blob as well dominated query time (measured 4.6 s vs 0.37 s). Corrupt
+        // binary rows are validated away by the codec and skipped, so the fast
+        // path does not need JSON on the wire.
+        $bin_only = $has_bin && self::all_rows_have_binary();
 
         while (true) {
-            // When the packed column is present AND fully populated, select ONLY
-            // it. Selecting `embedding` alongside would still ship the ~36 KB
-            // JSON blob per row over the MySQL connection, which dominates the
-            // query time (measured: 4.6 s with JSON, 0.37 s binary-only).
-            $use_bin_only = $has_bin && self::all_rows_have_binary();
-            if ($use_bin_only) {
+            if ($bin_only) {
                 $vec_cols = LISUN_Online_Chat_Vector_Codec::BIN_COLUMN;
                 $where    = LISUN_Online_Chat_Vector_Codec::BIN_COLUMN . " IS NOT NULL";
             } elseif ($has_bin) {
@@ -442,9 +442,7 @@ class LISUN_Online_Chat_Text_Embedding {
             if (empty($rows)) break;
 
             foreach ($rows as $row) {
-                $raw = $row[LISUN_Online_Chat_Vector_Codec::BIN_COLUMN] ?? null;
-                if ($raw === null || $raw === '') $raw = $row['embedding'] ?? null;
-                $stored = LISUN_Online_Chat_Vector_Codec::decode($raw);
+                $stored = LISUN_Online_Chat_Vector_Codec::decode_row($row, count($query_vector));
                 if (empty($stored)) continue;
 
                 $score = LISUN_Online_Chat_Image_Embedding::cosine_similarity($query_vector, $stored);

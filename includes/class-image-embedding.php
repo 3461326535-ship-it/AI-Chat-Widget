@@ -741,9 +741,7 @@ class LISUN_Online_Chat_Image_Embedding {
         // Compute cosine similarity for every row
         $scored = [];
         foreach ($rows as $row) {
-            $stored_vector = LISUN_Online_Chat_Vector_Codec::decode(
-                $row[LISUN_Online_Chat_Vector_Codec::BIN_COLUMN] ?? $row['embedding']
-            );
+            $stored_vector = LISUN_Online_Chat_Vector_Codec::decode_row($row, count($query_vector));
             if (empty($stored_vector) || count($stored_vector) !== count($query_vector)) {
                 continue;
             }
