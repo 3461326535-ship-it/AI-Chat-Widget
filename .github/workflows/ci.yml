@@ -46,18 +46,7 @@ jobs:
           php -r '$data = json_decode(file_get_contents("data/products.json"), true, 512, JSON_THROW_ON_ERROR); if (!is_array($data) || !$data) exit(1);'
           shopt -s nullglob
           for test in tests/reg_*.php tests/repro_*.php; do
-            case "$test" in
-              tests/repro_eut_miss.php|tests/repro_stage_detect.php) continue ;;
-            esac
             php "$test"
-          done
-      # Existing defects listed in docs/ISSUES.md. Keep them visible; do not block unrelated PRs.
-      - name: Known EUT and stage defects (advisory)
-        run: |
-          for test in tests/repro_eut_miss.php tests/repro_stage_detect.php; do
-            if [ -f "$test" ] && ! php "$test"; then
-              echo "::warning file=$test::Known issue reproduction still fails"
-            fi
           done
 
   frontend:
