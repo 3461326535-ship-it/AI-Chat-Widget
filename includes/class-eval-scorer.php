@@ -138,6 +138,7 @@ class LISUN_Online_Chat_Eval_Scorer {
         preg_match_all('/\b[A-Z]{2,6}[- ]?[A-Z0-9]{1,6}[- ]?\d[A-Z0-9-]*\b/', $reply, $m);
         $hallucinated = [];
         $asked = strtoupper(trim((string) $question));
+        $erp = LISUN_Online_Chat_Model_Tokens::erp_codes();
         foreach (array_unique($m[0] ?? []) as $cand) {
             $token = strtoupper(trim($cand));
             $norm  = preg_replace('/[^A-Z0-9]/', '', $token);
@@ -152,6 +153,9 @@ class LISUN_Online_Chat_Eval_Scorer {
             foreach ($codes as $code => $cat) {
                 if (preg_replace('/[^A-Z0-9]/', '', $code) === $norm) { $hit = true; break; }
             }
+            // Real ERP SKU (not on the website) is not a fabrication.
+            if (!$hit && isset($erp[strtoupper($token)])) $hit = true;
+            if (!$hit && isset($erp[LISUN_Online_Chat_Model_Tokens::normalise($token)])) $hit = true;
             if (!$hit) $hallucinated[] = $cand;
         }
 

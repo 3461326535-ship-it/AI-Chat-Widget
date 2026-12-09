@@ -516,6 +516,7 @@ class LISUN_Online_Chat_Engine {
         if (empty($inAnswer)) return [];
 
         $known = self::known_catalogue_codes();
+        $erp = null;
         $bad = [];
         foreach ($inAnswer as $m) {
             if (isset($known[strtoupper($m)])) continue;
@@ -523,6 +524,14 @@ class LISUN_Online_Chat_Engine {
             // "ESD-61000-2" for catalogue code "ESD61000-2". Both normalise to
             // the same key, so an existing product is never blocked on hyphenation.
             if (isset($known[self::normalise_code($m)])) continue;
+
+            // Real ERP SKU that is deliberately not published on the website:
+            // recognise it, never rewrite it into "suitable model". Lazy-loaded so
+            // replies that name no unknown code never pay for the file read.
+            if ($erp === null) $erp = self::known_erp_codes();
+            if (isset($erp[strtoupper($m)])) continue;
+            if (isset($erp[self::normalise_code($m)])) continue;
+
             $bad[] = $m;
         }
         return $bad;
@@ -580,6 +589,18 @@ class LISUN_Online_Chat_Engine {
             }
         }
         return $codes;
+    }
+
+    /**
+     * ERP 真实代码（data/erp-codes.json）的白名单查询。
+     *
+     * 业务规则：细分型号不上官网、只在 ERP 里，所以"识别"和"推荐"要分开处理。
+     * 列表由 tools/build-erp-codes.php 从 ERP 导出机械生成。
+     *
+     * @return array<string,bool>
+     */
+    private static function known_erp_codes() {
+        return LISUN_Online_Chat_Model_Tokens::erp_codes();
     }
 
     /**

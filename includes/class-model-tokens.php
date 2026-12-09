@@ -89,6 +89,43 @@ class LISUN_Online_Chat_Model_Tokens {
     }
 
     /**
+     * ERP 里真实存在、但没上官网的产品代码。
+     *
+     * 数据来自 tools/build-erp-codes.php 生成的 data/erp-codes.json（2144 条），
+     * 是脚本从 ERP 导出里机械提取的，**没有任何手写条目**——2026-12-09 曾有一版
+     * 手写 15 个代码，无法核验，已回滚。
+     *
+     * 用途：识别 ≠ 推荐。真实 ERP 细分型号被识别后原样保留（不改写成
+     * "suitable model"）；官网目录和 ERP 都查不到的才当成编造。
+     *
+     * 成本：每次请求一次 file_get_contents + json_decode（约 46 KB），静态缓存。
+     * 文件缺失或损坏时返回空数组，退化为"只信官网目录"的严格行为。
+     *
+     * @return array<string,bool> 大写原拼写与去标点归一化两种键
+     */
+    public static function erp_codes() {
+        static $codes = null;
+        if ($codes !== null) return $codes;
+
+        $codes = [];
+        $path = dirname(__DIR__) . '/data/erp-codes.json';
+        if (!is_file($path)) return $codes;
+
+        $raw = json_decode((string) file_get_contents($path), true);
+        if (!is_array($raw)) return $codes;
+        if (isset($raw['codes']) && is_array($raw['codes'])) $raw = $raw['codes'];
+
+        foreach ($raw as $code) {
+            if (!is_string($code)) continue;
+            $code = trim($code);
+            if ($code === '') continue;
+            $codes[strtoupper($code)] = true;
+            $codes[self::normalise($code)] = true;
+        }
+        return $codes;
+    }
+
+    /**
      * Extract model-number candidates from free text.
      *
      * Matches the catalogue's naming convention, e.g. LSG-1890B, ESD61000-2,
