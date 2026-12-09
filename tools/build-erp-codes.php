@@ -68,7 +68,8 @@ if (count($codes) < 100) {
 }
 
 // 已知的编造型号绝不能出现在清单里；出现说明输入文件不对。
-$mustNotContain = ['LSG-5060', 'ZRS-3HN', 'D-UV-2', 'XD-80X', 'LSG-6800'];
+// T440V100A 由业务确认为编造（2026-12-09），哪怕将来 ERP 数据里出现也要拒绝。
+$mustNotContain = ['LSG-5060', 'ZRS-3HN', 'D-UV-2', 'XD-80X', 'LSG-6800', 'T440V100A'];
 $leaked = array_values(array_intersect($mustNotContain, $codes));
 if ($leaked) {
     fwrite(STDERR, 'Refusing to write: fabricated codes present in input: ' . implode(', ', $leaked) . "\n");

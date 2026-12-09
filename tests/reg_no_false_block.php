@@ -201,7 +201,8 @@ foreach (['LSG-5060', 'ZRS-3HN', 'D-UV-2', 'XD-80X', 'LSG-6800'] as $fake) {
     check('编造型号被拦：' . $fake, in_array($fake, $bad, true), 'bad=' . implode(',', $bad));
 }
 
-// 不在 ERP、也不在官网的，仍然算编造（T440V100A 是实测不在 ERP 的一条）
+// 不在 ERP、也不在官网的，仍然算编造。T440V100A 已由业务确认为编造型号，
+// 并已加入 tools/build-erp-codes.php 的 mustNotContain 守卫。
 check('不在两个清单里的仍被拦：T440V100A',
     !empty($find->invoke(null, 'We recommend the T440V100A.', '')),
     'bad=' . implode(',', $find->invoke(null, 'We recommend the T440V100A.', '')));
