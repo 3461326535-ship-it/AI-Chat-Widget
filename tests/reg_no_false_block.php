@@ -175,39 +175,36 @@ foreach ($patternCases as $token => $expectNonModel) {
     check(($expectNonModel ? '判为非型号: ' : '判为型号: ') . $token, $actual === $expectNonModel);
 }
 
-// ── 8. ERP 真实细分型号：识别，但不改写 ──
-echo "\n[8] ERP 真实细分型号识别但不改写\n";
-$erpFile = $root . '/data/erp-codes.json';
-check('ERP 白名单存在', is_file($erpFile));
-check('ERP 白名单足够小（代码清单，无产品文本）',
-    is_file($erpFile) && filesize($erpFile) < 20000,
-    is_file($erpFile) ? filesize($erpFile) . ' 字节' : '缺失');
-
-$knownErp = lisun_method('LISUN_Online_Chat_Engine', 'known_erp_codes')->invoke(null);
-check('ERP 白名单可被引擎加载', count($knownErp) >= 115, count($knownErp) . ' 个键');
-
-$erpOnlyCodes = [
-    'ESD61000-2C', 'LSP-3KVAS', 'LSG-1800B', 'LSG-1800A', 'LSG-1700B',
-    'LSG-1800BCCD', 'LMS-7000VIS-NIR', 'LMS-7000UV-VIS-NIR', 'EMI-9KC',
-    'RSB-WC1', 'RSB-WC2', 'LS-DDT2-AB', 'OSP3202E', 'SUG255PX-20KV', 'T440V100A',
-];
-foreach ($erpOnlyCodes as $code) {
-    check('ERP 白名单包含 ' . $code, isset($knownErp[strtoupper($code)]));
-    $reply = 'We recommend the ' . $code . ' for your requirement.';
-    $got = $extract->invoke(null, $reply);
+// ── 8. 真实目录外的型号：仍按"未验证"处理（白名单已移除）──
+echo "\n[8] 目录外型号按未验证处理\n";
+// 2026-12-09：曾经有一份手写的 ERP 代码白名单，用来放行"真实存在但不在官网"的
+// 细分型号。但那些代码无法从任何 ERP 导出核查（仓库里的导出只含与官网相同的
+// 100 个代码），等于把猜测当事实，已整体移除。在拿到真实 ERP 代码导出之前，
+// 判定真值只有官网目录 —— 下面的断言锁定这个行为，避免又有人悄悄加回白名单。
+foreach (['ESD61000-2C', 'LSP-3KVAS', 'LSG-1800B', 'EMI-9KC'] as $outside) {
+    $reply = 'We recommend the ' . $outside . ' for your requirement.';
     $bad = $find->invoke(null, $reply, '');
-    check('不改写 ' . $code, empty($bad) && in_array($code, $got, true),
-        'extract=' . implode(',', $got) . ' bad=' . implode(',', $bad));
+    check('目录外型号仍标为未验证：' . $outside, in_array($outside, $bad, true),
+        'bad=' . implode(',', $bad));
 }
 
-// 编造型号即使拼写相近也不得混进白名单
+// 官网目录里真实存在的型号必须放行，不能被误伤（这条是防回归的核心）
+foreach (['GDJS-015B', 'HVR-LS', 'ESD61000-2'] as $listed) {
+    $reply = 'We recommend the ' . $listed . ' for your requirement.';
+    $bad = $find->invoke(null, $reply, '');
+    check('官网目录内型号不被拦：' . $listed, empty($bad), 'bad=' . implode(',', $bad));
+}
+
+// 已知编造型号必须继续被拦
 foreach (['LSG-5060', 'ZRS-3HN', 'D-UV-2', 'XD-80X', 'LSG-6800'] as $fake) {
-    check('ERP 白名单不含编造型号 ' . $fake, !isset($knownErp[strtoupper($fake)]));
+    $bad = $find->invoke(null, 'We recommend the ' . $fake . '.', '');
+    check('编造型号被拦：' . $fake, in_array($fake, $bad, true), 'bad=' . implode(',', $bad));
 }
 
-// 一句里出现多个 ERP 型号，仍应原样保留
-$multiErp = 'Pair the ESD61000-2C with the LSP-3KVAS and the EMI-9KC.';
-check('多个 ERP 型号同句不改写', empty($find->invoke(null, $multiErp, '')), $multiErp);
+// 同一句里多个目录外型号都要被识别出来（不能只抓第一个）
+$multi = 'Pair the ESD61000-2C with the LSP-3KVAS and the EMI-9KC.';
+$multiBad = $find->invoke(null, $multi, '');
+check('同句多个目录外型号都被识别', count($multiBad) === 3, implode(',', $multiBad));
 
 // ── 9. 标准号与真实型号同句：互不误伤 ──
 echo "\n[9] 标准号 + 真实型号同句\n";
@@ -216,14 +213,17 @@ $mixed = 'The ESD61000-2C is tested to IEC 61000-4-2 and IEC61000-4-2:2025 '
 $mixedGot = $extract->invoke(null, $mixed);
 $mixedBad = $find->invoke(null, $mixed, '');
 check('只抽出真实型号', $mixedGot === ['ESD61000-2C'], implode(',', $mixedGot));
-check('标准号不被当成型号', empty($mixedBad), implode(',', $mixedBad));
+// 目录外变体 ESD61000-2C 会被标记；标准号和指标名不应出现在这里。
+check('标准号不被当成型号', $mixedBad === ['ESD61000-2C'], implode(',', $mixedBad));
 
 // 真正的编造型号仍要被替换，而同句的真实型号和标准号必须原样保留
 $mangleSrc = 'The ESD61000-2C meets IEC 61000-4-2; the LSG-5060 would also work.';
 $mangleBad = $find->invoke(null, $mangleSrc, '');
-check('编造型号被识别', $mangleBad === ['LSG-5060'], implode(',', $mangleBad));
+check('目录外变体与编造型号都被识别', $mangleBad === ['ESD61000-2C', 'LSG-5060'], implode(',', $mangleBad));
 $mangleOut = $san->invoke(null, $mangleSrc, $mangleBad);
-check('真实型号未被误改', strpos($mangleOut, 'ESD61000-2C') !== false, $mangleOut);
+// 目录外变体回落到真实父型号 ESD61000-2，而不是笼统的 suitable model
+check('变体回落到父型号', strpos($mangleOut, 'ESD61000-2') !== false
+    && strpos($mangleOut, 'ESD61000-2C') === false, $mangleOut);
 check('标准号未被误改', strpos($mangleOut, 'IEC 61000-4-2') !== false, $mangleOut);
 check('编造型号已移除', strpos($mangleOut, 'LSG-5060') === false, $mangleOut);
 
@@ -240,7 +240,10 @@ $evalReply = 'The ESD61000-2C meets IEC 61000-4-2 with UV-A lamps, RS-485 output
 $scored = LISUN_Online_Chat_Eval_Scorer::score_reply($evalReply, [], $codes, '', '');
 $hits = $scored['hallucinated'];
 check('评分器仍识别编造型号', in_array('ZRS-3HN', $hits, true), implode(',', $hits));
-foreach (['ESD61000-2C', 'IEC 61000-4-2', 'UV-A', 'RS-485', 'TM-30', 'IPX5', 'UL 94', 'QTLS20263986'] as $token) {
+// ESD61000-2C 不在官网目录，白名单移除后**应当**被标记；标准号/接口/等级/
+// 证书号必须继续被排除。
+check('评分器标记目录外型号', in_array('ESD61000-2C', $hits, true), implode(',', $hits));
+foreach (['IEC 61000-4-2', 'UV-A', 'RS-485', 'TM-30', 'IPX5', 'UL 94', 'QTLS20263986'] as $token) {
     $listed = false;
     foreach ($hits as $h) {
         if (stripos($h, $token) === 0 || stripos($token, $h) === 0) { $listed = true; break; }

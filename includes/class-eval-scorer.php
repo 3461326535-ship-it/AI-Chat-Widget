@@ -138,7 +138,6 @@ class LISUN_Online_Chat_Eval_Scorer {
         preg_match_all('/\b[A-Z]{2,6}[- ]?[A-Z0-9]{1,6}[- ]?\d[A-Z0-9-]*\b/', $reply, $m);
         $hallucinated = [];
         $asked = strtoupper(trim((string) $question));
-        $erp = LISUN_Online_Chat_Model_Tokens::erp_codes();
         foreach (array_unique($m[0] ?? []) as $cand) {
             $token = strtoupper(trim($cand));
             $norm  = preg_replace('/[^A-Z0-9]/', '', $token);

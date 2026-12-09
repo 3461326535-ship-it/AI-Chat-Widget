@@ -89,48 +89,6 @@ class LISUN_Online_Chat_Model_Tokens {
     }
 
     /**
-     * Codes that really exist in the ERP but are deliberately not published on the
-     * website (data/erp-codes.json).
-     *
-     * Business rule: detail SKUs are not offered on the website ("细分型号不上官网").
-     * Recognising one is not the same as inventing one, so the reply gate must not
-     * rewrite these into "suitable model" — that was the 2026-12-09 regression that
-     * degraded 26 of 88 answers. Codes absent from BOTH the website catalogue and
-     * this list are still treated as fabricated.
-     *
-     * Returns a lookup map holding both the original spelling (upper-cased) and the
-     * punctuation-free normalisation, so "ESD-61000-2C" matches "ESD61000-2C".
-     *
-     * Cost: one file_get_contents() + json_decode() of a ~2.5 KB file per request,
-     * cached in a static. A missing/unreadable file yields an empty map, which
-     * degrades to the previous strict behaviour instead of letting codes through.
-     *
-     * @return array<string,bool>
-     */
-    public static function erp_codes() {
-        static $codes = null;
-        if ($codes !== null) return $codes;
-
-        $codes = [];
-        $path = dirname(__DIR__) . '/data/erp-codes.json';
-        if (!is_file($path)) return $codes;
-
-        $raw = json_decode((string) file_get_contents($path), true);
-        if (!is_array($raw)) return $codes;
-        // Accept {"codes": [...]} as well, so the file can gain provenance keys later.
-        if (isset($raw['codes']) && is_array($raw['codes'])) $raw = $raw['codes'];
-
-        foreach ($raw as $code) {
-            if (!is_string($code)) continue;
-            $code = trim($code);
-            if ($code === '') continue;
-            $codes[strtoupper($code)] = true;
-            $codes[self::normalise($code)] = true;
-        }
-        return $codes;
-    }
-
-    /**
      * Extract model-number candidates from free text.
      *
      * Matches the catalogue's naming convention, e.g. LSG-1890B, ESD61000-2,

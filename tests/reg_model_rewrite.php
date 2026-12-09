@@ -71,27 +71,39 @@ foreach ($cases as [$src, $bad]) {
     echo "\n";
 }
 
-// ── ERP 独有细分型号：真实存在，不进替换流程 ──
-// 业务规则：细分型号不上官网，但识别真实的 ERP 型号不等于编造。2026-12-09
-// 复跑时 ESD61000-2C / LSP-3KVAS / EMI-9KC 等被改写成 "suitable model"，
-// 还出现过 ESD61000-2C → ESD61000-2 这种"换成另一个真实型号"的错误替换。
-echo "ERP 真实细分型号不得被改写\n";
+// ── 目录外型号：变体回落父型号，无父型号则给中性表述 ──
+// 2026-12-09：手写的 ERP 白名单已移除（无法核查），判定真值只有官网目录。
+// 因此目录外型号一定会走替换流程，这里锁定"替换得是否可接受"。
+echo "目录外型号的替换结果\n";
 $find = lisun_method('LISUN_Online_Chat_Engine', 'find_unverified_models');
-$erpOnlyCases = [
-    'The ESD61000-2C meets IEC 61000-4-2 for contact discharge.',
-    'For surge testing the LSP-3KVAS is the right choice.',
-    'Pair the ESD61000-2C with the LSP-3KVAS and the EMI-9KC.',
-    'The LMS-7000UV-VIS-NIR covers both ranges.',
-    'Our OSP3202E and SUG255PX-20KV cover this application.',
+
+$casesOut = [
+    // 有真实父型号：必须回落到 ESD61000-2，而不是 suitable model
+    'The ESD61000-2C meets IEC 61000-4-2 for contact discharge.' => 'parent',
+    'For surge testing the LSP-3KVAS is the right choice.'        => 'neutral',
+    'Pair the ESD61000-2C with the LSP-3KVAS and the EMI-9KC.'    => 'mixed',
 ];
-foreach ($erpOnlyCases as $src) {
+foreach ($casesOut as $src => $kind) {
     $bad = $find->invoke(null, $src, '');
-    check('不进入替换流程', empty($bad), $bad ? '误判 ' . implode(',', $bad) : '');
     $out = empty($bad) ? $src : $m->invoke(null, $src, $bad);
-    check('原文完整保留', $out === $src, $out === $src ? '' : $out);
+    check('目录外型号进入替换流程', !empty($bad), implode(',', $bad));
+
+    if ($kind === 'parent') {
+        check('变体回落到父型号', strpos($out, 'ESD61000-2') !== false
+            && strpos($out, 'ESD61000-2C') === false, $out);
+        // 关键：回落父型号时不该再出现"没有型号"的中性表述
+        check('有父型号时不降级为中性表述', strpos($out, 'suitable model') === false, $out);
+    } else {
+        check('无父型号时给中性表述', strpos($out, 'suitable model') !== false, $out);
+    }
+    // 只在原文确实含标准号时断言（mixed 用例没有标准号）
+    if (strpos($src, 'IEC') !== false) {
+        check('标准号保持原样', strpos($out, 'IEC 61000-4-2') !== false, $out);
+    }
+    check('替换后可读（无叠词）', strpos($out, 'suitable model model') === false, $out);
+    check('含确认提示语', strpos($out, 'Let me confirm the exact model') !== false, $out);
     echo "\n";
 }
-
 echo str_repeat('-', 74), "\n";
 echo $fail === 0 ? "全部通过\n" : "失败项: {$fail}\n";
 exit($fail > 0 ? 1 : 0);

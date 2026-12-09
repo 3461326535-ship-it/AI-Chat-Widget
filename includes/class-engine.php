@@ -494,23 +494,18 @@ class LISUN_Online_Chat_Engine {
     }
 
     /**
-     * Find model numbers in the reply that exist in neither catalogue.
+     * Find model numbers in the reply that do not exist in the website catalogue.
      *
-     * Two catalogues are ground truth, not one:
+     * Ground truth is data/products.json (730 SKUs) — the products we actually
+     * publish on the site. Codes that are not in it are treated as fabricated and
+     * rewritten, which is what the business asked for after seeing invented codes
+     * such as LSG-5060 / ZRS-3HN / D-UV-2 / XD-80X reach customers.
      *
-     *   1. the website catalogue (data/products.json, 730 SKUs) — what the model
-     *      is allowed to offer on the site;
-     *   2. the ERP-only code list (data/erp-codes.json) — detail SKUs that really
-     *      exist but are deliberately not published on the website.
-     *
-     * Business rule: detail SKUs are not offered on the website, but recognising a
-     * real ERP code is not the same as inventing one. The 2026-12-09 mail audit
-     * showed the gate rewrote 26 of 88 answers because codes such as ESD61000-2C,
-     * LSP-3KVAS or EMI-9KC were missing from products.json; those are real parts,
-     * so they must not be rewritten into "suitable model".
-     *
-     * What we still block is a code that exists in neither list — the fabrication
-     * the business reported (LSG-5060, ZRS-3HN, D-UV-2, XD-80X).
+     * NOTE (2026-12-09): an earlier revision also shipped a hand-written ERP code
+     * allow-list. It was removed because those codes could not be verified from any
+     * ERP export: the export in the repo only contains the same 100 codes as the
+     * website catalogue. Recognising real ERP-only SKUs needs a real ERP code
+     * export, not a guessed list. Until that exists, website-only is the truth.
      *
      * @param string $answer  Generated reply
      * @param string $context Retrieved context (kept for signature compatibility)
@@ -521,7 +516,6 @@ class LISUN_Online_Chat_Engine {
         if (empty($inAnswer)) return [];
 
         $known = self::known_catalogue_codes();
-        $erp = null;
         $bad = [];
         foreach ($inAnswer as $m) {
             if (isset($known[strtoupper($m)])) continue;
@@ -529,31 +523,9 @@ class LISUN_Online_Chat_Engine {
             // "ESD-61000-2" for catalogue code "ESD61000-2". Both normalise to
             // the same key, so an existing product is never blocked on hyphenation.
             if (isset($known[self::normalise_code($m)])) continue;
-
-            // ERP-only SKUs are real but not on the website: recognise them, never
-            // rewrite them. Loaded lazily so requests whose reply names no unknown
-            // code do not pay for the extra file read.
-            if ($erp === null) $erp = self::known_erp_codes();
-            if (isset($erp[strtoupper($m)])) continue;
-            if (isset($erp[self::normalise_code($m)])) continue;
-
             $bad[] = $m;
         }
         return $bad;
-    }
-
-    /**
-     * Upper-cased codes from the bundled ERP allow-list (data/erp-codes.json).
-     *
-     * Kept as an engine method so the business rule lives next to the gate: an
-     * ERP-only detail SKU is real but not website-listed, therefore recognised and
-     * left untouched. See LISUN_Online_Chat_Model_Tokens::erp_codes() for the file
-     * format, lazy loading and the missing-file fallback.
-     *
-     * @return array<string,bool>
-     */
-    private static function known_erp_codes() {
-        return LISUN_Online_Chat_Model_Tokens::erp_codes();
     }
 
     /**
