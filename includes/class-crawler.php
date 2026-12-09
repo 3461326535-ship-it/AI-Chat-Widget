@@ -163,6 +163,7 @@ class LISUN_Online_Chat_Crawler {
 
                 error_log("[lisun online chat] Real-time re-index (parent-child): {$post->post_title} → 1 parent + "
                     . count($children) . " children, reusable vectors: " . count($vector_map));
+                self::schedule_embedding_backfill();
                 return;
             }
         }
@@ -416,7 +417,30 @@ class LISUN_Online_Chat_Crawler {
         $stats['boilerplate_removed'] = $wpdb->rows_affected;
 
         error_log("[lisun online chat] Crawl: {$stats['pages_crawled']} pages → {$stats['chunks_created']} chunks, {$stats['pages_skipped']} skipped, {$stats['orphaned_removed']} orphaned, {$stats['boilerplate_removed']} boilerplate");
+
+        // Start the embedding backfill for the chunks just written.
+        //
+        // Without this, new chunks only get vectors after somebody opens
+        // wp-admin (class-text-embedding hooks schedule_if_pending() on
+        // admin_init). A site that only receives visitors -- the normal case --
+        // keeps thousands of chunks unembedded and semantic product retrieval
+        // quietly degrades to keyword matching. Measured on web1: 1749
+        // product_parent chunks with no vector, crawl ran 2026-12-06 and the
+        // embedding cron had never been scheduled.
+        self::schedule_embedding_backfill();
+
         return $stats;
+    }
+
+    /**
+     * Ask the embedding pipeline to resume if the crawl left work pending.
+     *
+     * schedule_if_pending() is a no-op when there is no API key or nothing is
+     * pending, so calling it unconditionally is safe.
+     */
+    private static function schedule_embedding_backfill() {
+        if (!class_exists('LISUN_Online_Chat_Text_Embedding')) return;
+        LISUN_Online_Chat_Text_Embedding::schedule_if_pending();
     }
 
     /* ── Content extraction ── */
