@@ -159,7 +159,7 @@ foreach ($cases as $i => $case) {
     }
 
     $expected = lisun_expected_category($case['question'], $askCfg);
-    $score = LISUN_Online_Chat_Eval_Scorer::score_reply($reply, $sources, $codes, $expected);
+    $score = LISUN_Online_Chat_Eval_Scorer::score_reply($reply, $sources, $codes, $expected, $case['question']);
     $score['com_id']   = $case['com_id'];
     $score['question'] = $case['question'];
     $score['reply']    = $reply;

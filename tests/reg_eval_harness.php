@@ -80,8 +80,8 @@ check('无关键词返回空', $S::expected_category('Please send your catalog',
 
 echo "\n[6] 汇总计算\n";
 $summary = $S::summarise($r === null ? [] : [
-    ['grounded' => true,  'hallucinated' => [],        'asks_contact' => false, 'questions' => 1, 'expected_category' => 'X', 'category_match' => true],
-    ['grounded' => false, 'hallucinated' => ['FAKE-1'], 'asks_contact' => true,  'questions' => 3, 'expected_category' => '',  'category_match' => false],
+    ['grounded' => true,  'hallucinated' => [],        'asks_contact' => false, 'questions' => 1, 'expected_category' => 'X', 'top_category' => 'X', 'category_match' => true],
+    ['grounded' => false, 'hallucinated' => ['FAKE-1'], 'asks_contact' => true,  'questions' => 3, 'expected_category' => '',  'top_category' => '',  'category_match' => false],
 ]);
 check('样本数', $summary['cases'] === 2);
 check('有依据率 0.5', $summary['grounded_rate'] === 0.5, (string) $summary['grounded_rate']);
@@ -91,6 +91,39 @@ check('多问题率 0.5', $summary['multi_question_rate'] === 0.5, (string) $sum
 check('品类只按可判定样本算', $summary['category_cases'] === 1 && $summary['category_match_rate'] === 1.0,
     "cases={$summary['category_cases']} rate={$summary['category_match_rate']}");
 check('空输入不除零', $S::summarise([])['cases'] === 0);
+
+
+echo "\n[7] 标准/接口/等级/证书号不算编造型号\n";
+$noiseReplies = [
+    'We follow IEC 61000-4-2 and IEC 61000-4-5, and IPX5/IPX6 ratings.' => 'IEC 标准与 IP 等级',
+    'It uses an RS-485 / RS485 interface and supports TM-30.'            => '接口与指标名',
+    'Certificate QTLS20263986 applies.'                                  => '证书号',
+    'The GDJS-015B meets UL 94 and ISO 10605.'                           => 'UL/ISO 标准',
+    'Measured per IES LM-79 and CIE 121.'                                => 'IES LM 标准',
+];
+foreach ($noiseReplies as $text => $label) {
+    $r = $S::score_reply($text, [], $codes, '', '');
+    check("不误报：{$label}", $r['hallucinated'] === [], implode(',', $r['hallucinated']));
+}
+$real = $S::score_reply('Use the LSG-5060 for that.', [], $codes, '', '');
+check('仍然拦得住真正的编造', $real['hallucinated'] !== [], implode(',', $real['hallucinated']));
+
+echo "\n[8] 客户自己提到的编号不算编造\n";
+$q = 'Do you still sell the LSG-1800B goniophotometer?';
+$r = $S::score_reply('We can supply an equivalent to the LSG-1800B.', [], $codes, '', $q);
+check('引用客户提到的型号不算编造', $r['hallucinated'] === [], implode(',', $r['hallucinated']));
+
+echo "\n[9] 语料开场筛选\n";
+$cases = [
+    ['com_id' => 'a', 'question' => 'We would like to purchase Class A UV-A meters. Could you provide a quote?'],
+    ['com_id' => 'a', 'question' => 'Following up: what is the lead time? Please advise.'],
+    ['com_id' => 'b', 'question' => 'Missed chat from www.example.com Conversation started on Monday, November 30, 2026 at 08:08 (GMT+0) customer asked about price'],
+    ['com_id' => 'c', 'question' => 'Dear Cherry, Thank you for the ESD simulator quotation. We would also like a quotation for automotive transient test equipment.'],
+];
+$picked = $S::select_openers($cases);
+check('每个客户只取第一封', count(array_filter($picked, fn($c) => $c['com_id'] === 'a')) === 1, (string) count($picked));
+check('排掉 Missed chat 转录', count(array_filter($picked, fn($c) => $c['com_id'] === 'b')) === 0);
+check('保留无问号的真实请求', count(array_filter($picked, fn($c) => $c['com_id'] === 'c')) === 1);
 
 echo "\n" . str_repeat('-', 72) . "\n";
 echo $fail === 0 ? "全部通过\n" : "失败项: {$fail}\n";

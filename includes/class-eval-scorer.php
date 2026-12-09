@@ -11,6 +11,79 @@
 class LISUN_Online_Chat_Eval_Scorer {
 
     /**
+     * 形似型号、其实不是型号的令牌。
+     *
+     * 第一版把这些都算成"编造型号"，导致编造率虚高到 63.6%：
+     * 被算进去的绝大多数是 IEC 61000-4-2、UL 94、IPX5 这类标准与等级，
+     * 还有 RS-485、TM-30、QTLS 证书号。评测数字必须诚实，所以集中排除。
+     */
+    const NON_MODEL_PATTERN = '/^(
+          (IEC|EN|ISO|UL|GB|BS|DIN|ASTM|CISPR|ANSI|JIS|IEEE|CIE|NMX|KS|SASO|GOST|IRAM|ABNT|SABS|VDE|CSA|IES|LM|TM|ZH|JEITA)
+        | IP[0-9X]{1,3}
+        | (RS|RS-?485|RS-?232|USB|LAN|WIFI|TCP|MODBUS|CAN)[- ]?[0-9A-Z]{0,6}
+        | (UV[- ]?[ABC]|TM[- ]?30|CRI|CCT|PPFD|LUX|SPD)[- ]?[0-9]{0,4}
+        | QT[A-Z]{0,4}[0-9]{4,}
+    )/x';
+
+    /**
+     * 这条语料能不能当"客户开场问题"来评测。
+     *
+     * ERP 语料是按邮件线程抽的，里面混着签名块、"Missed chat from..." 转录、
+     * 地址、表单字段转储。拿它们当开场会污染指标。
+     *
+     * 不用"必须含问号"来判：真实的询价信常常是
+     * "We would also like a quotation for automotive transient test equipment."
+     * 这种陈述句，按问号过滤会把它误杀（实测会丢掉 20+ 条有效请求）。
+     *
+     * @param string $question
+     * @return bool
+     */
+    public static function is_usable_opener($question) {
+        $q = trim((string) $question);
+        if (mb_strlen($q) < 40 || mb_strlen($q) > 1500) return false;
+
+        $noise = [
+            '/missed chat/i',
+            '/conversation started on/i',
+            '/email address of this buyer is hidden/i',
+            '/^\s*trade center/i',
+            '/IP Address\s*[:：]/i',
+            '/First Name.*Family Name/is',        // 表单字段转储
+            '/Cell\/WhatsApp/i',
+            '/^(best|kind)\s+regards/i',
+            '/^(production|sales|purchasing)\s+(engineer|manager)/i',
+            '/^carretera\s+de/i',
+            '/^\s*yes,?\s*all right/i',
+        ];
+        foreach ($noise as $pat) {
+            if (preg_match($pat, $q)) return false;
+        }
+        return true;
+    }
+
+    /**
+     * 从语料里挑出真正可评测的"开场问题"：每个客户只取第一封，并排掉噪声。
+     *
+     * @param array $cases [['com_id'=>string,'question'=>string], ...]
+     * @return array 过滤后的同结构数组
+     */
+    public static function select_openers(array $cases) {
+        $seen = [];
+        $out  = [];
+        foreach ($cases as $case) {
+            $comId = (string) ($case['com_id'] ?? '');
+            $q     = (string) ($case['question'] ?? '');
+            if ($comId !== '') {
+                if (isset($seen[$comId])) continue;   // 只要第一封
+                $seen[$comId] = true;
+            }
+            if (!self::is_usable_opener($q)) continue;
+            $out[] = $case;
+        }
+        return $out;
+    }
+
+    /**
      * 目录里真实存在的型号 → 品类。
      *
      * @param string $productsJson data/products.json 路径
@@ -54,9 +127,10 @@ class LISUN_Online_Chat_Eval_Scorer {
      * @param array  $sources 接口返回的 sources
      * @param array  $codes   catalogue_codes() 的结果
      * @param string $expectedCategory
+     * @param string $question 客户原话（用于排除客户自己提到的编号）
      * @return array
      */
-    public static function score_reply($reply, array $sources, array $codes, $expectedCategory = '') {
+    public static function score_reply($reply, array $sources, array $codes, $expectedCategory = '', $question = '') {
         $reply = (string) $reply;
         $upper = strtoupper($reply);
 
@@ -71,9 +145,15 @@ class LISUN_Online_Chat_Eval_Scorer {
         // 2) 回复里形似型号、但目录里没有的 → 编造
         preg_match_all('/\b[A-Z]{2,6}[- ]?[A-Z0-9]{1,6}[- ]?\d[A-Z0-9-]*\b/', $reply, $m);
         $hallucinated = [];
+        $asked = strtoupper(trim((string) $question));
         foreach (array_unique($m[0] ?? []) as $cand) {
-            $norm = preg_replace('/[^A-Z0-9]/', '', strtoupper($cand));
+            $token = strtoupper(trim($cand));
+            $norm  = preg_replace('/[^A-Z0-9]/', '', $token);
             if (strlen($norm) < 4) continue;      // 太短，多为单位/标准号前缀
+            // 标准号、IP 等级、接口名、指标名、证书号不是型号
+            if (preg_match(self::NON_MODEL_PATTERN, trim($token, "- \t"))) continue;
+            // 客户自己在问题里提过的，不算 AI 编造
+            if ($asked !== '' && strpos($asked, $token) !== false) continue;
             $hit = false;
             foreach ($codes as $code => $cat) {
                 if (preg_replace('/[^A-Z0-9]/', '', $code) === $norm) { $hit = true; break; }
@@ -88,7 +168,16 @@ class LISUN_Online_Chat_Eval_Scorer {
             $reply
         ) === 1;
 
-        $topCategory = isset($sources[0]['categoryName']) ? (string) $sources[0]['categoryName'] : '';
+        // 只有来源带真实产品 code 时，categoryName 才是"产品品类"；
+        // 文本块（cases_single / standards_single）的 categoryName 会退回
+        // source_type，拿它比品类没有意义，所以这类样本不参与品类统计。
+        $topCategory = '';
+        foreach ($sources as $src) {
+            if (!empty($src['code']) && !empty($src['categoryName'])) {
+                $topCategory = (string) $src['categoryName'];
+                break;
+            }
+        }
         $expectedCategory = (string) $expectedCategory;
 
         return [
@@ -121,7 +210,11 @@ class LISUN_Online_Chat_Eval_Scorer {
         $count = function ($key) use ($results) {
             return count(array_filter($results, function ($r) use ($key) { return !empty($r[$key]); }));
         };
-        $catable = array_filter($results, function ($r) { return ($r['expected_category'] ?? '') !== ''; });
+        // 品类命中只统计"检索到真实产品行"的样本：文本块的 categoryName 会
+        // 退回 source_type，拿它比品类是假指标，宁可分母为 0（输出 null）。
+        $catable = array_filter($results, function ($r) {
+            return ($r['expected_category'] ?? '') !== '' && ($r['top_category'] ?? '') !== '';
+        });
         $catHit  = count(array_filter($catable, function ($r) { return !empty($r['category_match']); }));
 
         return [
