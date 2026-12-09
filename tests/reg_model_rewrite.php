@@ -71,6 +71,27 @@ foreach ($cases as [$src, $bad]) {
     echo "\n";
 }
 
+// ── ERP 独有细分型号：真实存在，不进替换流程 ──
+// 业务规则：细分型号不上官网，但识别真实的 ERP 型号不等于编造。2026-12-09
+// 复跑时 ESD61000-2C / LSP-3KVAS / EMI-9KC 等被改写成 "suitable model"，
+// 还出现过 ESD61000-2C → ESD61000-2 这种"换成另一个真实型号"的错误替换。
+echo "ERP 真实细分型号不得被改写\n";
+$find = lisun_method('LISUN_Online_Chat_Engine', 'find_unverified_models');
+$erpOnlyCases = [
+    'The ESD61000-2C meets IEC 61000-4-2 for contact discharge.',
+    'For surge testing the LSP-3KVAS is the right choice.',
+    'Pair the ESD61000-2C with the LSP-3KVAS and the EMI-9KC.',
+    'The LMS-7000UV-VIS-NIR covers both ranges.',
+    'Our OSP3202E and SUG255PX-20KV cover this application.',
+];
+foreach ($erpOnlyCases as $src) {
+    $bad = $find->invoke(null, $src, '');
+    check('不进入替换流程', empty($bad), $bad ? '误判 ' . implode(',', $bad) : '');
+    $out = empty($bad) ? $src : $m->invoke(null, $src, $bad);
+    check('原文完整保留', $out === $src, $out === $src ? '' : $out);
+    echo "\n";
+}
+
 echo str_repeat('-', 74), "\n";
 echo $fail === 0 ? "全部通过\n" : "失败项: {$fail}\n";
 exit($fail > 0 ? 1 : 0);

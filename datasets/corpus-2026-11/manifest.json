@@ -1,0 +1,171 @@
+{
+    "dataset": "lisun-presales-corpus-2026-11",
+    "version": "1.0.0",
+    "generated_at": "2026-12-09T06:53:00+00:00",
+    "builder": "tools/build-eval-dataset.php",
+    "scope": "Gold evaluation dataset for pre-sales answer quality. No model training is involved.",
+    "inputs": {
+        "corpus": {
+            "path_basename": "corpus_pairs.json",
+            "sha256": "a500d032a2824fc2f5d28683e6ba272f308f174c3435f75d818b0941b1bd39df",
+            "date_range": [
+                "2026-09-01",
+                "2026-11-30"
+            ],
+            "customers": 40,
+            "pairs": 88
+        },
+        "products": {
+            "path_basename": "products.json",
+            "sha256": "087490092a5c3e0327cdbcdc4c4c30f3792bf0c1be2f4665f978769bc308eaf9"
+        },
+        "erp_catalogue": {
+            "path_basename": "all_products_1816_2026-06-26.json",
+            "sha256": "24a8126ae21983a2217823806d252f121b9f474deb00dee6946ac267fe97c743"
+        },
+        "ask_fields": {
+            "path_basename": "ask-fields.json",
+            "sha256": "84d48bc8b9b20e2db116c468a718d24de52e064c8e6f1caa1ff9b0a5dec3b1ff"
+        }
+    },
+    "catalogue": {
+        "products_rows": 2530,
+        "products_codes": 730,
+        "erp_rows": 1900,
+        "erp_unique_codes": 100,
+        "erp_only_codes": 0,
+        "union_codes": 730
+    },
+    "counts": {
+        "raw_items": 88,
+        "customers": 38,
+        "customers_with_opener": 21,
+        "openers": 21,
+        "dev_cases": 15,
+        "test_cases": 6,
+        "languages": {
+            "en": 13,
+            "es": 4,
+            "ko": 1,
+            "pl": 1,
+            "zh": 2
+        },
+        "source_kinds": {
+            "chat_transcript": 7,
+            "form_message": 6,
+            "mail": 7,
+            "platform_message": 1
+        },
+        "customers_without_opener": 17
+    },
+    "cleaning": {
+        "rules": {
+            "transcript_without_question": 0,
+            "form_without_message": 4,
+            "platform_without_message": 0,
+            "empty_after_cleaning": 0,
+            "too_short": 0,
+            "attachment_only": 2,
+            "not_product_inquiry": 5,
+            "follow_up": 41,
+            "after_sales": 3,
+            "no_technical_signal": 7,
+            "additional_item": 5
+        },
+        "rule_descriptions": {
+            "transcript_without_question": "Missed-chat transcript with no \"Question :\" field.",
+            "form_without_message": "Website form submission with no free-text Message/留言内容 field.",
+            "platform_without_message": "Alibaba/platform notification with no recoverable customer message body.",
+            "empty_after_cleaning": "Nothing left after quoted-thread, signature and artifact removal.",
+            "too_short": "Cleaned question shorter than 6 characters.",
+            "attachment_only": "Quote request \"for the attached file\" with no product, standard or model content.",
+            "not_product_inquiry": "Distributor/reseller/partnership request with no product, standard or model.",
+            "follow_up": "Reply inside an existing thread (Re: subject and/or thanks-for-quote markers).",
+            "after_sales": "Calibration/repair/operation or post-order payment question about an owned unit.",
+            "no_technical_signal": "No catalogue model, standard, unit spec or product keyword survives cleaning.",
+            "additional_item": "Usable item for a customer whose opener was already selected."
+        },
+        "dropped_total": 67,
+        "kept_total": 21,
+        "identity_check": true,
+        "customers_without_opener": [
+            "167761",
+            "154577",
+            "167758",
+            "167757",
+            "146214",
+            "144734",
+            "167750",
+            "167741",
+            "167738",
+            "164984",
+            "167727",
+            "167723",
+            "162232",
+            "167719",
+            "164995",
+            "167710",
+            "167707"
+        ]
+    },
+    "split": {
+        "unit": "customer",
+        "method": "Customers sorted as strings, deterministic LCG (1103515245/12345, seed 20261130) Fisher-Yates, stratified en/non-en so the test split keeps some non-English cases; test size = round(30%).",
+        "seed": 20261130,
+        "ratio": "3/10",
+        "dev_customers": [
+            152873,
+            156336,
+            167704,
+            167711,
+            167716,
+            167720,
+            167735,
+            167737,
+            167743,
+            167745,
+            167751,
+            167753,
+            167760,
+            3172,
+            3382
+        ],
+        "test_customers": [
+            145532,
+            157958,
+            167708,
+            167709,
+            167712,
+            167740
+        ]
+    },
+    "ground_truth": {
+        "cases": 21,
+        "with_expected_codes": 10,
+        "with_expected_category": 15,
+        "with_asked_fields": 12,
+        "all_unknown": 6,
+        "expected_codes_pct": "47.6",
+        "expected_category_pct": "71.4",
+        "asked_fields_pct": "57.1",
+        "codes_by_basis": {
+            "question_model": 3,
+            "reply_product_url": 1,
+            "sales_reply": 6
+        },
+        "category_by_basis": {
+            "code": 10,
+            "form_source_title": 1,
+            "question_keywords": 3,
+            "reply_product_url_category": 1
+        },
+        "reviewed_cases": 0,
+        "review_notes_file": null
+    },
+    "digests": {
+        "algorithm": "sha256 over cases sorted by id, json_encode(JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)",
+        "cases": "672d62e7d75cf742992b965a98100c578ec4ba70cb8864c7f14a668c76a611f7",
+        "dev": "bd6714026d7b542fb9b61761d07f14ee402d352281cb606fda4f4c5b0856641d",
+        "test": "166d695f28bdd90a9600b2cfa0dd2a892101631931d146446f23d0b44eecdbc3"
+    }
+}

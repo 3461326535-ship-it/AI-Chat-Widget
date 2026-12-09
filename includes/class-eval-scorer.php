@@ -5,25 +5,17 @@
  * 单独成类是为了能被单元测试直接调用——如果评分逻辑本身没测过，
  * tools/eval-corpus.php 报出来的百分比就没有意义。
  *
+ * "什么不是型号"的判定与线上回复门禁共用同一份实现，见
+ * includes/class-model-tokens.php。此前两边各写一套，评分器把 LMS-* 当成
+ * IES LM-79 标准号、把 RSB-WC1 当成 RS-485 接口，线上又识别不了 IEC/RS485，
+ * 指标和线上行为因此长期对不上。
+ *
  * @package LISUN_Online_Chat
  */
 
-class LISUN_Online_Chat_Eval_Scorer {
+require_once __DIR__ . '/class-model-tokens.php';
 
-    /**
-     * 形似型号、其实不是型号的令牌。
-     *
-     * 第一版把这些都算成"编造型号"，导致编造率虚高到 63.6%：
-     * 被算进去的绝大多数是 IEC 61000-4-2、UL 94、IPX5 这类标准与等级，
-     * 还有 RS-485、TM-30、QTLS 证书号。评测数字必须诚实，所以集中排除。
-     */
-    const NON_MODEL_PATTERN = '/^(
-          (IEC|EN|ISO|UL|GB|BS|DIN|ASTM|CISPR|ANSI|JIS|IEEE|CIE|NMX|KS|SASO|GOST|IRAM|ABNT|SABS|VDE|CSA|IES|LM|TM|ZH|JEITA)
-        | IP[0-9X]{1,3}
-        | (RS|RS-?485|RS-?232|USB|LAN|WIFI|TCP|MODBUS|CAN)[- ]?[0-9A-Z]{0,6}
-        | (UV[- ]?[ABC]|TM[- ]?30|CRI|CCT|PPFD|LUX|SPD)[- ]?[0-9]{0,4}
-        | QT[A-Z]{0,4}[0-9]{4,}
-    )/x';
+class LISUN_Online_Chat_Eval_Scorer {
 
     /**
      * 这条语料能不能当"客户开场问题"来评测。
@@ -146,12 +138,15 @@ class LISUN_Online_Chat_Eval_Scorer {
         preg_match_all('/\b[A-Z]{2,6}[- ]?[A-Z0-9]{1,6}[- ]?\d[A-Z0-9-]*\b/', $reply, $m);
         $hallucinated = [];
         $asked = strtoupper(trim((string) $question));
+        $erp = LISUN_Online_Chat_Model_Tokens::erp_codes();
         foreach (array_unique($m[0] ?? []) as $cand) {
             $token = strtoupper(trim($cand));
             $norm  = preg_replace('/[^A-Z0-9]/', '', $token);
             if (strlen($norm) < 4) continue;      // 太短，多为单位/标准号前缀
-            // 标准号、IP 等级、接口名、指标名、证书号不是型号
-            if (preg_match(self::NON_MODEL_PATTERN, trim($token, "- \t"))) continue;
+            // 标准号、IP/IK 等级、接口名、指标名、证书号不是型号
+            if (LISUN_Online_Chat_Model_Tokens::is_non_model($token)) continue;
+            // ERP 里真实存在、只是没上官网的细分型号也不算编造（与线上门禁同一份清单）
+            if (isset($erp[$token]) || isset($erp[$norm])) continue;
             // 客户自己在问题里提过的，不算 AI 编造
             if ($asked !== '' && strpos($asked, $token) !== false) continue;
             $hit = false;

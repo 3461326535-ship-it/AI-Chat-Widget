@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/class-model-tokens.php';
+
 class LISUN_Online_Chat_Engine {
     private static $products = [];
     private static $product_index = [];
@@ -462,6 +464,11 @@ class LISUN_Online_Chat_Engine {
         // quoted LSG-5060 / ZRS-3HN / D-UV-2 / XD-80X — none of which exist in the
         // 730-product catalogue. Rather than shipping a wrong part number, strip
         // any unrecognised code and fall back to a safe clarifying reply.
+        //
+        // "Unrecognised" now means absent from BOTH the website catalogue and the
+        // ERP-only code list. Codes such as ESD61000-2C / LSP-3KVAS / EMI-9KC are
+        // real parts that are intentionally not published on the website; rewriting
+        // them into "suitable model" was the 2026-12-09 false-positive regression.
         $answer = $result['response'];
         $unverified = self::find_unverified_models($answer, $context);
         if (!empty($unverified)) {
@@ -487,15 +494,23 @@ class LISUN_Online_Chat_Engine {
     }
 
     /**
-     * Find model numbers in the reply that do not exist in the product catalogue.
+     * Find model numbers in the reply that exist in neither catalogue.
      *
-     * Ground truth is the catalogue (730 real SKUs), not just this turn's
-     * retrieved context. The model may legitimately name a real product that
-     * retrieval did not surface this time; blocking that produced awkward
-     * replacements like "the suitable model wavelength range".
+     * Two catalogues are ground truth, not one:
      *
-     * What we DO block is a code that exists nowhere in the catalogue — that is
-     * the fabrication the business reported (LSG-5060, ZRS-3HN, D-UV-2, XD-80X).
+     *   1. the website catalogue (data/products.json, 730 SKUs) — what the model
+     *      is allowed to offer on the site;
+     *   2. the ERP-only code list (data/erp-codes.json) — detail SKUs that really
+     *      exist but are deliberately not published on the website.
+     *
+     * Business rule: detail SKUs are not offered on the website, but recognising a
+     * real ERP code is not the same as inventing one. The 2026-12-09 mail audit
+     * showed the gate rewrote 26 of 88 answers because codes such as ESD61000-2C,
+     * LSP-3KVAS or EMI-9KC were missing from products.json; those are real parts,
+     * so they must not be rewritten into "suitable model".
+     *
+     * What we still block is a code that exists in neither list — the fabrication
+     * the business reported (LSG-5060, ZRS-3HN, D-UV-2, XD-80X).
      *
      * @param string $answer  Generated reply
      * @param string $context Retrieved context (kept for signature compatibility)
@@ -506,6 +521,7 @@ class LISUN_Online_Chat_Engine {
         if (empty($inAnswer)) return [];
 
         $known = self::known_catalogue_codes();
+        $erp = null;
         $bad = [];
         foreach ($inAnswer as $m) {
             if (isset($known[strtoupper($m)])) continue;
@@ -513,9 +529,31 @@ class LISUN_Online_Chat_Engine {
             // "ESD-61000-2" for catalogue code "ESD61000-2". Both normalise to
             // the same key, so an existing product is never blocked on hyphenation.
             if (isset($known[self::normalise_code($m)])) continue;
+
+            // ERP-only SKUs are real but not on the website: recognise them, never
+            // rewrite them. Loaded lazily so requests whose reply names no unknown
+            // code do not pay for the extra file read.
+            if ($erp === null) $erp = self::known_erp_codes();
+            if (isset($erp[strtoupper($m)])) continue;
+            if (isset($erp[self::normalise_code($m)])) continue;
+
             $bad[] = $m;
         }
         return $bad;
+    }
+
+    /**
+     * Upper-cased codes from the bundled ERP allow-list (data/erp-codes.json).
+     *
+     * Kept as an engine method so the business rule lives next to the gate: an
+     * ERP-only detail SKU is real but not website-listed, therefore recognised and
+     * left untouched. See LISUN_Online_Chat_Model_Tokens::erp_codes() for the file
+     * format, lazy loading and the missing-file fallback.
+     *
+     * @return array<string,bool>
+     */
+    private static function known_erp_codes() {
+        return LISUN_Online_Chat_Model_Tokens::erp_codes();
     }
 
     /**
@@ -525,7 +563,7 @@ class LISUN_Online_Chat_Engine {
      * @return string Upper-case, alphanumeric only
      */
     private static function normalise_code($code) {
-        return preg_replace('/[^A-Z0-9]/', '', strtoupper((string) $code));
+        return LISUN_Online_Chat_Model_Tokens::normalise($code);
     }
 
     /**
@@ -1045,59 +1083,16 @@ class LISUN_Online_Chat_Engine {
     /**
      * Extract real model numbers from retrieved context.
      *
-     * Matches the catalogue's naming convention, e.g. LSG-1890B, ESD61000-2,
-     * EMI-9KB, GDJS-015B, LSBCI-40, HVR-LS.  Deliberately conservative: a token
-     * must contain at least one digit and one letter, and be 4-24 chars.
+     * Recognition rules live in LISUN_Online_Chat_Model_Tokens so the live reply
+     * gate and the offline eval scorer agree on what a model number is (see that
+     * class for the "not a model" pattern: standards, IP/IK ratings, interfaces,
+     * metrics and certificate numbers).
      *
      * @param string $context
      * @return string[]
      */
     private static function extract_model_numbers($context) {
-        if (empty($context)) return [];
-        $models = [];
-
-        // Pattern A: PREFIX + optional separator + digits + optional suffix
-        //   LSG-1890B / ESD61000-2 / GDJS-015B / LSBCI-40 / EMI-9KB / D-UV-2
-        if (preg_match_all('/\b([A-Z]{1,10}-?[0-9][A-Z0-9-]{0,14}[A-Z0-9])\b/', $context, $m)) {
-            foreach ($m[1] as $cand) {
-                // Must look like a product code, not a standard (IEC 60598, ISO 11452-4)
-                if (preg_match('/^(IEC|ISO|GB|EN|UL|CIE|ANSI|DIN|JIS|CISPR|IEEE)/i', $cand)) continue;
-                if (preg_match('/^\d/', $cand)) continue;
-                if (strlen($cand) < 4 || strlen($cand) > 24) continue;
-                // Reject bare unit-like tokens (e.g. "5V", "30KV", "220V")
-                if (preg_match('/^[A-Z]{0,3}\d+[A-Z]{0,3}$/', $cand) && !preg_match('/[A-Z]{2,}/', $cand)) continue;
-                $models[$cand] = true;
-            }
-        }
-
-        // Pattern B: multi-segment codes with letters after a separator
-        //   HVR-LS / KWB-054D / D-UV-2 / ESD61000-2A
-        if (preg_match_all('/\b([A-Z]{1,8}(?:-[A-Z0-9]{1,8}){1,3})\b/', $context, $m2)) {
-            foreach ($m2[1] as $cand) {
-                if (preg_match('/^(IEC|ISO|GB|EN|UL|CIE|ANSI)/i', $cand)) continue;
-                // Require at least one letter inside a segment after the first
-                if (!preg_match('/-[A-Z0-9]*[A-Z]/', $cand)) continue;
-                if (strlen($cand) < 4 || strlen($cand) > 24) continue;
-                $models[$cand] = true;
-            }
-        }
-
-        // Non-maximal suppression: drop any candidate that is a substring of a
-        // longer candidate. Without this, "XD-WAT-CI3000" also yields "CI3000",
-        // and the short fragment fails the catalogue check, corrupting the reply
-        // into "XD-WAT-the recommended model".
-        $keys = array_keys($models);
-        usort($keys, fn($a, $b) => strlen($b) <=> strlen($a));
-        $kept = [];
-        foreach ($keys as $cand) {
-            $shadowed = false;
-            foreach ($kept as $long) {
-                if (stripos($long, $cand) !== false) { $shadowed = true; break; }
-            }
-            if (!$shadowed) $kept[] = $cand;
-        }
-
-        return array_slice($kept, 0, 40);
+        return LISUN_Online_Chat_Model_Tokens::extract($context, 40);
     }
 
     /**

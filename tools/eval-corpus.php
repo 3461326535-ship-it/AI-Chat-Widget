@@ -34,6 +34,9 @@ $opts = [
     'offline'  => false,
     'out'      => '',
     'timeout'  => 60,
+    'openers'  => false,   // 只评每个客户的第一封有效开场，与 eval-engine 对齐
+    'insecure' => false,   // 仅用于本机没有 CA 证书时对接测试站
+    'cainfo'   => '',      // 指定 CA bundle 路径（更安全）
 ];
 
 foreach (array_slice($argv ?? [], 1) as $arg) {
@@ -43,6 +46,9 @@ foreach (array_slice($argv ?? [], 1) as $arg) {
     elseif (strpos($arg, '--out=') === 0)      $opts['out'] = substr($arg, 6);
     elseif (strpos($arg, '--timeout=') === 0)  $opts['timeout'] = max(10, (int) substr($arg, 10));
     elseif ($arg === '--offline')              $opts['offline'] = true;
+    elseif ($arg === '--insecure')             $opts['insecure'] = true;
+    elseif ($arg === '--openers-only')         $opts['openers'] = true;
+    elseif (strpos($arg, '--cainfo=') === 0)   $opts['cainfo'] = substr($arg, 9);
     elseif ($arg === '--help')                 { echo "see file header\n"; exit(0); }
     else { fwrite(STDERR, "Unknown argument: {$arg}\n"); exit(2); }
 }
@@ -63,7 +69,7 @@ function lisun_expected_category($question, $cfg): string {
 }
 
 /** POST 到聊天接口，返回 [reply, sources]；不发送 cookie，保证每个用例是独立会话。 */
-function lisun_call_chat(string $endpoint, string $message, int $timeout): array {
+function lisun_call_chat(string $endpoint, string $message, int $timeout, bool $insecure = false, string $cainfo = ''): array {
     $body = json_encode(['message' => $message, 'consultType' => 'pre_sale'], JSON_UNESCAPED_UNICODE);
 
     if (!function_exists('curl_init')) {
@@ -77,21 +83,29 @@ function lisun_call_chat(string $endpoint, string $message, int $timeout): array
         $raw = @file_get_contents($endpoint, false, $ctx);
     } else {
         $ch = curl_init($endpoint);
-        curl_setopt_array($ch, [
+        $curl_opts = [
             CURLOPT_POST           => true,
             CURLOPT_POSTFIELDS     => $body,
             CURLOPT_HTTPHEADER     => ['Content-Type: application/json', 'Accept: application/json'],
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_TIMEOUT        => $timeout,
             CURLOPT_CONNECTTIMEOUT => 15,
-        ]);
+        ];
+        if ($cainfo !== '') {
+            $curl_opts[CURLOPT_CAINFO] = $cainfo;
+        } elseif ($insecure) {
+            // 本机 PHP 常常没有 CA bundle；只对测试站用，生产评测请传 --cainfo
+            $curl_opts[CURLOPT_SSL_VERIFYPEER] = false;
+            $curl_opts[CURLOPT_SSL_VERIFYHOST] = 0;
+        }
+        curl_setopt_array($ch, $curl_opts);
         $raw = curl_exec($ch);
         if ($raw === false) {
             $err = curl_error($ch);
-            curl_close($ch);
             throw new RuntimeException('curl: ' . $err);
         }
-        curl_close($ch);
+        // curl_close() 自 PHP 8.0 起无作用，8.5 起被标记废弃。
+        if (PHP_VERSION_ID < 80500) curl_close($ch);
     }
 
     if ($raw === false || $raw === null || $raw === '') {
@@ -122,6 +136,9 @@ foreach ($corpus['conversations'] as $conv) {
         ];
     }
 }
+if ($opts['openers']) {
+    $cases = LISUN_Online_Chat_Eval_Scorer::select_openers($cases);
+}
 if ($opts['limit'] > 0) $cases = array_slice($cases, 0, $opts['limit']);
 
 $codes = lisun_catalogue_codes();
@@ -151,7 +168,7 @@ $fail = 0;
 foreach ($cases as $i => $case) {
     $n = $i + 1;
     try {
-        list($reply, $sources) = lisun_call_chat($opts['endpoint'], $case['question'], $opts['timeout']);
+        list($reply, $sources) = lisun_call_chat($opts['endpoint'], $case['question'], $opts['timeout'], $opts['insecure'], $opts['cainfo']);
     } catch (Throwable $e) {
         fwrite(STDERR, sprintf("[%02d] ERROR %s\n", $n, $e->getMessage()));
         $fail++;

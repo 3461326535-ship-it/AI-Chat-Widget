@@ -1,0 +1,139 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "LISUN pre-sales gold evaluation cases",
+    "description": "Evaluation dataset only. No model training is involved.",
+    "type": "object",
+    "required": [
+        "dataset",
+        "version",
+        "seed",
+        "cases"
+    ],
+    "properties": {
+        "dataset": {
+            "type": "string"
+        },
+        "version": {
+            "type": "string"
+        },
+        "seed": {
+            "type": "integer"
+        },
+        "split": {
+            "type": "string",
+            "enum": [
+                "dev",
+                "test"
+            ]
+        },
+        "cases": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "com_id",
+                    "item_index",
+                    "source_kind",
+                    "question",
+                    "language",
+                    "flags",
+                    "ground_truth"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "pattern": "^c-[0-9]+-[0-9]{2}$"
+                    },
+                    "com_id": {
+                        "type": "string"
+                    },
+                    "item_index": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "source_kind": {
+                        "type": "string",
+                        "enum": [
+                            "mail",
+                            "chat_transcript",
+                            "form_message",
+                            "platform_message"
+                        ]
+                    },
+                    "source_ref": {
+                        "type": "string"
+                    },
+                    "q_date": {
+                        "type": "string"
+                    },
+                    "q_subject": {
+                        "type": "string"
+                    },
+                    "question": {
+                        "type": "string",
+                        "minLength": 6
+                    },
+                    "question_chars": {
+                        "type": "integer",
+                        "minimum": 6
+                    },
+                    "raw_question_chars": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "language": {
+                        "type": "string",
+                        "enum": [
+                            "en",
+                            "zh",
+                            "ko",
+                            "es",
+                            "pl",
+                            "fr",
+                            "pt",
+                            "de",
+                            "it",
+                            "tr",
+                            "ar",
+                            "ru",
+                            "th"
+                        ]
+                    },
+                    "language_confidence": {
+                        "type": "string",
+                        "enum": [
+                            "high",
+                            "medium",
+                            "low"
+                        ]
+                    },
+                    "language_basis": {
+                        "type": "string",
+                        "enum": [
+                            "script",
+                            "keywords",
+                            "stopwords",
+                            "default"
+                        ]
+                    },
+                    "flags": {
+                        "type": "object"
+                    },
+                    "ground_truth": {
+                        "type": "object"
+                    },
+                    "sales_reply": {
+                        "type": "string"
+                    },
+                    "sales_reply_raw_chars": {
+                        "type": "integer"
+                    },
+                    "review": {
+                        "type": "object"
+                    }
+                }
+            }
+        }
+    }
+}
