@@ -42,6 +42,7 @@ class LISUN_Test_WPDB {
     public $row_count = 607;
     public $vector_count = 0;
     public $skipped_count = 607;
+    public $phash_rows = [];
 
     public function prepare($sql, ...$args) { return $sql; }
     public function esc_like($s) { return $s; }
@@ -60,6 +61,7 @@ class LISUN_Test_WPDB {
 
     public function get_results($sql, $mode = null) {
         $this->result_calls[] = $sql;
+        if (stripos($sql, 'phash IS NOT NULL') !== false) return $this->phash_rows;
         if (stripos($sql, 'embedding IS NOT NULL') !== false) return $this->rows_with_vectors;
         if (stripos($sql, 'MATCH(') !== false) return [];
         if (stripos($sql, 'LIKE') !== false) return [];
@@ -216,6 +218,78 @@ $weak = [
     ['code' => 'C', 'coverage' => 0.3, 'hit' => 2, 'precision' => 0.2, 'name' => 'C', 'category' => '', 'score' => 0.3, 'images' => []],
 ];
 check('覆盖率不足则放弃', $FM::decide($weak, ['1', '2', '3', '4', '5']) === null);
+
+// ── 9. 感知哈希（认"自家图片的副本"） ──
+echo "\n[9] 感知哈希\n";
+require_once dirname(__DIR__) . '/includes/class-image-phash.php';
+$PH = 'LISUN_Online_Chat_Image_Phash';
+
+$basePath = dirname(__DIR__) . '/data/probe-base.png';
+if (!function_exists('imagecreatefromstring')) {
+    // 感知哈希依赖 GD；没有扩展就跳过这一节（不算失败）
+    echo "  ⏭  跳过：GD 扩展未启用\n";
+} elseif (!is_file($basePath)) {
+    // 没有探针图就跳过这一节，不算失败（探针图是生成的，不进版本库）
+    echo "  ⏭  跳过：缺少 data/probe-base.png\n";
+} else {
+    $bin = file_get_contents($basePath);
+    $h1  = $PH::from_binary($bin);
+    $h2  = $PH::from_binary($bin);
+    check('同一份字节哈希稳定', $h1 !== null && $h1 === $h2, (string) $h1);
+    check('哈希是 16 位十六进制', is_string($h1) && preg_match('/^[0-9a-f]{16}$/', $h1) === 1, (string) $h1);
+
+    $img = imagecreatefromstring($bin);
+    ob_start(); imagejpeg($img, null, 60); $jpeg = ob_get_clean();
+    ob_start(); imagepng(imagescale($img, (int) (imagesx($img) / 2))); $half = ob_get_clean();
+    $hj = $PH::from_binary($jpeg);
+    $hh = $PH::from_binary($half);
+
+    check('JPEG 重编码后距离 ≤ 4',
+        $PH::distance($h1, $hj) <= 4, 'd=' . $PH::distance($h1, $hj));
+    check('缩放 50% 后距离 ≤ 4',
+        $PH::distance($h1, $hh) <= 4, 'd=' . $PH::distance($h1, $hh));
+
+    // 无关图（纯色块）必须离得远
+    $solid = imagecreatetruecolor(400, 400);
+    imagefill($solid, 0, 0, imagecolorallocate($solid, 12, 90, 200));
+    ob_start(); imagepng($solid); $solidBin = ob_get_clean();
+    $hs = $PH::from_binary($solidBin);
+    check('无关图距离 > 阈值',
+        $PH::distance($h1, $hs) > LISUN_Online_Chat_Image_Embedding::PHASH_MAX_DISTANCE,
+        'd=' . $PH::distance($h1, $hs) . ' 阈值=' . LISUN_Online_Chat_Image_Embedding::PHASH_MAX_DISTANCE);
+
+    check('距离对称', $PH::distance($h1, $hs) === $PH::distance($hs, $h1));
+    check('坏输入返回 64', $PH::distance('', $h1) === 64);
+    check('长度不等返回 64', $PH::distance('abc', $h1) === 64);
+    check('无法解码返回 null', $PH::from_binary('not an image') === null);
+
+    // ── 级联：独占一图 → 认；共用一图 → 不认 ──
+    echo "\n[10] pHash 级联：独占才认。\n";
+    check('独占阈值常量 = 1', LISUN_Online_Chat_Image_Embedding::PHASH_MAX_GROUP === 1,
+        'PHASH_MAX_GROUP=' . LISUN_Online_Chat_Image_Embedding::PHASH_MAX_GROUP);
+
+    $probe = $PH::from_binary($bin);
+
+    // 独占：只有 GNGPL-BS1363 用这张图
+    $wpdb->phash_rows = [[
+        'product_code' => 'GNGPL-BS1363', 'product_name' => 'BS 1363 gauges',
+        'image_url' => 'https://web.lisungroup.com/x.jpg',
+        'image_description' => '', 'phash' => $probe, 'dhash' => $PH::dhash_from_binary($bin),
+    ]];
+    $m = LISUN_Online_Chat_Image_Embedding::match_by_phash($basePath);
+    check('独占图能认出型号', (($m[0]['code'] ?? '') === 'GNGPL-BS1363'), 'got=' . ($m[0]['code'] ?? '空'));
+
+    // 共用：三个不同产品挂同一张图（demo1 真实数据就是这样）
+    $wpdb->phash_rows = [];
+    foreach (['GNGPL-BS1363', 'GNGPL-UL498', 'GNGPL-SB1889C'] as $c) {
+        $wpdb->phash_rows[] = [
+            'product_code' => $c, 'product_name' => $c, 'image_url' => 'https://web.lisungroup.com/gngpl-3616.jpg',
+            'image_description' => '', 'phash' => $probe, 'dhash' => $PH::dhash_from_binary($bin),
+        ];
+    }
+    $m = LISUN_Online_Chat_Image_Embedding::match_by_phash($basePath);
+    check('共用图不认（交给图号/追问）', $m === [], 'got ' . count((array) $m) . ' matches');
+}
 
 echo "\n", str_repeat('-', 74), "\n";
 if ($fail > 0) {

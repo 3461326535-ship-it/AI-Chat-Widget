@@ -101,6 +101,7 @@ require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-embed.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-knowledge-base.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-sales-scripts.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-image-embedding.php';
+require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-image-phash.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-image-figure-match.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-text-embedding.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-product-embedding.php';

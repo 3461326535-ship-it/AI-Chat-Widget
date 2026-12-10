@@ -203,6 +203,9 @@ class LISUN_Online_Chat_Image_Embedding {
             image_description TEXT NOT NULL,
             embedding JSON DEFAULT NULL,
             image_hash VARCHAR(64) DEFAULT NULL,
+            phash CHAR(16) DEFAULT NULL,
+            dhash CHAR(16) DEFAULT NULL,
+            index_url VARCHAR(512) DEFAULT NULL,
             created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             INDEX idx_code (product_code),
@@ -227,6 +230,24 @@ class LISUN_Online_Chat_Image_Embedding {
         $indexes = $wpdb->get_results("SHOW INDEX FROM {$table} WHERE Key_name = 'idx_description'");
         if (empty($indexes)) {
             $wpdb->query("ALTER TABLE {$table} ADD FULLTEXT idx_description (image_description)");
+        }
+
+        // Migration: perceptual-hash columns (added 2026-12-10 when the image
+        // index was rebuilt for real — the old rows only carried md5(image_url)
+        // in image_hash, which cannot match anything).
+        foreach (['phash' => 'CHAR(16)', 'dhash' => 'CHAR(16)', 'index_url' => 'VARCHAR(512)'] as $name => $type) {
+            $exists = $wpdb->get_var($wpdb->prepare(
+                "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND COLUMN_NAME = %s",
+                $table, $name
+            ));
+            if (empty($exists)) {
+                $wpdb->query("ALTER TABLE {$table} ADD COLUMN {$name} {$type} DEFAULT NULL");
+            }
+        }
+        $hasIdx = $wpdb->get_results("SHOW INDEX FROM {$table} WHERE Key_name = 'idx_phash'");
+        if (empty($hasIdx)) {
+            $wpdb->query("ALTER TABLE {$table} ADD INDEX idx_phash (phash)");
         }
     }
 
@@ -642,6 +663,126 @@ class LISUN_Online_Chat_Image_Embedding {
        ══════════════════════════════════════════════════════════════ */
 
     /**
+     * Perceptual hashes for a catalogue image, cached per request and per URL.
+     *
+     * 387 distinct images back 607 product rows on demo1, so hashing per code
+     * would download the same file several times.
+     *
+     * @param string $image_url
+     * @return array ['phash'=>?string, 'dhash'=>?string]
+     */
+    public static function url_hashes($image_url) {
+        static $cache = [];
+        $key = (string) $image_url;
+        if (array_key_exists($key, $cache)) return $cache[$key];
+
+        if (!class_exists('LISUN_Online_Chat_Image_Phash')) {
+            $cache[$key] = ['phash' => null, 'dhash' => null];
+            return $cache[$key];
+        }
+
+        $binary = self::fetch_image_binary($key);
+        $cache[$key] = $binary === null
+            ? ['phash' => null, 'dhash' => null]
+            : LISUN_Online_Chat_Image_Phash::hashes_from_binary($binary);
+
+        return $cache[$key];
+    }
+
+    /**
+     * 把图片发布到本站 uploads 下，返回一个"外部 API 能抓到"的 URL。
+     *
+     * 为什么需要：目录里 552 行图片 URL 指向 web.lisungroup.com，那个域名已经
+     * 不解析了（DNS 查不到），但文件本身都在本站 uploads 磁盘上。多模态
+     * embedding 接口是拿 URL 自己去抓的，所以必须给它一个活得下来的地址。
+     *
+     * 幂等：同名文件已存在就直接复用。
+     *
+     * @param string $local_path 本地图片绝对路径
+     * @param string $code       产品型号（仅用于文件名可读性）
+     * @return string|null
+     */
+    public static function ensure_public_copy($local_path, $code = '') {
+        if (!is_file($local_path)) return null;
+
+        $upload = wp_upload_dir();
+        if (!empty($upload['error'])) return null;
+
+        $dir = trailingslashit($upload['basedir']) . 'lisun-image-index';
+        if (!is_dir($dir) && !wp_mkdir_p($dir)) return null;
+
+        $ext = strtolower(pathinfo($local_path, PATHINFO_EXTENSION));
+        if (!in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'gif'], true)) $ext = 'jpg';
+
+        $slug = preg_replace('/[^A-Za-z0-9_-]+/', '-', (string) $code);
+        $name = ($slug !== '' ? $slug : 'img') . '-' . substr(md5_file($local_path), 0, 10) . '.' . $ext;
+        $dest = $dir . '/' . $name;
+
+        if (!is_file($dest)) {
+            if (!@copy($local_path, $dest)) return null;
+        }
+
+        return trailingslashit($upload['baseurl']) . 'lisun-image-index/' . $name;
+    }
+
+    /**
+     * 取图片字节。
+     *
+     * 优先映射到本地 wp-content/uploads 下的真实文件：服务器 curl 自己的域名
+     * 会连不上（demo1 实测 HTTP 000），但文件就在磁盘上；直接读盘既稳又快。
+     * 映射不到才走 HTTP（外部图片）。
+     *
+     * @param string $image_url
+     * @return string|null
+     */
+    public static function fetch_image_binary($image_url) {
+        $image_url = (string) $image_url;
+        if ($image_url === '') return null;
+
+        if (is_file($image_url)) {
+            $c = @file_get_contents($image_url);
+            return $c === false ? null : $c;
+        }
+
+        $local = self::url_to_local_path($image_url);
+        if ($local !== null && is_file($local)) {
+            $c = @file_get_contents($local);
+            if ($c !== false) return $c;
+        }
+
+        $res = wp_remote_get($image_url, ['timeout' => 20]);
+        if (is_wp_error($res)) return null;
+        if ((int) wp_remote_retrieve_response_code($res) !== 200) return null;
+        $body = wp_remote_retrieve_body($res);
+        return ($body === '' || $body === null) ? null : $body;
+    }
+
+    /**
+     * 把 wp-content/uploads 下的 URL 映射成本地绝对路径。
+     *
+     * @param string $image_url
+     * @return string|null
+     */
+    public static function url_to_local_path($image_url) {
+        $path = parse_url((string) $image_url, PHP_URL_PATH);
+        if (!is_string($path) || $path === '') return null;
+
+        $marker = '/wp-content/uploads/';
+        $pos = strpos($path, $marker);
+        if ($pos === false) return null;
+
+        $relative = rawurldecode(substr($path, $pos + strlen($marker)));
+        if ($relative === '' || strpos($relative, '..') !== false) return null;
+
+        $base = defined('WP_CONTENT_DIR')
+            ? WP_CONTENT_DIR . '/uploads/'
+            : (defined('ABSPATH') ? ABSPATH . 'wp-content/uploads/' : null);
+        if ($base === null) return null;
+
+        return $base . $relative;
+    }
+
+    /**
      * Process a batch of product images.
      *
      * Primary: generates CLIP multimodal embedding vector for each image.
@@ -706,6 +847,10 @@ class LISUN_Online_Chat_Image_Embedding {
                 $bin = LISUN_Online_Chat_Vector_Codec::encode($vector);
             }
 
+            // Perceptual hashes: local GD, no API cost, and the only thing that
+            // reliably recognises "customer sent a copy/screenshot of our photo".
+            $hashes = self::url_hashes($img['image_url']);
+
             // Upsert
             if ($existing) {
                 $fields = [
@@ -714,9 +859,11 @@ class LISUN_Online_Chat_Image_Embedding {
                     'image_description' => $description ?? '',
                     'embedding'         => $embedding_json,
                     'image_hash'        => $hash,
+                    'phash'             => $hashes['phash'],
+                    'dhash'             => $hashes['dhash'],
                     'updated_at'        => current_time('mysql'),
                 ];
-                $fmts = ['%s', '%s', '%s', '%s', '%s', '%s'];
+                $fmts = ['%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s'];
                 if ($bin !== '') { $fields[LISUN_Online_Chat_Vector_Codec::BIN_COLUMN] = $bin; $fmts[] = '%s'; }
                 $wpdb->update($table, $fields, ['id' => $existing->id], $fmts, ['%d']);
             } else {
@@ -727,10 +874,12 @@ class LISUN_Online_Chat_Image_Embedding {
                     'image_description' => $description ?? '',
                     'embedding'         => $embedding_json,
                     'image_hash'        => $hash,
+                    'phash'             => $hashes['phash'],
+                    'dhash'             => $hashes['dhash'],
                     'created_at'        => current_time('mysql'),
                     'updated_at'        => current_time('mysql'),
                 ];
-                $fmts = ['%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s'];
+                $fmts = ['%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s'];
                 if ($bin !== '') { $fields[LISUN_Online_Chat_Vector_Codec::BIN_COLUMN] = $bin; $fmts[] = '%s'; }
                 $wpdb->insert($table, $fields, $fmts);
             }
@@ -1000,7 +1149,20 @@ class LISUN_Online_Chat_Image_Embedding {
      * @return array ['description' => string, 'matches' => array]
      */
     public static function match_user_image($user_image_url, $top_k = 3) {
-        // Step 1: Generate the multimodal embedding for the user's image.
+        // ── Stage 1: perceptual hash ──────────────────────────────────────
+        // "Did the customer send a copy of one of OUR photos?" covers the
+        // common case: screenshot, PDF paste, Watermarked/resized/transcoded
+        // copy. Local GD, no API, and far more precise than a visual embedding
+        // for this. Measured on demo1: a 50% resize and a JPEG q60 re-encode
+        // both stay at distance 0; an unrelated image sits around 32.
+        $by_hash = self::match_by_phash($user_image_url);
+        if (!empty($by_hash)) {
+            return ['description' => '', 'matches' => $by_hash, 'reason' => 'phash'];
+        }
+
+        // ── Stage 2: visual embedding ─────────────────────────────────────
+        // Different photo of the same product (customer's own shot, another
+        // angle) — pHash cannot help here.
         // Short timeout (10s) — if the API is slow or down, skip embedding
         // and let the chat proceed without image-matched context.
         $query_vector = self::get_image_embedding($user_image_url);
@@ -1019,6 +1181,107 @@ class LISUN_Online_Chat_Image_Embedding {
             'matches'     => $matches,
             'reason'      => empty($matches) ? 'no_match' : 'matched',
         ];
+    }
+
+    /** pHash 汉明距离上限（64 位里允许差这么多）。见 match_by_phash()。 */
+    const PHASH_MAX_DISTANCE = 14;
+
+    /**
+     * 同一张图最多允许对应多少个型号。
+     *
+     * 取 1 = 只有"这张图恰好只属于一个产品"才算识别成功。demo1 上 607 个型号
+     * 只对应 387 张图，也就是 220 个型号跟别人共用一张缩略图；其中一部分是
+     * 真错配（GNGPL-BS1363 / GNGPL-UL498 / GNGPL-SB1889C 三个完全不同的产品
+     * 共用 GNGPL-3616_AL 这一张），拿这种图去"识别"只会把错误放大。
+     * 共用图的型号交给图号指纹和追问去区分。
+     */
+    const PHASH_MAX_GROUP = 1;
+
+    /**
+     * 感知哈希匹配：客户发来的图是不是目录里某张图的副本。
+     *
+     * @param string $user_image_url
+     * @return array 匹配到的产品行（可能多个型号共用一张图）
+     */
+    public static function match_by_phash($user_image_url) {
+        global $wpdb;
+
+        if (!class_exists('LISUN_Online_Chat_Image_Phash')) return [];
+
+        $binary = self::fetch_image_binary($user_image_url);
+        if ($binary === null) {
+            error_log('[lisun online chat] pHash: cannot read user image');
+            return [];
+        }
+        $hashes = LISUN_Online_Chat_Image_Phash::hashes_from_binary($binary);
+        if (empty($hashes['phash'])) {
+            error_log('[lisun online chat] pHash: unsupported image format');
+            return [];
+        }
+
+        $table = self::get_table();
+        $rows  = $wpdb->get_results(
+            "SELECT product_code, product_name, image_url, image_description, phash, dhash
+             FROM {$table}
+             WHERE phash IS NOT NULL AND phash <> ''",
+            ARRAY_A
+        );
+        if (empty($rows)) return [];
+
+        $scored = [];
+        foreach ($rows as $r) {
+            $d = LISUN_Online_Chat_Image_Phash::distance($hashes['phash'], (string) $r['phash']);
+            if ($d > self::PHASH_MAX_DISTANCE) continue;
+            $d2 = LISUN_Online_Chat_Image_Phash::distance($hashes['dhash'], (string) $r['dhash']);
+            $scored[] = [
+                'code'        => (string) $r['product_code'],
+                'name'        => (string) $r['product_name'],
+                'image_url'   => (string) $r['image_url'],
+                'description' => (string) ($r['image_description'] ?? ''),
+                'phash_dist'  => $d,
+                'dhash_dist'  => $d2,
+            ];
+        }
+        if (empty($scored)) return [];
+
+        // 取得分最好的一档（允许 +2 的并列，通常是同一张图的不同尺寸变体）
+        usort($scored, function ($a, $b) {
+            if ($a['phash_dist'] !== $b['phash_dist']) return $a['phash_dist'] <=> $b['phash_dist'];
+            return $a['dhash_dist'] <=> $b['dhash_dist'];
+        });
+        $best = $scored[0]['phash_dist'];
+        $top  = array_values(array_filter($scored, function ($x) use ($best) {
+            return $x['phash_dist'] <= $best + 2;
+        }));
+
+        // 一张通用图挂着太多型号时不要硬认（那是"某张图被复用"，不是识别）
+        $codes = array_values(array_unique(array_column($top, 'code')));
+        if (count($codes) > self::PHASH_MAX_GROUP) {
+            error_log('[lisun online chat] pHash: image is shared by ' . count($codes)
+                . ' products (' . implode(',', array_slice($codes, 0, 5)) . ') — not used for identification');
+            return [];
+        }
+
+        $out = [];
+        $seen = [];
+        foreach ($top as $t) {
+            if (isset($seen[$t['code']])) continue;
+            $seen[$t['code']] = true;
+            // 距离越近分越高，14 → 0.5，0 → 1.0
+            $score = round(1.0 - ($t['phash_dist'] / (2 * self::PHASH_MAX_DISTANCE)), 3);
+            $out[] = [
+                'code'        => $t['code'],
+                'name'        => $t['name'],
+                'image_url'   => $t['image_url'],
+                'description' => $t['description'],
+                'score'       => $score,
+                'match_type'  => 'phash',
+                'phash_dist'  => $t['phash_dist'],
+            ];
+        }
+
+        // 补全产品资料，供提示词使用
+        return self::enrich_with_product_data($out);
     }
 
     /**
