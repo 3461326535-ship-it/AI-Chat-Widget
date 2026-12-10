@@ -917,15 +917,18 @@ class LISUN_Online_Chat_Image_Embedding {
 
         foreach ($batch as $img) {
             // Skip if already processed and image hasn't changed
+            $binary_col = self::has_binary_column();
             $existing = $wpdb->get_row($wpdb->prepare(
-                "SELECT id, image_hash FROM {$table} WHERE product_code = %s",
+                "SELECT id, image_hash, embedding" . ($binary_col ? ", embedding_bin" : "")
+                . " FROM {$table} WHERE product_code = %s",
                 $img['code']
             ));
 
             // Hash based on image URL — re-embed if URL changes
             $hash = md5($img['image_url']);
 
-            if ($existing && $existing->image_hash === $hash) {
+            if ($existing && $existing->image_hash === $hash
+                && ($existing->embedding !== null || ($binary_col && $existing->embedding_bin !== null))) {
                 // Already processed, touch updated_at
                 $wpdb->update($table,
                     ['updated_at' => current_time('mysql')],
@@ -941,7 +944,7 @@ class LISUN_Online_Chat_Image_Embedding {
             if (empty($vector)) {
                 $errors++;
                 error_log('[lisun online chat] Image embedding: failed to embed ' . $img['code']);
-                // Save failure marker hash to prevent infinite retry
+                // Keep image_hash NULL on failure so the next pass may retry.
                 $embedding_json = null;
                 $description = '[SKIPPED] Multimodal embedding API failed';
             } else {
@@ -955,7 +958,7 @@ class LISUN_Online_Chat_Image_Embedding {
 
             // Dual-write: keep legacy JSON for rollback, also store packed binary.
             $bin = '';
-            if (!empty($vector) && self::has_binary_column()) {
+            if (!empty($vector) && $binary_col) {
                 $bin = LISUN_Online_Chat_Vector_Codec::encode($vector);
             }
 
@@ -970,13 +973,17 @@ class LISUN_Online_Chat_Image_Embedding {
                     'image_url'         => $img['image_url'],
                     'image_description' => $description ?? '',
                     'embedding'         => $embedding_json,
-                    'image_hash'        => $hash,
+                    'image_hash'        => empty($vector) ? null : $hash,
                     'phash'             => $hashes['phash'],
                     'dhash'             => $hashes['dhash'],
                     'updated_at'        => current_time('mysql'),
                 ];
                 $fmts = ['%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s'];
-                if ($bin !== '') { $fields[LISUN_Online_Chat_Vector_Codec::BIN_COLUMN] = $bin; $fmts[] = '%s'; }
+                // An old binary vector must never survive a changed image URL or a failed re-embed.
+                if ($binary_col) {
+                    $fields[LISUN_Online_Chat_Vector_Codec::BIN_COLUMN] = $bin !== '' ? $bin : null;
+                    $fmts[] = '%s';
+                }
                 $wpdb->update($table, $fields, ['id' => $existing->id], $fmts, ['%d']);
             } else {
                 $fields = [
@@ -985,7 +992,7 @@ class LISUN_Online_Chat_Image_Embedding {
                     'image_url'         => $img['image_url'],
                     'image_description' => $description ?? '',
                     'embedding'         => $embedding_json,
-                    'image_hash'        => $hash,
+                    'image_hash'        => empty($vector) ? null : $hash,
                     'phash'             => $hashes['phash'],
                     'dhash'             => $hashes['dhash'],
                     'created_at'        => current_time('mysql'),
@@ -1069,9 +1076,8 @@ class LISUN_Online_Chat_Image_Embedding {
                 continue;
             }
             $score = self::cosine_similarity($query_vector, $stored_vector);
-            // Absolute floor, not a relative one: a photo of unrelated
-            // equipment must return nothing rather than the least-bad row.
-            if ($score < self::MIN_MATCH_SCORE) continue;
+            // Keep the runner-up even below the acceptance floor. A winner at
+            // 0.61 versus a runner-up at 0.59 is ambiguous, not a unique match.
             $scored[] = [
                 'code'        => $row['product_code'],
                 'name'        => $row['product_name'],
@@ -1087,29 +1093,26 @@ class LISUN_Online_Chat_Image_Embedding {
             return $b['score'] <=> $a['score'];
         });
 
-        // Keep the real cosine. Normalising against the best result here made
-        // every winner look like a 1.000 match regardless of quality.
-        $results = array_slice($scored, 0, $top_k);
-
-        // A photo that two different products share cannot identify either of
-        // them — LS5562A and LS5560 are literally the same file on demo1 — so
-        // require the winner to lead the runner-up instead of picking by a coin
-        // flip. Measured 2026-12-10: unrelated catalogue photos score 0.26-0.38.
-        if (count($results) > 1) {
-            $lead = $results[0]['score'] - $results[1]['score'];
+        // Score and margin are checked across ALL rows before top_k slicing.
+        // This prevents both the 0.61-vs-0.59 boundary bug and top_k=1 bypass.
+        if (empty($scored) || $scored[0]['score'] < self::MIN_MATCH_SCORE) return [];
+        if (count($scored) > 1) {
+            $lead = $scored[0]['score'] - $scored[1]['score'];
             if ($lead < self::MIN_SCORE_MARGIN) {
                 error_log(sprintf(
                     '[lisun online chat] Image embedding: ambiguous match (%s %.3f vs %s %.3f, lead %.3f) — not used',
-                    $results[0]['code'], $results[0]['score'], $results[1]['code'], $results[1]['score'], $lead
+                    $scored[0]['code'], $scored[0]['score'], $scored[1]['code'], $scored[1]['score'], $lead
                 ));
                 return [];
             }
         }
 
-        // Enrich with products.json data
-        $results = self::enrich_with_product_data($results);
-
-        return $results;
+        // Only report accepted candidates; never imply a below-floor row matched.
+        $accepted = array_values(array_filter($scored, function ($row) {
+            return $row['score'] >= self::MIN_MATCH_SCORE;
+        }));
+        $results = array_slice($accepted, 0, max(0, (int) $top_k));
+        return self::enrich_with_product_data($results);
     }
 
     /**
@@ -1298,6 +1301,12 @@ class LISUN_Online_Chat_Image_Embedding {
     /** pHash 汉明距离上限（64 位里允许差这么多）。见 match_by_phash()。 */
     const PHASH_MAX_DISTANCE = 14;
 
+    /** Two independent perceptual fingerprints must corroborate a proposed match. */
+    const DHASH_MAX_DISTANCE = 10;
+
+    /** Reject a close alternative model even if it falls outside the best+2 tier. */
+    const PHASH_MIN_MARGIN = 5;
+
     /**
      * 同一张图最多允许对应多少个型号。
      *
@@ -1345,6 +1354,7 @@ class LISUN_Online_Chat_Image_Embedding {
             $d = LISUN_Online_Chat_Image_Phash::distance($hashes['phash'], (string) $r['phash']);
             if ($d > self::PHASH_MAX_DISTANCE) continue;
             $d2 = LISUN_Online_Chat_Image_Phash::distance($hashes['dhash'], (string) $r['dhash']);
+            if ($d2 > self::DHASH_MAX_DISTANCE) continue;
             $scored[] = [
                 'code'        => (string) $r['product_code'],
                 'name'        => (string) $r['product_name'],
@@ -1356,23 +1366,26 @@ class LISUN_Online_Chat_Image_Embedding {
         }
         if (empty($scored)) return [];
 
-        // 取得分最好的一档（允许 +2 的并列，通常是同一张图的不同尺寸变体）
         usort($scored, function ($a, $b) {
             if ($a['phash_dist'] !== $b['phash_dist']) return $a['phash_dist'] <=> $b['phash_dist'];
             return $a['dhash_dist'] <=> $b['dhash_dist'];
         });
         $best = $scored[0]['phash_dist'];
-        $top  = array_values(array_filter($scored, function ($x) use ($best) {
-            return $x['phash_dist'] <= $best + 2;
+        $winner = $scored[0]['code'];
+        // A different code at best+3 (or +4) is still plausible; do not
+        // declare a unique model because the old best+2 filter hid it.
+        $near = array_values(array_filter($scored, function ($candidate) use ($best) {
+            return $candidate['phash_dist'] - $best < self::PHASH_MIN_MARGIN;
         }));
-
-        // 一张通用图挂着太多型号时不要硬认（那是"某张图被复用"，不是识别）
-        $codes = array_values(array_unique(array_column($top, 'code')));
+        $codes = array_values(array_unique(array_column($near, 'code')));
         if (count($codes) > self::PHASH_MAX_GROUP) {
-            error_log('[lisun online chat] pHash: image is shared by ' . count($codes)
-                . ' products (' . implode(',', array_slice($codes, 0, 5)) . ') — not used for identification');
+            error_log('[lisun online chat] pHash: competing models near ' . $winner
+                . ' (' . implode(',', array_slice($codes, 0, 5)) . ') — not used');
             return [];
         }
+        $top = array_values(array_filter($near, function ($x) use ($winner) {
+            return $x['code'] === $winner;
+        }));
 
         $out = [];
         $seen = [];

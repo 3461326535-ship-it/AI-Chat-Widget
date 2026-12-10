@@ -139,6 +139,20 @@ check('下限被夹到 [0,1]', LISUN_Online_Chat_Image_Embedding::clamp_score(-2
 echo "\n[5] 命中阈值\n";
 check('绝对阈值 ≥ 0.5', LISUN_Online_Chat_Image_Embedding::MIN_MATCH_SCORE >= 0.5,
     'MIN_MATCH_SCORE=' . LISUN_Online_Chat_Image_Embedding::MIN_MATCH_SCORE);
+// 第二名不能因为在 0.60 以下而消失；top_k=1 也不能绕过分差。
+$wpdb->rows_with_vectors = [
+    ['product_code' => 'NEAR-1', 'product_name' => 'Near A', 'image_url' => '',
+     'image_description' => '', 'embedding_bin' => null,
+     'embedding' => json_encode([0.61, sqrt(1 - 0.61 * 0.61)])],
+    ['product_code' => 'NEAR-2', 'product_name' => 'Near B', 'image_url' => '',
+     'image_description' => '', 'embedding_bin' => null,
+     'embedding' => json_encode([0.59, sqrt(1 - 0.59 * 0.59)])],
+];
+check('0.61 vs 0.59 不足分差不认',
+    LISUN_Online_Chat_Image_Embedding::search_by_embedding([1.0, 0.0], 3) === []);
+check('top_k=1 仍检查第二名',
+    LISUN_Online_Chat_Image_Embedding::search_by_embedding([1.0, 0.0], 1) === []);
+$wpdb->rows_with_vectors = [];
 
 // ── 6. 引擎不把占位句当检索问题 ──
 echo "\n[6] 图片占位句不得进入检索\n";
@@ -289,6 +303,28 @@ if (!function_exists('imagecreatefromstring')) {
     }
     $m = LISUN_Online_Chat_Image_Embedding::match_by_phash($basePath);
     check('共用图不认（交给图号/追问）', $m === [], 'got ' . count((array) $m) . ' matches');
+
+    // dHash 必须实际否决：仅 pHash 相同而梯度截然相反不算一张图。
+    $wpdb->phash_rows = [[
+        'product_code' => 'WRONG-1', 'product_name' => 'wrong', 'image_url' => 'https://example.com/wrong.jpg',
+        'image_description' => '', 'phash' => $probe,
+        'dhash' => bin2hex(hex2bin($PH::dhash_from_binary($bin)) ^ hex2bin('ffffffffffffffff')),
+    ]];
+    check('pHash 相同而 dHash 差 64 必须放弃',
+        LISUN_Online_Chat_Image_Embedding::match_by_phash($basePath) === []);
+
+    // 旧版只看 best+2，会把距离 best+4 的另一型号藏起来并误报。
+    $wpdb->phash_rows = [[
+        'product_code' => 'A-1', 'product_name' => 'A', 'image_url' => 'https://example.com/a.jpg',
+        'image_description' => '', 'phash' => $probe, 'dhash' => $PH::dhash_from_binary($bin),
+    ], [
+        'product_code' => 'B-2', 'product_name' => 'B', 'image_url' => 'https://example.com/b.jpg',
+        'image_description' => '',
+        'phash' => bin2hex(hex2bin($probe) ^ hex2bin('000000000000000f')),
+        'dhash' => $PH::dhash_from_binary($bin),
+    ]];
+    check('第二型号距最优 4 仍视为歧义',
+        LISUN_Online_Chat_Image_Embedding::match_by_phash($basePath) === []);
 }
 
 echo "\n", str_repeat('-', 74), "\n";

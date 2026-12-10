@@ -64,7 +64,8 @@ if (empty($groups)) { fwrite(STDERR, "no rows in {$table}\n"); exit(1); }
 
 $todo = [];
 foreach ($groups as $g) {
-    if (!$opts['retry'] && (int) $g['with_phash'] > 0 && (int) $g['with_vec'] > 0) continue;
+    if (!$opts['retry'] && (int) $g['with_phash'] === (int) $g['codes']
+        && (int) $g['with_vec'] === (int) $g['codes']) continue;
     $todo[] = $g;
 }
 if ($opts['limit'] > 0) $todo = array_slice($todo, 0, $opts['limit']);
