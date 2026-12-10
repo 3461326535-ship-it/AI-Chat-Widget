@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/class-mail-text.php';
 /**
  * RAG (Retrieval-Augmented Generation) Engine
  *
@@ -35,6 +36,18 @@ class LISUN_Online_Chat_RAG {
         if ($top_k <= 0) {
             $top_k = (int) get_option('lisun_online_search_top_k', 5);
         }
+
+        // 客户会把整封邮件（含引用历史、签名，甚至我方上一封的营销模板）粘进聊天框。
+        // 那些模板文本和 cases_single 案例块高度相似，会在同一 tier 里把产品行挤掉
+        // （实测：EMI-9KB 整封查询命中 cases_single，切分后稳居第 1）。所以检索前先
+        // 只留客户本轮写的内容。切分后过短（纯客套/链接）则退回原查询，避免误伤。
+        if (class_exists('LISUN_Online_Chat_Mail_Text') && mb_strlen($query) > 400) {
+            $latest = LISUN_Online_Chat_Mail_Text::latest_content($query);
+            if ($latest !== '' && mb_strlen($latest) >= 12) {
+                $query = $latest;
+            }
+        }
+
         $results = [];
 
         // Skip knowledge base queries if table doesn't exist yet

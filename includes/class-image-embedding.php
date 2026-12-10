@@ -27,6 +27,58 @@ class LISUN_Online_Chat_Image_Embedding {
     const EMBEDDING_DIMENSIONS = 1024;
 
     /**
+     * Minimum cosine similarity for an image embedding match to be reported as
+     * a match at all. Below this the two vectors are not related enough to say
+     * "this photo is that product". Absolute, never normalised against the best
+     * result in the batch — see enrich_and_format().
+     */
+    const MIN_MATCH_SCORE = 0.60;
+
+    /**
+     * How far the best image match must lead the runner-up before it is treated
+     * as an identification. Products that share one catalogue photo (LS5562A and
+     * LS5560 do on demo1) must not be resolved by a coin flip.
+     */
+    const MIN_SCORE_MARGIN = 0.05;
+
+    /**
+     * MySQL FULLTEXT relevance is not a 0..1 cosine; this is the floor for the
+     * text-only fallback path (used when a real description is supplied).
+     */
+    const MIN_FULLTEXT_SCORE = 0.15;
+
+    /**
+     * Clamp a raw similarity into [0, 1].
+     *
+     * @param mixed $score
+     * @return float
+     */
+    public static function clamp_score($score) {
+        $score = (float) $score;
+        if ($score < 0.0) return 0.0;
+        if ($score > 1.0) return 1.0;
+        return $score;
+    }
+
+    /**
+     * A description is only usable if it carries real text.
+     *
+     * Ingest used to write "[SKIPPED] Multimodal embedding API failed" into
+     * image_description for every product when the embedding call failed, so
+     * "non-empty" is not the same as "usable".
+     *
+     * @param mixed $description
+     * @return bool
+     */
+    public static function has_usable_description($description) {
+        if (!is_string($description)) return false;
+        $description = trim($description);
+        if ($description === '') return false;
+        if (stripos($description, '[SKIPPED]') === 0) return false;
+        return true;
+    }
+
+    /**
      * Initialize hooks.
      */
     public static function init() {
@@ -734,8 +786,18 @@ class LISUN_Online_Chat_Image_Embedding {
         );
 
         if (empty($rows)) {
-            // Fallback: use FULLTEXT on text descriptions if no vectors exist yet
-            return self::search_by_description('', $top_k);
+            // NO FALLBACK. An empty vector table means image matching is not
+            // available yet, and the only thing left in this table is the
+            // ingest-time placeholder text ("[SKIPPED] ..."), which matches
+            // nothing meaningful. The old fallback here returned the most
+            // recently updated rows, the caller normalised that constant score
+            // to 1.000 and the engine told the model those products "matched
+            // the uploaded image ... use as primary reference". In production
+            // (2026-12-10) that made every uploaded photo "match" the same
+            // three unrelated products, and the bot answered a BS 1363 gauge
+            // photo with GNGPL-SB1889C (UL 498 Figure 100.1 test blades).
+            error_log('[lisun online chat] Image embedding: no vectors stored — image matching unavailable');
+            return [];
         }
 
         // Compute cosine similarity for every row
@@ -746,13 +808,16 @@ class LISUN_Online_Chat_Image_Embedding {
                 continue;
             }
             $score = self::cosine_similarity($query_vector, $stored_vector);
-            if ($score < 0.15) continue; // minimum threshold
+            // Absolute floor, not a relative one: a photo of unrelated
+            // equipment must return nothing rather than the least-bad row.
+            if ($score < self::MIN_MATCH_SCORE) continue;
             $scored[] = [
                 'code'        => $row['product_code'],
                 'name'        => $row['product_name'],
                 'image_url'   => $row['image_url'],
                 'description' => $row['image_description'] ?? '',
                 'score'       => $score,
+                'match_type'  => 'image',
             ];
         }
 
@@ -761,15 +826,23 @@ class LISUN_Online_Chat_Image_Embedding {
             return $b['score'] <=> $a['score'];
         });
 
+        // Keep the real cosine. Normalising against the best result here made
+        // every winner look like a 1.000 match regardless of quality.
         $results = array_slice($scored, 0, $top_k);
 
-        // Normalize scores to [0, 1] against max
-        if (!empty($results)) {
-            $max_score = $results[0]['score'];
-            foreach ($results as &$r) {
-                $r['score'] = $max_score > 0 ? round($r['score'] / $max_score, 3) : 0.5;
+        // A photo that two different products share cannot identify either of
+        // them — LS5562A and LS5560 are literally the same file on demo1 — so
+        // require the winner to lead the runner-up instead of picking by a coin
+        // flip. Measured 2026-12-10: unrelated catalogue photos score 0.26-0.38.
+        if (count($results) > 1) {
+            $lead = $results[0]['score'] - $results[1]['score'];
+            if ($lead < self::MIN_SCORE_MARGIN) {
+                error_log(sprintf(
+                    '[lisun online chat] Image embedding: ambiguous match (%s %.3f vs %s %.3f, lead %.3f) — not used',
+                    $results[0]['code'], $results[0]['score'], $results[1]['code'], $results[1]['score'], $lead
+                ));
+                return [];
             }
-            unset($r);
         }
 
         // Enrich with products.json data
@@ -792,24 +865,10 @@ class LISUN_Online_Chat_Image_Embedding {
         $count = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$table}");
         if ($count === 0) return [];
 
-        // If no description provided, just return latest products
-        if (empty($description)) {
-            $rows = $wpdb->get_results(
-                $wpdb->prepare(
-                    "SELECT product_code, product_name, image_url, image_description
-                     FROM {$table}
-                     ORDER BY updated_at DESC
-                     LIMIT %d",
-                    $top_k
-                ),
-                ARRAY_A
-            );
-            if (is_array($rows)) {
-                foreach ($rows as &$row) {
-                    $row['relevance'] = 0.5;
-                }
-                return self::enrich_and_format($rows);
-            }
+        // No description = nothing to match on. Returning the most recently
+        // updated rows here is what produced the fake "image match" in
+        // production; an empty list is the honest answer.
+        if (!self::has_usable_description($description)) {
             return [];
         }
 
@@ -856,24 +915,21 @@ class LISUN_Online_Chat_Image_Embedding {
         }
         $enriched = self::enrich_with_product_data($enriched);
 
-        // Normalize scores and preserve enriched fields
+        // Keep the ABSOLUTE score. Dividing every result by the best result in
+        // the batch turns the winner into 1.000 no matter how bad the match is,
+        // so the caller cannot tell a real match from noise. Callers apply
+        // MIN_MATCH_SCORE to the number they get back.
         $results = [];
-        $max_score = 0;
         foreach ($enriched as $r) {
-            $score = (float) ($r['score'] ?? 0.5);
-            if ($score > $max_score) $max_score = $score;
-        }
-        foreach ($enriched as $r) {
-            $score = $max_score > 0
-                ? round((float) ($r['score'] ?? 0.5) / $max_score, 3)
-                : 0.5;
-            if ($score < 0.15) continue;
+            $score = self::clamp_score($r['score'] ?? 0.0);
+            if ($score < self::MIN_FULLTEXT_SCORE) continue;
             $results[] = [
                 'code'          => $r['code'] ?? $r['product_code'] ?? '',
                 'name'          => $r['name'] ?? $r['product_name'] ?? '',
                 'image_url'     => $r['image_url'] ?? '',
                 'description'   => $r['description'] ?? '',
                 'score'         => $score,
+                'match_type'    => 'text',
                 'nameEn'        => $r['nameEn'] ?? $r['name'] ?? '',
                 'nameCn'        => $r['nameCn'] ?? '',
                 'categoryName'  => $r['categoryName'] ?? '',
@@ -944,21 +1000,24 @@ class LISUN_Online_Chat_Image_Embedding {
      * @return array ['description' => string, 'matches' => array]
      */
     public static function match_user_image($user_image_url, $top_k = 3) {
-        // Step 1: Generate CLIP multimodal embedding for the user's image
+        // Step 1: Generate the multimodal embedding for the user's image.
         // Short timeout (10s) — if the API is slow or down, skip embedding
         // and let the chat proceed without image-matched context.
         $query_vector = self::get_image_embedding($user_image_url);
         if (empty($query_vector)) {
             error_log('[lisun online chat] Image embedding: failed to embed user image — skipping image match');
-            return [];
+            return ['description' => '', 'matches' => [], 'reason' => 'query_embed_failed'];
         }
 
         // Step 2: Search by cosine similarity over stored product vectors
         $matches = self::search_by_embedding($query_vector, $top_k);
 
+        // The caller must be able to tell "nothing matched" apart from
+        // "matching is not built yet"; both are empty lists otherwise.
         return [
             'description' => '',
             'matches'     => $matches,
+            'reason'      => empty($matches) ? 'no_match' : 'matched',
         ];
     }
 
@@ -1007,18 +1066,61 @@ class LISUN_Online_Chat_Image_Embedding {
      * @return array
      */
     public static function get_stats() {
+        $counts = self::count_stored();
+        return self::build_stats(count(self::collect_product_images()), $counts);
+    }
+
+    /**
+     * Row/vector counters straight from the table (no WordPress calls).
+     *
+     * "Processed" means there is a vector we can actually compare against.
+     * Counting rows instead of vectors reported 607/607 (100%) on demo1 on
+     * 2026-12-10 while every row held the ingest-time placeholder
+     * "[SKIPPED] Multimodal embedding API failed" and no vector at all —
+     * which is how a completely non-functional image search looked healthy.
+     *
+     * @return array {rows, processed, skipped_rows, last_updated}
+     */
+    public static function count_stored() {
         global $wpdb;
         $table = self::get_table();
 
-        $total_products = count(self::collect_product_images());
-        $processed = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$table}");
+        $vec_where = self::has_binary_column()
+            ? "(embedding IS NOT NULL OR embedding_bin IS NOT NULL)"
+            : "embedding IS NOT NULL";
 
         return [
-            'total_products'     => $total_products,
-            'processed'          => $processed,
-            'remaining'          => max(0, $total_products - $processed),
-            'percent'            => $total_products > 0 ? round($processed / $total_products * 100, 1) : 0,
-            'last_updated'       => $wpdb->get_var("SELECT MAX(updated_at) FROM {$table}"),
+            'rows'         => (int) $wpdb->get_var("SELECT COUNT(*) FROM {$table}"),
+            'processed'    => (int) $wpdb->get_var("SELECT COUNT(*) FROM {$table} WHERE {$vec_where}"),
+            'skipped_rows' => (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$table} WHERE image_description LIKE %s",
+                '[SKIPPED]%'
+            )),
+            'last_updated' => $wpdb->get_var("SELECT MAX(updated_at) FROM {$table}"),
+        ];
+    }
+
+    /**
+     * Compose the admin stats payload from a product total and stored counts.
+     *
+     * Kept pure so the 607/607-while-zero-vectors regression stays testable.
+     *
+     * @param int   $total_products
+     * @param array $counts  Output of count_stored()
+     * @return array
+     */
+    public static function build_stats($total_products, array $counts) {
+        $total_products = (int) $total_products;
+        $processed      = (int) ($counts['processed'] ?? 0);
+
+        return [
+            'total_products' => $total_products,
+            'processed'      => $processed,
+            'rows'           => (int) ($counts['rows'] ?? 0),
+            'skipped_rows'   => (int) ($counts['skipped_rows'] ?? 0),
+            'remaining'      => max(0, $total_products - $processed),
+            'percent'        => $total_products > 0 ? round($processed / $total_products * 100, 1) : 0,
+            'last_updated'   => $counts['last_updated'] ?? null,
         ];
     }
 

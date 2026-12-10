@@ -72,7 +72,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('LISUN_ONLINE_CHAT_VERSION', '1.3.8.15');
+define('LISUN_ONLINE_CHAT_VERSION', '1.3.8.17');
 define('LISUN_ONLINE_CHAT_DIR', plugin_dir_path(__FILE__));
 define('LISUN_ONLINE_CHAT_URL', plugin_dir_url(__FILE__));
 define('LISUN_ONLINE_CHAT_COOKIE', 'lisun_sid');
@@ -101,6 +101,7 @@ require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-embed.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-knowledge-base.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-sales-scripts.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-image-embedding.php';
+require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-image-figure-match.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-text-embedding.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-product-embedding.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-document-parser.php';

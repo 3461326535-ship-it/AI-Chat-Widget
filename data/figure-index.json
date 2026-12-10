@@ -1,0 +1,1828 @@
+{
+    "generated_from": "data/products.json",
+    "generated_at": "2026-12-10T01:41:43+00:00",
+    "product_count": 241,
+    "index": {
+        "AB-CLP": {
+            "figures": [
+                8,
+                9
+            ],
+            "name": "CISPR 16-1-3 Absorbing Clamp",
+            "category": "EMI and EMC Test System"
+        },
+        "BCL-1": {
+            "figures": [
+                25,
+                26,
+                16
+            ],
+            "name": "Max & Min Pull-out Force and Lateral Strain Resistance Test Apparatus",
+            "category": "Electrical Safety Tester"
+        },
+        "DFX-20": {
+            "figures": [
+                "12A"
+            ],
+            "name": "IEC 60669-1 Clause 19.1 and 19.2 Externally Ballasted Fluorescent Lamp Test Load Cabinet",
+            "category": "Plug and Switch Testing"
+        },
+        "DWC-1": {
+            "figures": [
+                30,
+                42,
+                27,
+                21,
+                2
+            ],
+            "name": "IEC 60884-1 Clause 24.5 Figure 30, IEC 61386-1, IEC 60811-506 Low-Temperature Impact Test Device",
+            "category": "Other Instruments"
+        },
+        "GNGPL-235C103A": {
+            "figures": [
+                "103A",
+                101
+            ],
+            "name": "CEI 23-50 V4 Figure 103a Gauge",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-235C103B": {
+            "figures": [
+                "103B"
+            ],
+            "name": "CEI 23-50 V4 Figure 103b Gauge",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-235C104A": {
+            "figures": [
+                "104A"
+            ],
+            "name": "CEI 23-50 V4 Figure 104a Gauge",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-235C104B": {
+            "figures": [
+                "104B"
+            ],
+            "name": "CEI 23-50 V4 Figure 104b Gauge",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-235C13B": {
+            "figures": [
+                "13B"
+            ],
+            "name": "CEI 23-50 V4 Figure 13b Gauge",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-3131": {
+            "figures": [
+                3
+            ],
+            "name": "Gauges for Depth of Contact Tests of AS/NZS 3112 Figure 3.1",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-3131A": {
+            "figures": [
+                3
+            ],
+            "name": "Gauge for Depth of No-Contact Test of AS/NZS 3112 Figure 3.1",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "GNGPL-3136": {
+            "figures": [
+                3
+            ],
+            "name": "Device for Checking The Resistance to Lateral Strain (Three-Pin Gauge) with AS/NZS 3112 Figure 3.6",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-3137": {
+            "figures": [
+                3
+            ],
+            "name": "Device for Checking The Resistance to Lateral Strain (Two-Pin Gauge) According to AS/NZS 3112 Figure 3.7",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-31F1": {
+            "figures": [
+                2
+            ],
+            "name": "Gauge for Flat and Round Pin Plugs of AS/NZS 3112 Figure F1",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-3601": {
+            "figures": [
+                1
+            ],
+            "name": "BS 1363-2 Figure 1 Test Pin",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "GNGPL-3602": {
+            "figures": [
+                2
+            ],
+            "name": "BS 1363 Figure 2 Apparatus for Mechanical Strength Test on Resilient Covers",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-3605": {
+            "figures": [
+                5
+            ],
+            "name": "Gauge for Adaptor Pins According to BS 1363-3 Figure 5",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-3607": {
+            "figures": [
+                7
+            ],
+            "name": "Mounting Plate of BS1363-1 Figure 7",
+            "category": "Integrating Sphere System"
+        },
+        "GNGPL-3608": {
+            "figures": [
+                8
+            ],
+            "name": "Plug Pins of BS1363-1 Figure 8",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "GNGPL-3610": {
+            "figures": [
+                10
+            ],
+            "name": "BS 1363-1 Figure 10 Test Apparatus for Pressure Test at High Temperatures",
+            "category": "Environmental Test Chamber"
+        },
+        "GNGPL-3610-2PA": {
+            "figures": [
+                41
+            ],
+            "name": "IEC 60884-1 Clause 30.1 Figure 41 | IEC 60811-3-1 Clause 8 | High Temperature Pressure Test Device",
+            "category": "Other Instruments"
+        },
+        "GNGPL-3611": {
+            "figures": [
+                11
+            ],
+            "name": "Go Gauges for Socket-Outlet According to BS1363-1 Figure 11",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-3612": {
+            "figures": [
+                12
+            ],
+            "name": "BS 1363-2 Figure 12 Contact Test Gauge",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-3613": {
+            "figures": [
+                13
+            ],
+            "name": "BS 1363-2 Figure 13 Test Apparatus and Circuit for Use with Contact and Non-contact Gauges",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-3614": {
+            "figures": [
+                14
+            ],
+            "name": "Non-contact Test Gauge of BS 1363-2 Figure 14",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-3615": {
+            "figures": [
+                15
+            ],
+            "name": "Turning Moment Gauge Required by BS 1363-2 Figure 15",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-3616": {
+            "figures": [
+                16
+            ],
+            "name": "BS1363-2 Figure 16 Withdrawal Pull Gauges for Effectiveness of Contact",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-3617": {
+            "figures": [
+                "17A",
+                "17B"
+            ],
+            "name": "BS1363-1 Figure 17a Test Cabinet and BS1363-1 17b Dummy Front Plate for Temperature Rise",
+            "category": "Other Instruments"
+        },
+        "GNGPL-3619": {
+            "figures": [
+                "19A",
+                "19B"
+            ],
+            "name": "Solid Link for Test on Fuse Clips According to BS1363-1 Figure 19A&B",
+            "category": "Accessories & Fixtures"
+        },
+        "GNGPL-3623": {
+            "figures": [
+                23
+            ],
+            "name": "Apparatus for Pressure Test Designed According to BS1363-2 Figure 23",
+            "category": "Integrating Sphere System"
+        },
+        "GNGPL-3628": {
+            "figures": [
+                28
+            ],
+            "name": "Calibrated Link  (Continued) Required by BS1363-1 Figure 28",
+            "category": "LED Test Instrument"
+        },
+        "GNGPL-3629": {
+            "figures": [
+                29
+            ],
+            "name": "BS1363-2 Figure 29 Calibration Jig for Calibrated Link",
+            "category": "Integrating Sphere System"
+        },
+        "GNGPL-3630": {
+            "figures": [
+                30,
+                "4A"
+            ],
+            "name": "Test Plug for Temperature Rise Designed According to BS1363-2 Figure 30",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "GNGPL-3632": {
+            "figures": [
+                32
+            ],
+            "name": "BS 1363-1 Figure 32 Test Apparatus for Tests on Plug Pins",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "GNGPL-3633": {
+            "figures": [
+                33
+            ],
+            "name": "BS1363-1 Figure 33 Apparatus for Torsion Test on Pins",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "GNGPL-3634": {
+            "figures": [
+                34
+            ],
+            "name": "Test Plug According to BS 1363-3 Figure 34",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "GNGPL-3635": {
+            "figures": [
+                35
+            ],
+            "name": "BS 1363-3 Figure 35 Simulated Plug and Cable Devices",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "GNGPL-5402A": {
+            "figures": [
+                2
+            ],
+            "name": "BS 546 Figure 2 5A Withdrawal-pull Gauges for Effectiveness of Contact Dia. 0.199 in. 8 oz",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-5402B": {
+            "figures": [
+                2
+            ],
+            "name": "5A Withdrawal-Pull Gauge for Effectiveness of Contact Dia. 0.277 in. 8 oz for BS 546 Figure 2",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-5403": {
+            "figures": [
+                3
+            ],
+            "name": "BS 546 Figure 3 Go Gauge for Plug",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-5405": {
+            "figures": [
+                5
+            ],
+            "name": "Minimum Go Gauge for Socket-Outlet of BS 546 Figure 5",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-5751": {
+            "figures": [
+                1
+            ],
+            "name": "Go Gauges and Not Go Gauges for Pin Diameter According to EN 50075 Figure 1",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-5752": {
+            "figures": [
+                2
+            ],
+            "name": "Gauge for Interchangeability of EN 50075 Figure 2",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-57C20": {
+            "figures": [
+                20
+            ],
+            "name": "CEE7 Fig. 20 Gauges C20 Device for Non-solid Pins",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-57C22": {
+            "figures": [
+                22
+            ],
+            "name": "CEE7 Fig. 22 Gauges C22 Splash Apparatus",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-57C26": {
+            "figures": [
+                26
+            ],
+            "name": "Gauges C26 Apparatus for Checking the Withdrawal Force According to CEE 7 Fig. 26",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-57C27": {
+            "figures": [
+                27
+            ],
+            "name": "CEE 7 Fig. 27 Gauges C27 Apparatus for Testing the Cord Anchorage",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-63132": {
+            "figures": [
+                32
+            ],
+            "name": "NF C 61-314 Figure 32 Calibre (épaisseur approximative 2 mm) pour la vérification du contour des capots ou plaques de recouvrement",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-90601": {
+            "figures": [
+                1
+            ],
+            "name": "Gauge for Outlets 16A 250V A.C. of IEC 60906-1 Figure 1",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-90602": {
+            "figures": [
+                2
+            ],
+            "name": "IEC 60906-1 Figure 2 Gauge for Outlets 16A 250V A.C.",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-90603": {
+            "figures": [
+                3
+            ],
+            "name": "IEC 60906-1 Figure 3 Gauge for Outlets 16A 250V A.C.",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-90604": {
+            "figures": [
+                4
+            ],
+            "name": "IEC 60906-1 Figure 4 Gauge for Outlets 16A 250V A.C.",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-90605": {
+            "figures": [
+                "5A",
+                "5B"
+            ],
+            "name": "Gauge for Outlets 16A 250V A.C. According to IEC 60906-1 Figure 5A/5B",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-90606": {
+            "figures": [
+                6
+            ],
+            "name": "IEC 60906-1 Figure 6 Plug and Socket Gauge for Checking the Minimum Withdrawal Force",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-98101": {
+            "figures": [
+                10
+            ],
+            "name": "Probe PA190 According to UL 498 Figure 10.1",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-98981": {
+            "figures": [
+                98
+            ],
+            "name": "UL 498 Figure 98.1 SB1889 Improper Insertion Test Blades",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-ASNZS": {
+            "figures": [
+                3
+            ],
+            "name": "AS/NZS 3112 Australia and New Zealand Standard  Plugs and Socket-Outlets Gauges",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-BS1363": {
+            "figures": [
+                1,
+                2,
+                3,
+                "4B",
+                5,
+                7,
+                8,
+                10,
+                11,
+                12,
+                14,
+                15,
+                16,
+                "17A",
+                19,
+                23,
+                28,
+                29,
+                30,
+                32,
+                33,
+                34,
+                35
+            ],
+            "name": "Plugs Socket Outlets Gauges According to the British Standard BS 1363",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-CEI23": {
+            "figures": [
+                "13A",
+                "13B",
+                "14A",
+                "14B",
+                "103A",
+                "103B",
+                "104A",
+                "104B"
+            ],
+            "name": "CEI 23-50 Gauges for Italy Standard Plug and Socket Outlets",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-I19": {
+            "figures": [
+                9
+            ],
+            "name": "Test Plug for Mechanical Tests on Antenna Coaxial Sockets According to IEC60065 Figure 9",
+            "category": "EMC RF Amplifier"
+        },
+        "GNGPL-S3336": {
+            "figures": [
+                174
+            ],
+            "name": "S3336 Fixture for Assembly Security Test Gauge According to Figure 174.2 of UL 498",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-S3633": {
+            "figures": [
+                129
+            ],
+            "name": "UL 498 Figure 129.2 S3633 14 AWG Test Pin",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "GNGPL-S3635A": {
+            "figures": [
+                111
+            ],
+            "name": "UL498 Figure 111.2 S3635A Test Blade",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-S3638": {
+            "figures": [
+                124
+            ],
+            "name": "S3638 Bridge Gauge for UL 498 Figure 124.5",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-SB0704E": {
+            "figures": [
+                119
+            ],
+            "name": "SB0704E 2 oz (57 g) Ground Pin According to UL 498 Figure 119.3",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-SB1276A": {
+            "figures": [
+                124
+            ],
+            "name": "UL 498 Figure 124.1 SB1276A Receptacle Test Fixture",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-SB1277A": {
+            "figures": [
+                124
+            ],
+            "name": "UL 498 Figure 124.3 Pushout Tool",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "GNGPL-SB1609A": {
+            "figures": [
+                119
+            ],
+            "name": "UL 498 Figure 119.1 SB1609A Test Pin A",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "GNGPL-SB1610": {
+            "figures": [
+                119
+            ],
+            "name": "SB1610 Test Pin B According to UL 498 Figure 119.2",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "GNGPL-SB1622E": {
+            "figures": [
+                119
+            ],
+            "name": "SB1622E 4 oz (113 g) Ground Pin According to UL 498 Figure 119.4",
+            "category": "Environmental Test Chamber"
+        },
+        "GNGPL-SB1860": {
+            "figures": [
+                74
+            ],
+            "name": "Reference Plug Gauge According to UL 498 Figure 74.1",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-SB1888": {
+            "figures": [
+                74
+            ],
+            "name": "UL 498 Figure 74.2 SB1888 Typical Test Apparatus",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "GNGPL-SB1889C": {
+            "figures": [
+                100
+            ],
+            "name": "UL 498 Figure 100.1 Improper Insertion Test Blades",
+            "category": "Other Instruments"
+        },
+        "GNGPL-SM390": {
+            "figures": [
+                132
+            ],
+            "name": "UL 498 Figure 132.1 Small Test Probe",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "GNGPL-SU0196": {
+            "figures": [
+                136
+            ],
+            "name": "UL 498 Figure 136.2 Large Test Probe",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "GNGPL-SU2739": {
+            "figures": [
+                111
+            ],
+            "name": "Test Gauge of UL 498 Figure 111.1",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-SU3639": {
+            "figures": [
+                109
+            ],
+            "name": "Test Gauge According to UL 498 Figure 109.1",
+            "category": "Plug and Switch Testing"
+        },
+        "GNGPL-UL498": {
+            "figures": [
+                9,
+                10,
+                31,
+                74,
+                100,
+                109,
+                124,
+                125,
+                136,
+                139,
+                174
+            ],
+            "name": "UL 498 American Standard Plugs and Socket Outlets Gauges",
+            "category": "Plug and Switch Testing"
+        },
+        "HCAI-2": {
+            "figures": [
+                26
+            ],
+            "name": "High Current Arc Ignition Test System",
+            "category": "Environmental Test Chamber"
+        },
+        "JCY-2": {
+            "figures": [
+                14,
+                103
+            ],
+            "name": "IEC 60884.1 IEC 60669-1 Clause 12.3.12 Screwless Terminal Deflection/Bending Test Device",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "JL-1234P": {
+            "figures": [
+                104,
+                101,
+                102
+            ],
+            "name": "IEC 60335-2-42 Clause 15.1.1 Figure 104 Splash Water Test Device",
+            "category": "Ingress Protection (IP) Tester"
+        },
+        "JL-9K1L": {
+            "figures": [
+                10
+            ],
+            "name": "High Temperature Pressure Jet Waterproof Test Chamber",
+            "category": "Ingress Protection (IP) Tester"
+        },
+        "JL-IWJ-010": {
+            "figures": [
+                7,
+                4,
+                5,
+                6
+            ],
+            "name": "Cold Water Shock Test Chamber",
+            "category": "Environmental Test Chamber"
+        },
+        "JL-UL": {
+            "figures": [
+                38,
+                10,
+                11,
+                103
+            ],
+            "name": "UL Water Spray Test Device",
+            "category": "Environmental Test Chamber"
+        },
+        "JL-ULX1": {
+            "figures": [
+                19
+            ],
+            "name": "UL 1598 Figures 19.17.1 and 19.17.2 Water Spray Test Device",
+            "category": "Ingress Protection (IP) Tester"
+        },
+        "JL-X": {
+            "figures": [
+                3,
+                4,
+                5,
+                6
+            ],
+            "name": "IP Waterproof Test Equipments（Open Type）",
+            "category": "Ingress Protection (IP) Tester"
+        },
+        "LIS-APS-4010K300": {
+            "figures": [
+                5
+            ],
+            "name": "Four-Quadrant Bipolar Voltage Variation Simulator",
+            "category": "EMI and EMC Test System"
+        },
+        "LISN-PVDC8301": {
+            "figures": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9
+            ],
+            "name": "Symmetric DC Artificial Mains Network (LISN PVDC)",
+            "category": "EMI and EMC Test System"
+        },
+        "LS-B04": {
+            "figures": [
+                17
+            ],
+            "name": "IEC 60884-1 Clause 14.2 Figure 17 Non-solid Pins Testing Device",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "LS-B05": {
+            "figures": [
+                18
+            ],
+            "name": "IEC 60884-1 Clause 16.2 Figure 18 Test Wall for Concealed Socket IP Waterproof",
+            "category": "Ingress Protection (IP) Tester"
+        },
+        "LS-B07": {
+            "figures": [
+                27
+            ],
+            "name": "IEC 60884-1 Clause 23.2 Figure 27 Retention Tensile Force Test Device for Flexible Cables",
+            "category": "Other Instruments"
+        },
+        "LS-B08": {
+            "figures": [
+                6
+            ],
+            "name": "IEC 60884-1 Clause 10.2 and 24.6 Figure 6 Compression Test Device",
+            "category": "Plug and Switch Testing"
+        },
+        "LS-B10": {
+            "figures": [
+                31,
+                9
+            ],
+            "name": "IEC 60884-1 Clause 24.8 Figure 31 | BS 1363-1 Clause 13.17.3 Figure 9 Apparatus for Abrasion Test on Insulating Sleeves of Plug Pins",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "LS-B11": {
+            "figures": [
+                32
+            ],
+            "name": "IEC 60884-1 Clause 24.10 Figure 32 Multi-Movable socket - Outlets Mechanical Strength Testing Device",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "LS-B12": {
+            "figures": [
+                33,
+                7,
+                31
+            ],
+            "name": "IEC 60884-1 Clause 24.11 Figure 33 | IEC 60335-1 Clause 22.3 Socket-outlets Pins Retention Test Device",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "LS-B14": {
+            "figures": [
+                34,
+                13
+            ],
+            "name": "IEC 60884-1 Clause 24.13-15 Figure 34 | IEC 60669-1 Clause 20.5-7 Figure 13 Test Device for Verification of Cover and Cover plates",
+            "category": "Plug and Switch Testing"
+        },
+        "LS-B17": {
+            "figures": [
+                43
+            ],
+            "name": "IEC 60884-1 Clause 28.1.3 Figure 43 Insulating Sleeves of Plug Pins Abnormal Heat Resistance Test Device",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "LS-B25": {
+            "figures": [
+                29
+            ],
+            "name": "IEC 62368-1 Clause 5.4.9 Figure 29 Solid Insulation Electric Strength Test Device",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "LS-B29": {
+            "figures": [
+                49,
+                50,
+                51
+            ],
+            "name": "IEC 62368-1 Clause 9.6.2 Wireless Charging Foreign Object Temperature Rise Test Kit",
+            "category": "Magnetic & Coil Test"
+        },
+        "LS-B44": {
+            "figures": [
+                9
+            ],
+            "name": "IEC 60320-1 Clause 23.6 Figure 9 and Table 13 Coupler Lateral Tension Test Device",
+            "category": "Environmental Test Chamber"
+        },
+        "LS-B45": {
+            "figures": [
+                5
+            ],
+            "name": "IEC 60320-1:2021 Clause 18.2 and Figure 5 Coupler Heating Test Device",
+            "category": "Environmental Test Chamber"
+        },
+        "LS-B46": {
+            "figures": [
+                3
+            ],
+            "name": "IEC 60320-1:2021 clause 16 Figure 3 and Table 15 Coupler Pull-out Force Test Device",
+            "category": "Environmental Test Chamber"
+        },
+        "LS-B50": {
+            "figures": [
+                1
+            ],
+            "name": "Conduits Compression Test Apparatus According to IEC 61386-1: 2017 Clause 10.2 and Figure 1",
+            "category": "Other Instruments"
+        },
+        "LS-B51M": {
+            "figures": [
+                103
+            ],
+            "name": "IEC 61386-21 Clause 10.4.101&10.4.103, Figure 103 Bending Apparatus for Metallic and Composite Conduits",
+            "category": "Other Instruments"
+        },
+        "LS-B52": {
+            "figures": [
+                103
+            ],
+            "name": "IEC 61386-21:2021 Clause 10.4.102 and Figure 103 Bending Apparatus for non-Metallic and Composite Conduits",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "LS-B53": {
+            "figures": [
+                101
+            ],
+            "name": "IEC 61386-22:2021 Clause 10.4 and Figure 101 Bending Test Apparatus for Pliable Conduit",
+            "category": "Integrating Sphere System"
+        },
+        "LS-B56": {
+            "figures": [
+                8
+            ],
+            "name": "IEC 62560 Clause 15 Figure 8 Non-dimming Lamp Dimming Test Circuit Device",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "LS-B58": {
+            "figures": [
+                1
+            ],
+            "name": "IEC 60598-2-18:2022 Clause 18.13 Figure 1 Test Device for Contact Water Luminaire",
+            "category": "Other Instruments"
+        },
+        "LS-B63": {
+            "figures": [
+                19
+            ],
+            "name": "Gasket Compression Test Apparatus",
+            "category": "Other Instruments"
+        },
+        "LS-B64": {
+            "figures": [
+                101
+            ],
+            "name": "Impact Test Apparatus for Conduit Cable Buried Underground",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "LS-B66": {
+            "figures": [
+                7
+            ],
+            "name": "IEC 62560 Clause 9.4 Figure 7 Test Equipment for Applying an Axial Force",
+            "category": "Other Instruments"
+        },
+        "LS-B67": {
+            "figures": [
+                20
+            ],
+            "name": "Clamping Unit for Solid Pins | Clamping Unit for the Temperature Rise Test",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "LS-B69A": {
+            "figures": [
+                103,
+                104
+            ],
+            "name": "IEC 60335-2-9 IEC 60335-2-6 Induction Cooktop Test Vessel",
+            "category": "Other Instruments"
+        },
+        "LS-B72": {
+            "figures": [
+                19
+            ],
+            "name": "UL 1598 Surface Ceiling Temperature Test Apparatus",
+            "category": "Accessories & Fixtures"
+        },
+        "LS-B73": {
+            "figures": [
+                19
+            ],
+            "name": "UL 1598 Branch Circuit Temperature Probe",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "LS-B74": {
+            "figures": [
+                19
+            ],
+            "name": "Temperature Rise Test Wall Apparatus – Wall Surface Luminaires",
+            "category": "Other Instruments"
+        },
+        "LS-B78": {
+            "figures": [
+                5
+            ],
+            "name": "IEC 60884-1:2022 Figure 5 Test Piston for Plug and Socket Marking Abrasion Resistance Test",
+            "category": "Other Instruments"
+        },
+        "LS-GWC-1": {
+            "figures": [
+                8
+            ],
+            "name": "IEC 61386-1 Clause 12 Figure 8 Heat Resistance Test Device for Cable Conduit",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "LS-RVT-2000W": {
+            "figures": [
+                1,
+                2
+            ],
+            "name": "Residual Voltage Tester | Peak Power Cutoff Device",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "LS-SLTAF24": {
+            "figures": [
+                2,
+                4
+            ],
+            "name": "Shear Load and Static Load Test Apparatus for Ground Recessed Luminaires",
+            "category": "Other Instruments"
+        },
+        "LS-SU4070-0.25KG": {
+            "figures": [
+                "4A",
+                "4B",
+                "4D"
+            ],
+            "name": "Test Apparatus for Cable Tie Impact Test",
+            "category": "Plug and Switch Testing"
+        },
+        "LS-TCT-1": {
+            "figures": [
+                41
+            ],
+            "name": "IEC60884-1:2022 Figure 41 Thermal Compression Test Device for Plug Socket",
+            "category": "Environmental Test Chamber"
+        },
+        "LS-TTAF3": {
+            "figures": [
+                3
+            ],
+            "name": "Torque Test Apparatus for Ground Recessed Luminaires",
+            "category": "Other Instruments"
+        },
+        "LS-WJ63": {
+            "figures": [
+                3
+            ],
+            "name": "Bending Moment and Mass Imparted Test Device for Semi-Lamp",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "LS60745-F103": {
+            "figures": [
+                101,
+                103
+            ],
+            "name": "IEC 60745-2-1 Impact Drills Tester | Electric Hammer Durability Test Apparatus",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "LSBCI-40": {
+            "figures": [
+                2,
+                1,
+                3
+            ],
+            "name": "Bulk Current Injection (BCI) Test System",
+            "category": "EMI and EMC Test System"
+        },
+        "LSPTT-1": {
+            "figures": [
+                11
+            ],
+            "name": "IEC 60884-1 Clause 14.23.2 | IEC 60335 - 1 Clause 22.3 | IEC 62368-1 Clause 4.7 Plug Torque Tester",
+            "category": "Plug and Switch Testing"
+        },
+        "LSRF-3": {
+            "figures": [
+                "1A",
+                "1B"
+            ],
+            "name": "Lamp Start, Run-up Time and Flicker Test System",
+            "category": "Integrating Sphere System"
+        },
+        "MNTC-G2G3": {
+            "figures": [
+                4,
+                5
+            ],
+            "name": "IEC 60598:2024 Touch Current Measuring Network G.2 and G.3",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "RFCI61000-6": {
+            "figures": [
+                20
+            ],
+            "name": "RF Conducted Immunity Test System",
+            "category": "EMI and EMC Test System"
+        },
+        "RSB-ISO19642": {
+            "figures": [
+                15,
+                10,
+                2,
+                1
+            ],
+            "name": "Automotive Cables Resistance to Flame Propagation Test Apparatus",
+            "category": "Electrical Safety Tester"
+        },
+        "RSY-LT": {
+            "figures": [
+                27
+            ],
+            "name": "IEC 60695-2-20 Hot Wire Ignition Tester",
+            "category": "Electrical Safety Tester"
+        },
+        "SC-015": {
+            "figures": [
+                2,
+                1
+            ],
+            "name": "Dustproof Test Chamber",
+            "category": "Ingress Protection (IP) Tester"
+        },
+        "SMT-0211": {
+            "figures": [
+                1
+            ],
+            "name": "The Rigid Test Finger with Non-Circular Stop Face is equipped with a nodular finger that has a diameter of 12 mm and a length of 80 mm.",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-02T10": {
+            "figures": [
+                2
+            ],
+            "name": "IEC 61032 Standard Articulated Test Probe with 10N Thrust",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-02T30": {
+            "figures": [
+                6,
+                2
+            ],
+            "name": "IEC 60601 Figure 6 Standard Articulated Test Probe with 30N Thrust",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-02T50": {
+            "figures": [
+                2,
+                22,
+                8
+            ],
+            "name": "IEC 61032 IP2X Test Finger Probe with 50N Thrust",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-065K": {
+            "figures": [
+                2,
+                9,
+                7,
+                4,
+                8,
+                5
+            ],
+            "name": "Test Probe Kits of IEC 60065",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1150": {
+            "figures": [
+                11
+            ],
+            "name": "IEC 61032 Standard Test Probe 11 with 50N Thrust",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1175": {
+            "figures": [
+                7,
+                5
+            ],
+            "name": "IEC 61032 Figure 7 Rigid Test Finger Probe with 75N Thrust",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1201": {
+            "figures": [
+                5
+            ],
+            "name": "Test Probe A of IEC 61032 - 50mm Sphere with Baffle and Handle",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1203C": {
+            "figures": [
+                3
+            ],
+            "name": "IEC 61032 Test Probe C with Cable",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1204": {
+            "figures": [
+                4
+            ],
+            "name": "Test Probe D of IEC 61032 - Straight Test Probe",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1204C": {
+            "figures": [
+                4
+            ],
+            "name": "Test Probe D with Cable of IEC 61032 Figure 4",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1205": {
+            "figures": [
+                5
+            ],
+            "name": "IEC 61032 Figure 5(Test Probe 1) 50mm Test Ball",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1206": {
+            "figures": [
+                6
+            ],
+            "name": "Test Probe 2 of IEC 61032 - 12.5mm Steel Sphere",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1211": {
+            "figures": [
+                7
+            ],
+            "name": "IEC 61032 Unjointed Test Finger Test Probe 11",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1211C": {
+            "figures": [
+                7
+            ],
+            "name": "IEC 61032 Figure 7 Test Probe 11 with Cable",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1212": {
+            "figures": [
+                8
+            ],
+            "name": "Test Probe 12 of IEC 61032 - Long Test Pin",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1213": {
+            "figures": [
+                5
+            ],
+            "name": "Test Probe 13 of IEC 61032 - Short Test Pin",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1213C": {
+            "figures": [
+                9
+            ],
+            "name": "EN/IEC 61032 Test Probe 13 with Cable",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1214": {
+            "figures": [
+                10
+            ],
+            "name": "Test Probe 14 of IEC 61032 Figure 10 (Test Bar)",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1217": {
+            "figures": [
+                11
+            ],
+            "name": "IEC 61032 Test Probe 17 with  (Dia 0.5 mm Test Wire)",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1218": {
+            "figures": [
+                12
+            ],
+            "name": "Test Probe 18 of IEC 61032 Small Finger Probes 8.6mm",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1219": {
+            "figures": [
+                13,
+                1
+            ],
+            "name": "Test Probe 19 of IEC 61032 5,6mm Small Finger Probes",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1231": {
+            "figures": [
+                14
+            ],
+            "name": "Test Probe 31 of IEC 61032 - Milling Grinding Probes",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1232": {
+            "figures": [
+                15
+            ],
+            "name": "Test Probe 32 of IEC 61032 - Test Thorn for Testing The Fan Preventive Safety",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1241": {
+            "figures": [
+                16,
+                15
+            ],
+            "name": "Test Probe 41 of IEC 61032 - Test Cone for Access Probes to Hazardous Hot or Glowing Parts",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1243": {
+            "figures": [
+                17
+            ],
+            "name": "IEC 61032 Test Bar to Verify the Protection of Fixed and Portable Visibly Glowing Radiant Heaters",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-12502": {
+            "figures": [
+                2
+            ],
+            "name": "IEC 60335-2-14 Test Finger Probe with Diameter 125mm Circular Stop Face",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-12CD": {
+            "figures": [
+                3,
+                4
+            ],
+            "name": "Test Probe Pins Intended to Verify The Protection of Persons Against Access to Hazardous Parts of IEC 61032",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1312": {
+            "figures": [
+                8,
+                9
+            ],
+            "name": "Test Pin of IEC 61032 Figure 8 and 9",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-1819": {
+            "figures": [
+                12,
+                13,
+                8
+            ],
+            "name": "IEC 61032 Figure 12 Test Probe 18 and IEC 61032 Figure 13 Test Probe 19",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-20N": {
+            "figures": [
+                9
+            ],
+            "name": "Calibro di verifica della non accessibilit¨¤ alle parti attive attraverso gli schermi dopo la prova di funzionamento normale of CEI 23-50 Fig. 3",
+            "category": "Integrating Sphere System"
+        },
+        "SMT-3001": {
+            "figures": [
+                22
+            ],
+            "name": "EN/IEC 61010-1 6.2.3 3.0mm Preset Controls Probe",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-335F7": {
+            "figures": [
+                7
+            ],
+            "name": "Test Finger Nail for IEC 60335-1 Figure 7",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-355F101D1": {
+            "figures": [
+                101
+            ],
+            "name": "UL 60335-2-24 Figure 101.DVA.1 Articulate Probe with Flat and Cone Shaped Hand 3.5-4.5 Year Age",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-355F101D2": {
+            "figures": [
+                101
+            ],
+            "name": "UL 60335-2-24 Figure 101 DVA 2 Test Probe",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-4001": {
+            "figures": [
+                6
+            ],
+            "name": "IEC 61010-1:2021 Clause 6.2.3 4.0mm Hazardous Live Parts Probe",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-5753": {
+            "figures": [
+                3
+            ],
+            "name": "Test Finger for EN 50075 Figure 3",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-5754": {
+            "figures": [
+                4
+            ],
+            "name": "Gauge for Checking Impossibility of Single-pole Insertion of Plugs Into Socket-outlets without Position Rack",
+            "category": "Plug and Switch Testing"
+        },
+        "SMT-601F201103A": {
+            "figures": [
+                201
+            ],
+            "name": "IEC 80601-2-89 Figure 201.103a Cone Tool",
+            "category": "Other Instruments"
+        },
+        "SMT-601F201103B": {
+            "figures": [
+                201
+            ],
+            "name": "IEC 80601-2-89 Figure 201.103b Finger Probe for Mesh",
+            "category": "Other Instruments"
+        },
+        "SMT-601F201103C": {
+            "figures": [
+                201
+            ],
+            "name": "IEC 80601-2-89 Figure 201.103c Cylinder Tool",
+            "category": "Other Instruments"
+        },
+        "SMT-601F201103E": {
+            "figures": [
+                201
+            ],
+            "name": "IEC 80601-2-89 Figure 201.103e Ball Chain Loop and Spherical Mass",
+            "category": "Other Instruments"
+        },
+        "SMT-601K": {
+            "figures": [
+                6,
+                7,
+                8
+            ],
+            "name": "Test Probe Kits of IEC 60601",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-61032": {
+            "figures": [
+                8,
+                1,
+                7,
+                17
+            ],
+            "name": "Test Probe Kit of IEC 61032",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-635K": {
+            "figures": [
+                7
+            ],
+            "name": "Test Probe Kits of IEC 60335-1",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-636F1": {
+            "figures": [
+                1
+            ],
+            "name": "EN 50636-2-100 Figure 1 Young Adult Arm Probe",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-745F105": {
+            "figures": [
+                105
+            ],
+            "name": "IEC 60745-2-5 Figure 105 Test Probe ‘a’",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-745F110": {
+            "figures": [
+                110
+            ],
+            "name": "IEC 60745-2-5:2010 Figure 110 Test Probe ‘b’",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-8902": {
+            "figures": [
+                4
+            ],
+            "name": "GR 1089 CORE standard Jointed Test Finger",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-A102": {
+            "figures": [
+                2
+            ],
+            "name": "EN 50636-2-100 figure 2 Arm Probe for Testing Tortuous Path Guarding of Cutting Means Through the Feed Intake Opening",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-A50": {
+            "figures": [
+                1
+            ],
+            "name": "IEC 61032 figure 1 Test Probe A: IP1X Test Probe with 50N Thrust",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-B125T": {
+            "figures": [
+                6,
+                8,
+                22,
+                9
+            ],
+            "name": "IEC 61032 Figure 6 with 30N Force 12.5mm Test Sphere Probe",
+            "category": "EMC RF Amplifier"
+        },
+        "SMT-B127": {
+            "figures": [
+                7
+            ],
+            "name": "UL 62368-1/UL 1989 Steel Ball with 12.7mm/0.5 inch Diameter",
+            "category": "Integrating Sphere System"
+        },
+        "SMT-B226H": {
+            "figures": [
+                7
+            ],
+            "name": "IEC 62368-1/UL 1989 38.1mm 226g Impact Test Steel Ball with Ring",
+            "category": "Integrating Sphere System"
+        },
+        "SMT-B50H": {
+            "figures": [
+                8,
+                "4A"
+            ],
+            "name": "IEC 60950 Figure 8 50mm Diameter Test Steel Ball",
+            "category": "Accessories & Fixtures"
+        },
+        "SMT-B535": {
+            "figures": [
+                5
+            ],
+            "name": "The UL 1989 UL 1418 Impact Test Ball is a 2-inch steel sphere that weighs 535 grams",
+            "category": "Other Instruments"
+        },
+        "SMT-BS01": {
+            "figures": [
+                1
+            ],
+            "name": "BS 1363-2 figure 1 test pin",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-C202": {
+            "figures": [
+                1
+            ],
+            "name": "Articulate Probe with CSA C22.2 No.12 Figure 1",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-CT3": {
+            "figures": [
+                3
+            ],
+            "name": "IEC 61032 Figure 3 IP3X Trust Test Probe C",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-CZ12": {
+            "figures": [
+                9,
+                10
+            ],
+            "name": "Gauge for Checking Non-Accessibility with IEC60884 Figure 9/10",
+            "category": "Plug and Switch Testing"
+        },
+        "SMT-DT1": {
+            "figures": [
+                4
+            ],
+            "name": "IEC 61032 Figure 4 Test Probe D: IP4X Test Probe with 1N Force",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-IP10T": {
+            "figures": [
+                6
+            ],
+            "name": "IEC 61032 Test Sphere Φ50 mm with Dynamometer 50N",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-IP20T": {
+            "figures": [
+                2
+            ],
+            "name": "IEC 61032 Articulating Finger Probe with Dynamometer 10N",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-IP2CT": {
+            "figures": [
+                5
+            ],
+            "name": "IEC 60529 Test Sphere Φ12.5mm with Dynamometer 50N",
+            "category": "Electrical Safety Tester"
+        },
+        "SMT-IP30T": {
+            "figures": [
+                3
+            ],
+            "name": "IEC 61032 Steel Rod Φ2.5mm with Dynamometer 3N",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-IP40T": {
+            "figures": [
+                4
+            ],
+            "name": "IEC 61032 Figure 4 Steel Wire with 1N Dynamometer",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-PA100A": {
+            "figures": [
+                9,
+                2
+            ],
+            "name": "Articulated Test Probe of UL 1993 Figure 9.3",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-PA120": {
+            "figures": [
+                8
+            ],
+            "name": "Articulate Probe of UL 1278 Figure 8.4",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-PA1202": {
+            "figures": [
+                44
+            ],
+            "name": "est Probe of UL 962A Figure 44.1",
+            "category": "Test Finger, Test Probe, Test Pin"
+        },
+        "SMT-PA130A": {
+            "figures": [
+                8
+            ],
+            "name": "UL 1278 Figure 8.1 PA130A Probe for Uninsulated Live Parts",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-PA130B": {
+            "figures": [
+                8
+            ],
+            "name": "UL 2200 Figure 8.2 Probe PA130B for Moving Parts and Uninsulated Live Parts in Engine Generator Assemblies",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-PA135A": {
+            "figures": [
+                8
+            ],
+            "name": "UL 507 UL Probe for Film-coated Wire",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-PA140A": {
+            "figures": [
+                8
+            ],
+            "name": "UL 1278 Figure 8.2 PA140A Probe for Film-coated Wire",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-PA140B": {
+            "figures": [
+                8
+            ],
+            "name": "UL 2200 Figure 8.3 PA140B Probe for Film-coated Wire in Generators",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-PA140C": {
+            "figures": [
+                3
+            ],
+            "name": "Straight Probe of UL 1017 Figure 3",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-PA145": {
+            "figures": [
+                58
+            ],
+            "name": "UL 982 Figure 58.7 PA145 Standad Test Finger Probe",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-PA160": {
+            "figures": [
+                9,
+                8
+            ],
+            "name": "UL 1278 Figure 9.1 Hazardous Moving Parts Probe PA160",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-PA160B": {
+            "figures": [
+                8
+            ],
+            "name": "UL 507 Figure 8.1 PA160B Probe for Impellers of Portable Appliances",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-PA180": {
+            "figures": [
+                7
+            ],
+            "name": "UL 499 Figure 7.4 PA180 Test Probe for Hand-supported Enclosure",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-PA190": {
+            "figures": [
+                58,
+                10
+            ],
+            "name": "Test Probe PA190 According to UL 982 Figure 58.5 and UL 498 Figure 10.1",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-PA215A": {
+            "figures": [
+                31
+            ],
+            "name": "UL 498 Figure 31.1 Flat Probe",
+            "category": "Plug and Switch Testing"
+        },
+        "SMT-PA235A": {
+            "figures": [
+                66
+            ],
+            "name": "Foot Probe of EN 60335-2-2 Figure Z101 and UL 1447 Figure 66.1",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-PA251": {
+            "figures": [
+                35
+            ],
+            "name": "UL 962A:2023 Figure 35.2 Mounting Hole Barrier Probe",
+            "category": "Test Finger, Test Probe, Test Pin"
+        },
+        "SMT-S15": {
+            "figures": [
+                4
+            ],
+            "name": "IEC 60065 / IEC 60601 Standard Test Hook Probe",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-S2140A": {
+            "figures": [
+                8
+            ],
+            "name": "UL 507 Figure 8.2 S2104A Test Probe for Fan Impellers and Other Moving Parts",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-S2962": {
+            "figures": [
+                16
+            ],
+            "name": "Test Pin of UL 1310 Figure 16.1",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-S3252": {
+            "figures": [
+                16
+            ],
+            "name": "Hazardous Moving Parts Accessibility Probe according to UL 1310 Figure16.4",
+            "category": "Electrical Safety Tester"
+        },
+        "SMT-SA1788A": {
+            "figures": [
+                4
+            ],
+            "name": "UL 1017 Figure 4 IEC Articulate Accessibility Probe with Stop Plate",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-SB0504A": {
+            "figures": [
+                9
+            ],
+            "name": "SB0504A Knife Probe of UL 749 Figure 9.2",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-SM206": {
+            "figures": [
+                10
+            ],
+            "name": "Cone Probe for UL 1278 Figure 10.1",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-SM207": {
+            "figures": [
+                10
+            ],
+            "name": "Bar Probe for UL 1278 Figure 10.2",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-SM208": {
+            "figures": [
+                10
+            ],
+            "name": "Triangle Probe for UL 1278 Figure 10.3",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-SM209": {
+            "figures": [
+                10,
+                8
+            ],
+            "name": "Rod Probe for UL 1278 Figure 10.4",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-SU0252": {
+            "figures": [
+                25,
+                26
+            ],
+            "name": "UL 1017 Figure 25 Accessibility Probe",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-T20": {
+            "figures": [
+                101,
+                105,
+                104
+            ],
+            "name": "Surface Temperature Probe",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-TB11": {
+            "figures": [
+                2,
+                7
+            ],
+            "name": "Jointed and Unjointed Test Fingers for IEC 61032",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-TD15": {
+            "figures": [
+                "2C"
+            ],
+            "name": "IEC/EN 60950 12mm Hemispherical Hard Rod",
+            "category": "EMI and EMC Test System"
+        },
+        "SMT-TF03": {
+            "figures": [
+                103
+            ],
+            "name": "IEC 60335-2-29 Figure 103 Test Foot Probe",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-UL1017F25": {
+            "figures": [
+                25
+            ],
+            "name": "UL 1017:2023 Figure 25 Accessibility Probe",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SMT-UL1017F9": {
+            "figures": [
+                9
+            ],
+            "name": "UL 1017:2023 Figure 9 Impactor 6.35mm",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "SW-6": {
+            "figures": [
+                28,
+                9,
+                8
+            ],
+            "name": "IEC 60884-1 Clause 23.4 | IEC 60745-1 Clause 24.12 | IEC 60335-1 Clause 25.14 Power Cord Flexibility Bending Tester",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "TTC-1": {
+            "figures": [
+                1
+            ],
+            "name": "Tracking Test Chamber | Leakage Tracking Test Apparatus",
+            "category": "Battery Tester"
+        },
+        "VVLA-30M": {
+            "figures": [
+                2
+            ],
+            "name": "Triple Loop Antenna | Van Veen Three Loop Antenna",
+            "category": "Anechoic Chamber & Shielded Room"
+        },
+        "WDT-1": {
+            "figures": [
+                11,
+                101,
+                9,
+                10,
+                4
+            ],
+            "name": "Wire Damaged Tester",
+            "category": "Electrical Safety Tester"
+        },
+        "WDT-3": {
+            "figures": [
+                2
+            ],
+            "name": "IEC 63294 IEC 60245-1 IEC 60227-1 Static Flexibility Test Machine for Flexible Cables",
+            "category": "Gauges for Plugs and Sockets"
+        },
+        "WDT-B42": {
+            "figures": [
+                3,
+                1,
+                6
+            ],
+            "name": "IEC 60245-1 Clause 5.6.3.1 | IEC 60245-2 Clause 3.5 Figure 3 Flexing Test Apparatus for Flexible Cables",
+            "category": "Other Instruments"
+        },
+        "WDT-B49": {
+            "figures": [
+                3
+            ],
+            "name": "IEC 60245-1 Clause 5.6.3.3 IEC 60245-2 Clause 3.3 Figure 3 Power Cord Wear Resistance Test Apparatus",
+            "category": "Other Instruments"
+        },
+        "YWX/Q-010X": {
+            "figures": [
+                1,
+                2,
+                3
+            ],
+            "name": "Composite Salt Spray Test Machine",
+            "category": "Environmental Test Chamber"
+        }
+    }
+}

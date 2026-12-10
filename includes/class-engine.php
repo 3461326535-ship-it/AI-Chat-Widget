@@ -206,6 +206,32 @@ class LISUN_Online_Chat_Engine {
         }));
     }
 
+    /**
+     * Sentences the upload UI substitutes when a file is sent with no text.
+     *
+     * Keep in sync with assets/js/lisun-upload.js. They are placeholders, not
+     * customer questions, so they must never be used as a retrieval query.
+     */
+    const IMAGE_PLACEHOLDER_QUERIES = [
+        'please look at this image.',
+        'please look at this image',
+        'please look at this document.',
+        'please look at the attached image.',
+        'please look at the attached file.',
+    ];
+
+    /**
+     * Is this the frontend's "file only, no text" placeholder?
+     *
+     * @param string $message
+     * @return bool
+     */
+    public static function is_image_placeholder_query($message) {
+        $msg = strtolower(trim((string) $message));
+        if ($msg === '') return false;
+        return in_array($msg, self::IMAGE_PLACEHOLDER_QUERIES, true);
+    }
+
     public static function is_profile_response($message) {
         $patterns = [
             '/my\s+name\s+is/i', '/this\s+is\s+[A-Z]/i', '/company\s+(?:is|name)\s/i',
@@ -295,7 +321,13 @@ class LISUN_Online_Chat_Engine {
 
         $is_profile = self::is_profile_response($query);
         $is_trivial = self::is_trivial_query($query, $history);
-        $use_rag = !$is_profile && !$is_trivial;
+        // The upload UI substitutes a placeholder sentence when the customer
+        // sends an image without any text (see assets/js/lisun-upload.js).
+        // Running retrieval on that sentence is meaningless — it returned an
+        // "Uniform Light Source Integrating Sphere" for a BS 1363 gauge photo —
+        // so treat it as "no query text" and let the image itself carry the turn.
+        $is_image_placeholder = self::is_image_placeholder_query($query);
+        $use_rag = !$is_profile && !$is_trivial && !$is_image_placeholder;
         $sources = []; $context = '';
 
         // RAG: search knowledge base + products (skip for trivial/profile queries)
@@ -334,11 +366,52 @@ class LISUN_Online_Chat_Engine {
         }
 
         // Image embedding search: when user uploads a product image,
-        // use vision to describe it and find matching products from our catalog
+        // find matching products from our catalog.
+        //
+        // This context claims the products "matched the uploaded image", so it
+        // may only be added when an image embedding actually produced a match.
+        // On 2026-12-10 demo1 had 607 image rows and zero vectors, the code
+        // fell back to "the three most recently updated products", normalised
+        // their constant score to 1.000 and told the model those were the
+        // matches — the bot then answered a BS 1363 gauge photo with
+        // GNGPL-SB1889C (UL 498 Figure 100.1 test blades).
+        $img_matches = [];
+        // What identified the product, so the reply can say why it believes it.
+        $img_evidence = '';
         if (!empty($images)) {
             $img_embed_result = LISUN_Online_Chat_Image_Embedding::match_user_image($images[0], 3);
-            if (!empty($img_embed_result['matches'])) {
-                $img_matches = $img_embed_result['matches'];
+            $img_matches = $img_embed_result['matches'] ?? [];
+
+            // Fallback: read the printed figure numbers (Figure 5, Figure 12 ...)
+            // off the photo and match them against each product's spec table.
+            // This is how a photo of the GNGPL-BS1363 gauge set is recognised:
+            // the picture carries the captions, and they are the product's
+            // fingerprint (11/12 coverage against a 0.25 runner-up).
+            if (empty($img_matches) && class_exists('LISUN_Online_Chat_Image_Figure_Match')
+                && get_option('lisun_online_image_figure_match', '1') === '1') {
+                $fig = LISUN_Online_Chat_Image_Figure_Match::identify_from_image($images[0]);
+                if (!empty($fig['matches'])) {
+                    $top = $fig['matches'][0];
+                    $img_matches = [[
+                        'code'         => $top['code'],
+                        'name'         => $top['name'],
+                        'nameEn'       => $top['name'],
+                        'categoryName' => $top['category'],
+                        'descriptionCn'=> '',
+                        'score'        => $top['score'],
+                        'match_type'   => 'figure',
+                    ]];
+                    $img_evidence = 'printed captions ' . implode(', ', array_map(
+                        function ($f) { return 'Figure ' . $f; },
+                        (array) ($top['matched_figures'] ?? [])
+                    ));
+                } else {
+                    error_log('[lisun online chat] Image figure match: no product (' . ($fig['reason'] ?? '?')
+                        . ', figures=' . implode('/', (array) ($fig['figures'] ?? [])) . ')');
+                }
+            }
+
+            if (!empty($img_matches)) {
                 $img_ctx_parts = [];
                 $img_sources = [];
                 foreach ($img_matches as $m) {
@@ -359,14 +432,25 @@ class LISUN_Online_Chat_Engine {
 
                 // Prepend image-matched products to context (higher priority than text RAG)
                 $img_context = "<context type=\"image_match\">\n"
-                    . "<!-- The following products matched the uploaded image. Use these as primary reference. -->\n"
+                    . "<!-- Products matching the image the customer just uploaded. ";
+                if ($img_evidence !== '') {
+                    $img_context .= "Identified because the image carries these printed captions: "
+                        . $img_evidence . '. ';
+                } else {
+                    $img_context .= "The image_match value is a photo-similarity score, not a confirmation. ";
+                }
+                $img_context .= "-->\n"
                     . implode("\n", $img_ctx_parts) . "\n"
                     . "</context>\n\n";
                 $context = $img_context . $context;
 
                 // Prepend image-matched sources (shown to admin in lead email)
                 $sources = array_merge($img_sources, $sources);
-                error_log('[lisun online chat] Image embedding: matched ' . count($img_matches) . ' products from user image');
+                error_log('[lisun online chat] Image match: ' . count($img_matches)
+                    . ' products (' . ($img_evidence !== '' ? 'figure captions' : 'embedding') . ')');
+            } else {
+                error_log('[lisun online chat] Image embedding: no usable match for uploaded image ('
+                    . ($img_embed_result['reason'] ?? 'unknown') . ')');
             }
         }
 
@@ -415,6 +499,20 @@ class LISUN_Online_Chat_Engine {
             if (!empty($stage_instruction)) {
                 $system_prompt .= "\n\n" . $stage_instruction;
             }
+        }
+
+        // Image turns have no retrieved product behind them, so the model has
+        // nothing but pixels to go on. It must not turn a visual guess into a
+        // part number: on 2026-12-10 a BS 1363 gauge photo came back as
+        // "GNGPL-SB1889C ... UL 498 Figure 188.1" — a real SKU for a different
+        // product, with a figure number that does not exist anywhere.
+        if (!empty($images) && empty($img_matches)) {
+            $system_prompt .= "\n\nIMAGE RULE: the customer sent a picture and no catalogue product was "
+                . "confidently identified from it. Describe only what is actually visible. "
+                . "Do NOT state a model number, a figure/clause number, or a standard number that is not "
+                . "presently given to you in the context above — guessing one makes the customer check a "
+                . "wrong part. If you cannot identify the product, say so in one short sentence and ask "
+                . "which test or product family they are looking at.";
         }
 
         // Build messages history (without system — each provider handles that separately)

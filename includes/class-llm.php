@@ -92,7 +92,7 @@ abstract class LISUN_Online_Chat_LLM_Provider {
      * @param array  $messages      Array of ['role' => 'user'|'assistant', 'content' => string]
      * @return string|null Response text, or null on failure
      */
-    abstract public function call_api($system_prompt, $messages);
+    abstract public function call_api($system_prompt, $messages, $images = []);
 
     /**
      * Normalize conversation history to standard format.
@@ -142,11 +142,20 @@ class LISUN_Online_Chat_DeepSeek_Provider extends LISUN_Online_Chat_LLM_Provider
     public function get_default_model()   { return 'deepseek-chat'; }
     public function get_default_max_tokens() { return 1536; }
 
-    public function call_api($system_prompt, $messages) {
+    /**
+     * DeepSeek 实测支持图片输入：用一张红底蓝方块图直接打 /chat/completions，
+     * 带 image_url 返回 "Red and blue."（2026-12-10 验证）。
+     * 所以这里必须把 $images 透传下去；否则用户上传的图片会被静默丢弃，
+     * AI 只能回"请分享链接或型号"——线上就是这样表现的。
+     */
+    public function supports_vision()     { return true; }
+
+    public function call_api($system_prompt, $messages, $images = []) {
         return $this->_call_openai_compatible(
             'https://api.deepseek.com/chat/completions',
             $system_prompt,
-            $messages
+            $messages,
+            $images
         );
     }
 
@@ -263,7 +272,7 @@ class LISUN_Online_Chat_Anthropic_Provider extends LISUN_Online_Chat_LLM_Provide
     public function get_default_model()   { return 'claude-sonnet-4-20250514'; }
     public function get_default_max_tokens() { return 1536; }
 
-    public function call_api($system_prompt, $messages) {
+    public function call_api($system_prompt, $messages, $images = []) {
         // Anthropic: system is top-level, messages only contain user/assistant
         $body = [
             'model'      => $this->get_model(),
@@ -317,7 +326,7 @@ class LISUN_Online_Chat_Gemini_Provider extends LISUN_Online_Chat_LLM_Provider {
     public function get_default_model()   { return 'gemini-2.0-flash'; }
     public function get_default_max_tokens() { return 1536; }
 
-    public function call_api($system_prompt, $messages) {
+    public function call_api($system_prompt, $messages, $images = []) {
         $model = $this->get_model();
 
         // Build contents array — Gemini uses "model" role for assistant
@@ -385,11 +394,14 @@ class LISUN_Online_Chat_Grok_Provider extends LISUN_Online_Chat_DeepSeek_Provide
     public function get_default_model()   { return 'grok-2-latest'; }
     public function get_default_max_tokens() { return 1536; }
 
-    public function call_api($system_prompt, $messages) {
+    public function supports_vision()     { return true; }
+
+    public function call_api($system_prompt, $messages, $images = []) {
         return $this->_call_openai_compatible(
             'https://api.x.ai/v1/chat/completions',
             $system_prompt,
-            $messages
+            $messages,
+            $images
         );
     }
 }
