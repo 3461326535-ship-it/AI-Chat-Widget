@@ -72,7 +72,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('LISUN_ONLINE_CHAT_VERSION', '1.3.8.17');
+define('LISUN_ONLINE_CHAT_VERSION', '1.3.8.18');
 define('LISUN_ONLINE_CHAT_DIR', plugin_dir_path(__FILE__));
 define('LISUN_ONLINE_CHAT_URL', plugin_dir_url(__FILE__));
 define('LISUN_ONLINE_CHAT_COOKIE', 'lisun_sid');

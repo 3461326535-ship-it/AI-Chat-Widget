@@ -473,6 +473,14 @@ class LISUN_Online_Chat_Image_Embedding {
      * @return array|null  Float vector, or null on failure
      */
     public static function get_image_embedding($image_url) {
+        // 本地能拿到字节就直接用字节求向量：接口去抓 URL 这条路在 demo1 上
+        // 既会撞死域名（web.lisungroup.com 已不解析），也会撞 Cloudflare 超时。
+        $binary = self::fetch_image_binary($image_url);
+        if ($binary !== null) {
+            $vector = self::embed_image_binary($binary);
+            if (!empty($vector)) return $vector;
+        }
+
         $provider = self::get_embedding_provider();
         if (!$provider) {
             error_log('[lisun online chat] Image embedding: no multimodal embedding provider available');
@@ -723,6 +731,110 @@ class LISUN_Online_Chat_Image_Embedding {
         }
 
         return trailingslashit($upload['baseurl']) . 'lisun-image-index/' . $name;
+    }
+
+    /**
+     * 把图片缩到可接受大小并转成 base64 data URL。
+     *
+     * 为什么不再依赖"公网可抓的 URL"：
+     *   · 目录里 552 行图片 URL 指向已消失的 web.lisungroup.com；
+     *   · 把图复制到本站 uploads 再让接口去抓，实测会 "Timeout while downloading"
+     *     （demo1 走 Cloudflare）；
+     *   · 原图直接 base64 又太大（877KB 的图耗时 40 秒）。
+     * 缩到最长边 512、JPEG q80 后一般在 40-80KB，接口 1-3 秒出向量。
+     *
+     * @param string $binary
+     * @param int    $max_side
+     * @param int    $quality
+     * @return string|null data URL
+     */
+    public static function to_data_url($binary, $max_side = 512, $quality = 80) {
+        if (!is_string($binary) || $binary === '') return null;
+        if (!function_exists('imagecreatefromstring')) return null;
+
+        $img = @imagecreatefromstring($binary);
+        if ($img === false) return null;
+
+        $w = imagesx($img); $h = imagesy($img);
+        if ($w < 1 || $h < 1) return null;
+
+        $scale = min(1.0, $max_side / max($w, $h));
+        $nw = max(1, (int) round($w * $scale));
+        $nh = max(1, (int) round($h * $scale));
+
+        $small = imagecreatetruecolor($nw, $nh);
+        // 透明 PNG 转 JPEG 会变黑底，先铺白
+        imagefill($small, 0, 0, imagecolorallocate($small, 255, 255, 255));
+        imagecopyresampled($small, $img, 0, 0, 0, 0, $nw, $nh, $w, $h);
+
+        ob_start();
+        imagejpeg($small, null, $quality);
+        $jpeg = ob_get_clean();
+        if (!is_string($jpeg) || $jpeg === '') return null;
+
+        return 'data:image/jpeg;base64,' . base64_encode($jpeg);
+    }
+
+    /**
+     * 直接对图片字节求多模态向量（不走 URL）。
+     *
+     * @param string $binary 原始图片字节
+     * @return array|null
+     */
+    public static function embed_image_binary($binary) {
+        $data_url = self::to_data_url($binary);
+        if ($data_url === null) return null;
+        return self::request_embedding(['type' => 'image_url', 'image_url' => ['url' => $data_url]]);
+    }
+
+    /**
+     * 调多模态 embedding 接口。
+     *
+     * @param array $input_item  例如 ['type'=>'image_url','image_url'=>['url'=>...]]
+     * @return array|null
+     */
+    private static function request_embedding(array $input_item) {
+        $provider = self::get_embedding_provider();
+        if (!$provider) return null;
+
+        $model = get_option('lisun_online_image_embedding_model', self::EMBEDDING_MODEL);
+        if ($model === '') $model = self::EMBEDDING_MODEL;
+
+        $body = [
+            'model'           => $model,
+            'input'           => [$input_item],
+            'encoding_format' => 'float',
+        ];
+        if (strpos($model, 'ep-') !== 0) {
+            $body['dimensions'] = self::EMBEDDING_DIMENSIONS;
+        }
+
+        $response = wp_remote_post(self::EMBEDDING_ENDPOINT, [
+            'timeout' => 60,
+            'headers' => [
+                'Content-Type'  => 'application/json',
+                'Authorization' => 'Bearer ' . $provider->get_api_key(),
+            ],
+            'body' => json_encode($body),
+        ]);
+
+        if (is_wp_error($response)) {
+            error_log('[lisun online chat] Image embedding: ' . $response->get_error_message());
+            return null;
+        }
+        $status = wp_remote_retrieve_response_code($response);
+        if ($status !== 200) {
+            error_log('[lisun online chat] Image embedding: embedding HTTP ' . $status . ': '
+                . substr(wp_remote_retrieve_body($response), 0, 300));
+            return null;
+        }
+
+        $data = json_decode(wp_remote_retrieve_body($response), true);
+        $vector = $data['data']['embedding'] ?? ($data['data'][0]['embedding'] ?? null);
+        if ($vector === null) {
+            error_log('[lisun online chat] Image embedding: no embedding in response');
+        }
+        return $vector;
     }
 
     /**

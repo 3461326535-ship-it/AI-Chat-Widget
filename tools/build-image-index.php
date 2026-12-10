@@ -107,16 +107,12 @@ foreach ($todo as $i => $g) {
         'updated_at' => current_time('mysql'),
     ];
 
-    // 3) 视觉 embedding（需要 API 能抓到的 URL）
+    // 3) 视觉 embedding：直接把缩放后的字节转 data URL 交给接口，
+    //    不依赖任何 URL 公网可达（死域名 / Cloudflare 超时都绕开了）
     $vector = null;
     if (!$opts['phash-only'] && !$opts['no-embed']) {
-        $public = LISUN_Online_Chat_Image_Embedding::ensure_public_copy($local, basename($url));
-        if ($public !== null) {
-            $fields['index_url'] = $public;
-            $vector = LISUN_Online_Chat_Image_Embedding::get_image_embedding($public);
-        }
+        $vector = LISUN_Online_Chat_Image_Embedding::embed_image_binary($binary);
         if (empty($vector)) {
-            // 退一步用原 URL 试（demo1 自己的图本来就能抓）
             $vector = LISUN_Online_Chat_Image_Embedding::get_image_embedding($url);
         }
         if (!empty($vector)) {
