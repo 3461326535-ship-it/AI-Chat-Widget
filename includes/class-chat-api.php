@@ -200,6 +200,12 @@ class LISUN_Online_Chat_API {
         // Image response (existing behavior)
         $size = @getimagesize($dest);
 
+        // 记到本会话的上传清单：/chat 只接受这份清单里的图，
+        // 否则客户可以把任意一张本站 uploads 地址（比如别的客户上传的图、
+        // 或者目录产品图）塞进 images 让服务端去读。
+        $sid = LISUN_Online_Chat_Session::get_or_create_session_id('chat');
+        self::remember_upload($sid, $url);
+
         return new WP_REST_Response([
             'url'    => $url,
             'width'  => $size[0] ?? 0,
@@ -208,14 +214,94 @@ class LISUN_Online_Chat_API {
         ], 200);
     }
 
+    /**
+     * 记住"这个会话上传过这张图"。
+     *
+     * 存 transient 而不是数据库：上传清单只需要活一小时，过期自动清。
+     *
+     * @param string $sid
+     * @param string $url
+     * @return void
+     */
+    private static function remember_upload($sid, $url) {
+        if ($sid === '' || $url === '') return;
+        $key  = 'lisun_uploads_' . md5($sid);
+        $list = get_transient($key);
+        if (!is_array($list)) $list = [];
+        $list[$url] = time();
+        if (count($list) > 20) {
+            $list = array_slice($list, -20, null, true);
+        }
+        set_transient($key, $list, HOUR_IN_SECONDS);
+    }
+
+    /**
+     * 这张图是不是本会话上传的。
+     *
+     * @param string $sid
+     * @param string $url
+     * @return bool
+     */
+    private static function is_remembered_upload($sid, $url) {
+        if ($sid === '' || $url === '') return false;
+        $list = get_transient('lisun_uploads_' . md5($sid));
+        return is_array($list) && isset($list[$url]);
+    }
+
     /* ── POST /chat ── */
+
+    /**
+     * 校验客户端上传的图片地址。
+     *
+     * `/chat` 的 images 直接来自请求体。之前原样传给图片匹配，而匹配端会
+     * 读本地文件或发 HTTP 请求 —— 等于把服务器当代理用（SSRF：可以指向内网、
+     * 云元数据地址），而且不限大小。
+     *
+     * 两道条件缺一不可：
+     *   1. `is_allowed_image_source()` 挡协议/host/路径/大小；
+     *   2. `is_remembered_upload()` 要求这张图确实是**本会话**通过 /upload 传上来的。
+     *      只做第 1 条是不够的 —— 本站 uploads 下还有别人的图、目录产品图，
+     *      只校验 host+路径的话，客户随便拼一个地址就能让服务端去读。
+     * 内联 data URL 不走 /upload，内容即字节，靠大小限制兜住。
+     *
+     * @param mixed  $images
+     * @param string $sid     当前会话 ID
+     * @return array 通过校验的地址（最多 3 张）
+     */
+    private static function sanitize_image_urls($images, $sid = '') {
+        if (!is_array($images)) return [];
+
+        $site_host = wp_parse_url(home_url(), PHP_URL_HOST);
+        $out = [];
+
+        foreach ($images as $url) {
+            if (!LISUN_Online_Chat_Image_Embedding::is_allowed_image_source($url, $site_host)) {
+                error_log('[lisun online chat] image rejected (source not allowed): '
+                    . (is_string($url) ? mb_substr($url, 0, 120) : gettype($url)));
+                continue;
+            }
+
+            $clean = trim($url);
+            $is_inline = (strpos($clean, 'data:') === 0);
+            if (!$is_inline && !self::is_remembered_upload($sid, $clean)) {
+                error_log('[lisun online chat] image rejected (not uploaded in this session): '
+                    . mb_substr($clean, 0, 120));
+                continue;
+            }
+
+            $out[] = $clean;
+            if (count($out) >= 3) break;
+        }
+
+        return $out;
+    }
 
     public static function handle_chat($request) {
         $sid    = LISUN_Online_Chat_Session::get_or_create_session_id('chat');
         LISUN_Online_Chat_Session::capture_tracking_data($sid);
         $params = $request->get_json_params();
         $query  = trim(sanitize_text_field($params['message'] ?? ''));
-        $images = $params['images'] ?? [];
+        $images = self::sanitize_image_urls($params['images'] ?? [], $sid);
         $documents = $params['documents'] ?? [];
         $consult_type = sanitize_text_field($params['consultType'] ?? '');
 
@@ -295,18 +381,30 @@ class LISUN_Online_Chat_API {
 
         // ★ Rapid message merging: if the last user message was within buffer window,
         // merge with current for combined processing (solves 分次回答被忽略)
+        //
+        // 注意：$history 是「先存本条、再取历史」，所以最后一条 user 消息通常就是
+        // 本轮这条。拿它当"上一条"会把消息自己拼自己（"x\n---\nx"），纯图消息的
+        // 占位句被拼成两段后，is_image_placeholder_query() 认不出来，就被当成
+        // 真实问题送进文本检索。所以要跳过与本轮内容相同的最后一条。
         $buffer_ms = (int) get_option('lisun_online_message_buffer_ms', 8000);
         $merged_query = $query;
         $last_user_msg = '';
         $last_user_time = 0;
-        foreach (array_reverse($history) as $h) {
-            if (($h['role'] ?? '') === 'user') {
-                $last_user_msg = $h['content'] ?? '';
-                $last_user_time = isset($h['created_at']) ? strtotime($h['created_at']) : 0;
+        $user_msgs = [];
+        foreach ($history as $h) {
+            if (($h['role'] ?? '') === 'user') $user_msgs[] = $h;
+        }
+        // 从后往前找第一条内容不同于本轮的，作为"上一条"
+        for ($i = count($user_msgs) - 1; $i >= 0; $i--) {
+            $candidate = (string) ($user_msgs[$i]['content'] ?? '');
+            if (trim($candidate) !== '' && $candidate !== $query) {
+                $last_user_msg = $candidate;
+                $last_user_time = isset($user_msgs[$i]['created_at'])
+                    ? strtotime($user_msgs[$i]['created_at']) : 0;
                 break;
             }
         }
-        if ($last_user_msg && $last_user_time && (time() - $last_user_time) <= $buffer_ms) {
+        if ($last_user_msg && $last_user_time && (time() - $last_user_time) <= $buffer_ms / 1000) {
             $merged_query = $last_user_msg . "\n---\n" . $query;
             error_log('[lisun online chat] Rapid message merged: ' . mb_substr($last_user_msg, 0, 40) . ' + ' . mb_substr($query, 0, 40));
         }

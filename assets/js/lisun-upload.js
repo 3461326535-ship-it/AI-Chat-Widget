@@ -138,7 +138,10 @@
       if(!selectedFile) return;
       e.preventDefault(); e.stopPropagation();
       var msg = inp.value.trim();
-      if(!msg) return;
+      // 只发图片、不写字时，原来的 `if(!msg) return;` 会让整个提交静默失效：
+      // 上面已经 preventDefault() 拦掉了正常发送，这里又直接返回，什么都不发生。
+      // 线上表现就是"点了发送没反应"。没有文字时给一句占位，让图片照常发出去。
+      if(!msg) msg = 'Please look at this image.';
       var fd = new FormData(); fd.append('file', selectedFile);
       var base = (window.LISUN_CHAT_CONFIG && window.LISUN_CHAT_CONFIG.apiUrl) || '/wp-json/lisun/v1';
       fetch(base + '/upload', { method:'POST', credentials:'include', body:fd })

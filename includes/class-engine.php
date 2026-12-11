@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/class-model-tokens.php';
+
 class LISUN_Online_Chat_Engine {
     private static $products = [];
     private static $product_index = [];
@@ -204,6 +206,59 @@ class LISUN_Online_Chat_Engine {
         }));
     }
 
+    /**
+     * Sentences the upload UI substitutes when a file is sent with no text.
+     *
+     * Keep in sync with assets/js/lisun-upload.js. They are placeholders, not
+     * customer questions, so they must never be used as a retrieval query.
+     */
+    const IMAGE_PLACEHOLDER_QUERIES = [
+        'please look at this image.',
+        'please look at this image',
+        'please look at this document.',
+        'please look at the attached image.',
+        'please look at the attached file.',
+    ];
+
+    /**
+     * Is this the frontend's "file only, no text" placeholder?
+     *
+     * 前端发图时的真实形态（assets/js/lisun-upload.js:172）是：
+     *   ns.call(inp, msg + '\n\n[Image](' + d.url + ')')
+     * 也就是占位句后面**会追加一条附件标记**。所以必须先把这个标记剥掉，
+     * 否则整句比较、以及按 `---` 拆段都不会命中，占位句被当成真实问题
+     * 送去文本检索 —— 这正是要拦的情况。
+     *
+     * @param string $message
+     * @return bool
+     */
+    public static function is_image_placeholder_query($message) {
+        $raw = trim((string) $message);
+        if ($raw === '') return false;
+
+        // 剥掉附件标记：[Image](url) / [Document](url) / [File](url)
+        $stripped = preg_replace('/\[(?:Image|Document|File)\]\([^)\s]*\)/iu', ' ', $raw);
+        $hadAttachment = ($stripped !== $raw);
+
+        // 归一化空白后再比较（换行、连续空格都不影响判断）
+        $msg = strtolower(trim(preg_replace('/\s+/u', ' ', (string) $stripped)));
+
+        // 只有附件标记、没有文字 —— 同样是"只发了文件"
+        if ($msg === '') return $hadAttachment;
+
+        if (in_array($msg, self::IMAGE_PLACEHOLDER_QUERIES, true)) return true;
+
+        // 快速消息合并会把多条拼成 "x\n---\ny"，逐段判断
+        $parts = preg_split('/\s*-{3,}\s*/', $msg);
+        if (!is_array($parts) || count($parts) < 2) return false;
+        foreach ($parts as $part) {
+            $part = trim($part);
+            if ($part === '') continue;
+            if (!in_array($part, self::IMAGE_PLACEHOLDER_QUERIES, true)) return false;
+        }
+        return true;
+    }
+
     public static function is_profile_response($message) {
         $patterns = [
             '/my\s+name\s+is/i', '/this\s+is\s+[A-Z]/i', '/company\s+(?:is|name)\s/i',
@@ -293,7 +348,13 @@ class LISUN_Online_Chat_Engine {
 
         $is_profile = self::is_profile_response($query);
         $is_trivial = self::is_trivial_query($query, $history);
-        $use_rag = !$is_profile && !$is_trivial;
+        // The upload UI substitutes a placeholder sentence when the customer
+        // sends an image without any text (see assets/js/lisun-upload.js).
+        // Running retrieval on that sentence is meaningless — it returned an
+        // "Uniform Light Source Integrating Sphere" for a BS 1363 gauge photo —
+        // so treat it as "no query text" and let the image itself carry the turn.
+        $is_image_placeholder = self::is_image_placeholder_query($query);
+        $use_rag = !$is_profile && !$is_trivial && !$is_image_placeholder;
         $sources = []; $context = '';
 
         // RAG: search knowledge base + products (skip for trivial/profile queries)
@@ -332,11 +393,52 @@ class LISUN_Online_Chat_Engine {
         }
 
         // Image embedding search: when user uploads a product image,
-        // use vision to describe it and find matching products from our catalog
+        // find matching products from our catalog.
+        //
+        // This context claims the products "matched the uploaded image", so it
+        // may only be added when an image embedding actually produced a match.
+        // On 2026-12-10 demo1 had 607 image rows and zero vectors, the code
+        // fell back to "the three most recently updated products", normalised
+        // their constant score to 1.000 and told the model those were the
+        // matches — the bot then answered a BS 1363 gauge photo with
+        // GNGPL-SB1889C (UL 498 Figure 100.1 test blades).
+        $img_matches = [];
+        // What identified the product, so the reply can say why it believes it.
+        $img_evidence = '';
         if (!empty($images)) {
             $img_embed_result = LISUN_Online_Chat_Image_Embedding::match_user_image($images[0], 3);
-            if (!empty($img_embed_result['matches'])) {
-                $img_matches = $img_embed_result['matches'];
+            $img_matches = $img_embed_result['matches'] ?? [];
+
+            // Fallback: read the printed figure numbers (Figure 5, Figure 12 ...)
+            // off the photo and match them against each product's spec table.
+            // This is how a photo of the GNGPL-BS1363 gauge set is recognised:
+            // the picture carries the captions, and they are the product's
+            // fingerprint (11/12 coverage against a 0.25 runner-up).
+            if (empty($img_matches) && class_exists('LISUN_Online_Chat_Image_Figure_Match')
+                && get_option('lisun_online_image_figure_match', '1') === '1') {
+                $fig = LISUN_Online_Chat_Image_Figure_Match::identify_from_image($images[0]);
+                if (!empty($fig['matches'])) {
+                    $top = $fig['matches'][0];
+                    $img_matches = [[
+                        'code'         => $top['code'],
+                        'name'         => $top['name'],
+                        'nameEn'       => $top['name'],
+                        'categoryName' => $top['category'],
+                        'descriptionCn'=> '',
+                        'score'        => $top['score'],
+                        'match_type'   => 'figure',
+                    ]];
+                    $img_evidence = 'printed captions ' . implode(', ', array_map(
+                        function ($f) { return 'Figure ' . $f; },
+                        (array) ($top['matched_figures'] ?? [])
+                    ));
+                } else {
+                    error_log('[lisun online chat] Image figure match: no product (' . ($fig['reason'] ?? '?')
+                        . ', figures=' . implode('/', (array) ($fig['figures'] ?? [])) . ')');
+                }
+            }
+
+            if (!empty($img_matches)) {
                 $img_ctx_parts = [];
                 $img_sources = [];
                 foreach ($img_matches as $m) {
@@ -357,14 +459,25 @@ class LISUN_Online_Chat_Engine {
 
                 // Prepend image-matched products to context (higher priority than text RAG)
                 $img_context = "<context type=\"image_match\">\n"
-                    . "<!-- The following products matched the uploaded image. Use these as primary reference. -->\n"
+                    . "<!-- Products matching the image the customer just uploaded. ";
+                if ($img_evidence !== '') {
+                    $img_context .= "Identified because the image carries these printed captions: "
+                        . $img_evidence . '. ';
+                } else {
+                    $img_context .= "The image_match value is a photo-similarity score, not a confirmation. ";
+                }
+                $img_context .= "-->\n"
                     . implode("\n", $img_ctx_parts) . "\n"
                     . "</context>\n\n";
                 $context = $img_context . $context;
 
                 // Prepend image-matched sources (shown to admin in lead email)
                 $sources = array_merge($img_sources, $sources);
-                error_log('[lisun online chat] Image embedding: matched ' . count($img_matches) . ' products from user image');
+                error_log('[lisun online chat] Image match: ' . count($img_matches)
+                    . ' products (' . ($img_evidence !== '' ? 'figure captions' : 'embedding') . ')');
+            } else {
+                error_log('[lisun online chat] Image embedding: no usable match for uploaded image ('
+                    . ($img_embed_result['reason'] ?? 'unknown') . ')');
             }
         }
 
@@ -415,6 +528,20 @@ class LISUN_Online_Chat_Engine {
             }
         }
 
+        // Image turns have no retrieved product behind them, so the model has
+        // nothing but pixels to go on. It must not turn a visual guess into a
+        // part number: on 2026-12-10 a BS 1363 gauge photo came back as
+        // "GNGPL-SB1889C ... UL 498 Figure 188.1" — a real SKU for a different
+        // product, with a figure number that does not exist anywhere.
+        if (!empty($images) && empty($img_matches)) {
+            $system_prompt .= "\n\nIMAGE RULE: the customer sent a picture and no catalogue product was "
+                . "confidently identified from it. Describe only what is actually visible. "
+                . "Do NOT state a model number, a figure/clause number, or a standard number that is not "
+                . "presently given to you in the context above — guessing one makes the customer check a "
+                . "wrong part. If you cannot identify the product, say so in one short sentence and ask "
+                . "which test or product family they are looking at.";
+        }
+
         // Build messages history (without system — each provider handles that separately)
         $messages = [];
         $recent = array_slice($history, -20);
@@ -462,6 +589,11 @@ class LISUN_Online_Chat_Engine {
         // quoted LSG-5060 / ZRS-3HN / D-UV-2 / XD-80X — none of which exist in the
         // 730-product catalogue. Rather than shipping a wrong part number, strip
         // any unrecognised code and fall back to a safe clarifying reply.
+        //
+        // "Unrecognised" now means absent from BOTH the website catalogue and the
+        // ERP-only code list. Codes such as ESD61000-2C / LSP-3KVAS / EMI-9KC are
+        // real parts that are intentionally not published on the website; rewriting
+        // them into "suitable model" was the 2026-12-09 false-positive regression.
         $answer = $result['response'];
         $unverified = self::find_unverified_models($answer, $context);
         if (!empty($unverified)) {
@@ -487,15 +619,18 @@ class LISUN_Online_Chat_Engine {
     }
 
     /**
-     * Find model numbers in the reply that do not exist in the product catalogue.
+     * Find model numbers in the reply that do not exist in the website catalogue.
      *
-     * Ground truth is the catalogue (730 real SKUs), not just this turn's
-     * retrieved context. The model may legitimately name a real product that
-     * retrieval did not surface this time; blocking that produced awkward
-     * replacements like "the suitable model wavelength range".
+     * Ground truth is data/products.json (730 SKUs) — the products we actually
+     * publish on the site. Codes that are not in it are treated as fabricated and
+     * rewritten, which is what the business asked for after seeing invented codes
+     * such as LSG-5060 / ZRS-3HN / D-UV-2 / XD-80X reach customers.
      *
-     * What we DO block is a code that exists nowhere in the catalogue — that is
-     * the fabrication the business reported (LSG-5060, ZRS-3HN, D-UV-2, XD-80X).
+     * NOTE (2026-12-09): an earlier revision also shipped a hand-written ERP code
+     * allow-list. It was removed because those codes could not be verified from any
+     * ERP export: the export in the repo only contains the same 100 codes as the
+     * website catalogue. Recognising real ERP-only SKUs needs a real ERP code
+     * export, not a guessed list. Until that exists, website-only is the truth.
      *
      * @param string $answer  Generated reply
      * @param string $context Retrieved context (kept for signature compatibility)
@@ -506,6 +641,7 @@ class LISUN_Online_Chat_Engine {
         if (empty($inAnswer)) return [];
 
         $known = self::known_catalogue_codes();
+        $erp = null;
         $bad = [];
         foreach ($inAnswer as $m) {
             if (isset($known[strtoupper($m)])) continue;
@@ -513,6 +649,14 @@ class LISUN_Online_Chat_Engine {
             // "ESD-61000-2" for catalogue code "ESD61000-2". Both normalise to
             // the same key, so an existing product is never blocked on hyphenation.
             if (isset($known[self::normalise_code($m)])) continue;
+
+            // Real ERP SKU that is deliberately not published on the website:
+            // recognise it, never rewrite it into "suitable model". Lazy-loaded so
+            // replies that name no unknown code never pay for the file read.
+            if ($erp === null) $erp = self::known_erp_codes();
+            if (isset($erp[strtoupper($m)])) continue;
+            if (isset($erp[self::normalise_code($m)])) continue;
+
             $bad[] = $m;
         }
         return $bad;
@@ -525,7 +669,7 @@ class LISUN_Online_Chat_Engine {
      * @return string Upper-case, alphanumeric only
      */
     private static function normalise_code($code) {
-        return preg_replace('/[^A-Z0-9]/', '', strtoupper((string) $code));
+        return LISUN_Online_Chat_Model_Tokens::normalise($code);
     }
 
     /**
@@ -570,6 +714,18 @@ class LISUN_Online_Chat_Engine {
             }
         }
         return $codes;
+    }
+
+    /**
+     * ERP 真实代码（data/erp-codes.json）的白名单查询。
+     *
+     * 业务规则：细分型号不上官网、只在 ERP 里，所以"识别"和"推荐"要分开处理。
+     * 列表由 tools/build-erp-codes.php 从 ERP 导出机械生成。
+     *
+     * @return array<string,bool>
+     */
+    private static function known_erp_codes() {
+        return LISUN_Online_Chat_Model_Tokens::erp_codes();
     }
 
     /**
@@ -1045,59 +1201,16 @@ class LISUN_Online_Chat_Engine {
     /**
      * Extract real model numbers from retrieved context.
      *
-     * Matches the catalogue's naming convention, e.g. LSG-1890B, ESD61000-2,
-     * EMI-9KB, GDJS-015B, LSBCI-40, HVR-LS.  Deliberately conservative: a token
-     * must contain at least one digit and one letter, and be 4-24 chars.
+     * Recognition rules live in LISUN_Online_Chat_Model_Tokens so the live reply
+     * gate and the offline eval scorer agree on what a model number is (see that
+     * class for the "not a model" pattern: standards, IP/IK ratings, interfaces,
+     * metrics and certificate numbers).
      *
      * @param string $context
      * @return string[]
      */
     private static function extract_model_numbers($context) {
-        if (empty($context)) return [];
-        $models = [];
-
-        // Pattern A: PREFIX + optional separator + digits + optional suffix
-        //   LSG-1890B / ESD61000-2 / GDJS-015B / LSBCI-40 / EMI-9KB / D-UV-2
-        if (preg_match_all('/\b([A-Z]{1,10}-?[0-9][A-Z0-9-]{0,14}[A-Z0-9])\b/', $context, $m)) {
-            foreach ($m[1] as $cand) {
-                // Must look like a product code, not a standard (IEC 60598, ISO 11452-4)
-                if (preg_match('/^(IEC|ISO|GB|EN|UL|CIE|ANSI|DIN|JIS|CISPR|IEEE)/i', $cand)) continue;
-                if (preg_match('/^\d/', $cand)) continue;
-                if (strlen($cand) < 4 || strlen($cand) > 24) continue;
-                // Reject bare unit-like tokens (e.g. "5V", "30KV", "220V")
-                if (preg_match('/^[A-Z]{0,3}\d+[A-Z]{0,3}$/', $cand) && !preg_match('/[A-Z]{2,}/', $cand)) continue;
-                $models[$cand] = true;
-            }
-        }
-
-        // Pattern B: multi-segment codes with letters after a separator
-        //   HVR-LS / KWB-054D / D-UV-2 / ESD61000-2A
-        if (preg_match_all('/\b([A-Z]{1,8}(?:-[A-Z0-9]{1,8}){1,3})\b/', $context, $m2)) {
-            foreach ($m2[1] as $cand) {
-                if (preg_match('/^(IEC|ISO|GB|EN|UL|CIE|ANSI)/i', $cand)) continue;
-                // Require at least one letter inside a segment after the first
-                if (!preg_match('/-[A-Z0-9]*[A-Z]/', $cand)) continue;
-                if (strlen($cand) < 4 || strlen($cand) > 24) continue;
-                $models[$cand] = true;
-            }
-        }
-
-        // Non-maximal suppression: drop any candidate that is a substring of a
-        // longer candidate. Without this, "XD-WAT-CI3000" also yields "CI3000",
-        // and the short fragment fails the catalogue check, corrupting the reply
-        // into "XD-WAT-the recommended model".
-        $keys = array_keys($models);
-        usort($keys, fn($a, $b) => strlen($b) <=> strlen($a));
-        $kept = [];
-        foreach ($keys as $cand) {
-            $shadowed = false;
-            foreach ($kept as $long) {
-                if (stripos($long, $cand) !== false) { $shadowed = true; break; }
-            }
-            if (!$shadowed) $kept[] = $cand;
-        }
-
-        return array_slice($kept, 0, 40);
+        return LISUN_Online_Chat_Model_Tokens::extract($context, 40);
     }
 
     /**

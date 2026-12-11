@@ -36,12 +36,22 @@ abstract class LISUN_Online_Chat_LLM_Provider {
 
     public function supports_vision() { return false; }
 
+    /**
+     * 单张图片允许的最大字节数。客户上传/粘贴的图片已经过前端压缩，
+     * 8MB 足够；再大基本是误传或恶意 URL，拉回来只会撑爆内存。
+     */
+    const MAX_IMAGE_BYTES = 8388608;
+
     public function fetch_images($image_urls) {
         $images = [];
-        $upload_dir = wp_upload_dir();
         foreach ($image_urls as $url) {
             if (strpos($url, 'data:') === 0) {
                 if (preg_match('/^data:(image\/\w+);base64,(.+)$/', $url, $m)) {
+                    // base64 每 4 个字符对应 3 字节，先按长度判断再解码
+                    if (strlen($m[2]) * 3 / 4 > self::MAX_IMAGE_BYTES) {
+                        error_log('[lisun online chat] fetch_images: inline image too large, skipped');
+                        continue;
+                    }
                     $images[] = ['url' => $url, 'data' => $m[2], 'mime' => $m[1]];
                 }
                 continue;
@@ -52,13 +62,26 @@ abstract class LISUN_Online_Chat_LLM_Provider {
             $local_path = ABSPATH . ltrim($url_path, '/');  // e.g. /www/wwwroot/.../wp-content/uploads/...
             $body = false;
             if (file_exists($local_path)) {
+                if (filesize($local_path) > self::MAX_IMAGE_BYTES) {
+                    error_log('[lisun online chat] fetch_images: local image too large, skipped: ' . $local_path);
+                    continue;
+                }
                 $body = file_get_contents($local_path);
             } else {
                 error_log('[lisun online chat] fetch_images: local file not found at ' . $local_path . ' for URL ' . $url);
                 // Fallback: HTTP download
-                $resp = wp_remote_get($url, ['timeout' => 20, 'sslverify' => false]);
+                $resp = wp_remote_get($url, [
+                    'timeout'   => 20,
+                    'sslverify' => false,
+                    // limit_response_size 让 WP 在超过上限时截断，避免把大文件整个读进内存
+                    'limit_response_size' => self::MAX_IMAGE_BYTES,
+                ]);
                 if (is_wp_error($resp)) { error_log('[lisun online chat] fetch_images HTTP failed: ' . $resp->get_error_message()); continue; }
                 $body = wp_remote_retrieve_body($resp);
+                if (strlen((string) $body) >= self::MAX_IMAGE_BYTES) {
+                    error_log('[lisun online chat] fetch_images: remote image too large, skipped: ' . $url);
+                    continue;
+                }
             }
             if (empty($body)) { error_log('[lisun online chat] fetch_images: empty body for ' . $url); continue; }
             $ext = strtolower(pathinfo(parse_url($url, PHP_URL_PATH), PATHINFO_EXTENSION));
@@ -92,7 +115,7 @@ abstract class LISUN_Online_Chat_LLM_Provider {
      * @param array  $messages      Array of ['role' => 'user'|'assistant', 'content' => string]
      * @return string|null Response text, or null on failure
      */
-    abstract public function call_api($system_prompt, $messages);
+    abstract public function call_api($system_prompt, $messages, $images = []);
 
     /**
      * Normalize conversation history to standard format.
@@ -142,11 +165,20 @@ class LISUN_Online_Chat_DeepSeek_Provider extends LISUN_Online_Chat_LLM_Provider
     public function get_default_model()   { return 'deepseek-chat'; }
     public function get_default_max_tokens() { return 1536; }
 
-    public function call_api($system_prompt, $messages) {
+    /**
+     * DeepSeek 实测支持图片输入：用一张红底蓝方块图直接打 /chat/completions，
+     * 带 image_url 返回 "Red and blue."（2026-12-10 验证）。
+     * 所以这里必须把 $images 透传下去；否则用户上传的图片会被静默丢弃，
+     * AI 只能回"请分享链接或型号"——线上就是这样表现的。
+     */
+    public function supports_vision()     { return true; }
+
+    public function call_api($system_prompt, $messages, $images = []) {
         return $this->_call_openai_compatible(
             'https://api.deepseek.com/chat/completions',
             $system_prompt,
-            $messages
+            $messages,
+            $images
         );
     }
 
@@ -263,7 +295,7 @@ class LISUN_Online_Chat_Anthropic_Provider extends LISUN_Online_Chat_LLM_Provide
     public function get_default_model()   { return 'claude-sonnet-4-20250514'; }
     public function get_default_max_tokens() { return 1536; }
 
-    public function call_api($system_prompt, $messages) {
+    public function call_api($system_prompt, $messages, $images = []) {
         // Anthropic: system is top-level, messages only contain user/assistant
         $body = [
             'model'      => $this->get_model(),
@@ -317,7 +349,7 @@ class LISUN_Online_Chat_Gemini_Provider extends LISUN_Online_Chat_LLM_Provider {
     public function get_default_model()   { return 'gemini-2.0-flash'; }
     public function get_default_max_tokens() { return 1536; }
 
-    public function call_api($system_prompt, $messages) {
+    public function call_api($system_prompt, $messages, $images = []) {
         $model = $this->get_model();
 
         // Build contents array — Gemini uses "model" role for assistant
@@ -385,11 +417,14 @@ class LISUN_Online_Chat_Grok_Provider extends LISUN_Online_Chat_DeepSeek_Provide
     public function get_default_model()   { return 'grok-2-latest'; }
     public function get_default_max_tokens() { return 1536; }
 
-    public function call_api($system_prompt, $messages) {
+    public function supports_vision()     { return true; }
+
+    public function call_api($system_prompt, $messages, $images = []) {
         return $this->_call_openai_compatible(
             'https://api.x.ai/v1/chat/completions',
             $system_prompt,
-            $messages
+            $messages,
+            $images
         );
     }
 }

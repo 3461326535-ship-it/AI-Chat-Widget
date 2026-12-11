@@ -1,0 +1,364 @@
+{
+    "dataset": "lisun-presales-corpus-2026-11",
+    "version": "1.0.0",
+    "seed": 20261130,
+    "split": "test",
+    "cases": [
+        {
+            "id": "c-145532-02",
+            "com_id": "145532",
+            "item_index": 2,
+            "source_kind": "mail",
+            "source_ref": "conversations[com_id=145532]/items[2]",
+            "q_date": "Nov 24, 2026 1:53:27 PM",
+            "q_subject": "Request for Quotation – 10 kV Surge Generator with 3-Phase 64A and 32A CDN",
+            "question": "We require a quotation for a 10 kV Surge Generator with 3-phase, 64A and 34A CDN, compliant with IEC 61000-4-5.\nKindly share your quotation along with the following details:\nTechnical specifications and configuration.\nCompatibility with IEC 61000-4-5 standard.\nDetails of the 3-Phase, 64A and 34A CDN.\nNABL-accredited full equipment calibration certificate covering the generator and CDN.\nDelivery lead time and warranty details.\nInstallation, commissioning and training support.\nPlease share your best commercial offer and technical datasheet for our evaluation.",
+            "question_chars": 563,
+            "raw_question_chars": 673,
+            "source_context": null,
+            "language": "en",
+            "language_confidence": "high",
+            "language_basis": "default",
+            "flags": {
+                "contains_standard": true,
+                "contains_model_in_question": false,
+                "is_multi_question": false
+            },
+            "ground_truth": {
+                "expected_codes": [],
+                "expected_codes_basis": "unknown",
+                "expected_code_confidence": "unknown",
+                "expected_products": [],
+                "expected_family": null,
+                "expected_category": "EMI and EMC Test System",
+                "category_basis": "question_keywords",
+                "codes_in_question": [],
+                "asked_fields": [],
+                "ask_fields_category": "EMI and EMC Test System",
+                "mapped_must_ask": [],
+                "unknown_fields": [
+                    "expected_codes",
+                    "asked_fields"
+                ]
+            },
+            "sales_reply": "Thanks for your mail, regarding below inquiry, we have replied you at another mail as below photo, please check and reply us.\nBy the way, if need test 3Phase EUT, please confirm what's the maximum voltage & current of your 3Phase EUT?",
+            "sales_reply_raw_chars": 248,
+            "review": {
+                "reviewed": false,
+                "note": ""
+            }
+        },
+        {
+            "id": "c-157958-01",
+            "com_id": "157958",
+            "item_index": 1,
+            "source_kind": "mail",
+            "source_ref": "conversations[com_id=157958]/items[1]",
+            "q_date": "Nov 24, 2026 12:52:15 PM",
+            "q_subject": "Request for Quotation – Impulse Voltage Generator (PN: SUG255)",
+            "question": "We are currently evaluating testing equipment requirements and are interested in procuring an Impulse Voltage Generator (PN: SUG255).\nKindly provide your best quotation for the above-mentioned equipment along with the following details:\nTechnical datasheet/specifications\nLead time for delivery\nWarranty details\nPayment terms\nWarranty and after-sales support details\nApplicable taxes and shipping charges\nPlease also confirm the availability of the equipment and validity of the quotation.\nWe look forward to receiving your quotation at the earliest.",
+            "question_chars": 550,
+            "raw_question_chars": 794,
+            "source_context": null,
+            "language": "en",
+            "language_confidence": "high",
+            "language_basis": "default",
+            "flags": {
+                "contains_standard": false,
+                "contains_model_in_question": true,
+                "is_multi_question": false
+            },
+            "ground_truth": {
+                "expected_codes": [
+                    "SUG255"
+                ],
+                "expected_codes_basis": "question_model",
+                "expected_code_confidence": "medium",
+                "expected_products": [
+                    {
+                        "code": "SUG255",
+                        "nameEn": "Impulse Voltage Generators | Impulse Generators",
+                        "category": "Electrical Safety Tester"
+                    }
+                ],
+                "expected_family": "Impulse Voltage Generators | Impulse Generators",
+                "expected_category": "Electrical Safety Tester",
+                "category_basis": "code",
+                "codes_in_question": [
+                    "SUG255"
+                ],
+                "asked_fields": [
+                    {
+                        "field": "budget",
+                        "evidence": "5. May I know your budget?"
+                    },
+                    {
+                        "field": "eut",
+                        "evidence": "1. What product you need to test?"
+                    },
+                    {
+                        "field": "parameter",
+                        "evidence": "3. What max. output voltage you are required?"
+                    },
+                    {
+                        "field": "standard",
+                        "evidence": "2. Which IEC standard does it required to meet?"
+                    }
+                ],
+                "ask_fields_category": "Electrical Safety Tester",
+                "mapped_must_ask": [
+                    {
+                        "index": 0,
+                        "field": "eut",
+                        "text": "What product will you test?"
+                    },
+                    {
+                        "index": 1,
+                        "field": "standard",
+                        "text": "Which safety standard and clause (IEC 60335 / 62368 / 60884)?"
+                    },
+                    {
+                        "index": 2,
+                        "field": "parameter",
+                        "text": "What test level do you need (voltage / current / resistance range)?"
+                    }
+                ],
+                "unknown_fields": []
+            },
+            "sales_reply": "Regarding your inquiry, to make sure quote you the Right Products, our engineer dept has the following questions:\n1. What product you need to test?\n2. Which IEC standard does it required to meet?\n3. What max. output voltage you are required?\n4. What Impedance of Generator you are required?\n5. May I know your budget?\nLooking forward to your quick replying, then we will make a detail solution and formal quotation for you. Thanks and have a nice day!",
+            "sales_reply_raw_chars": 1329,
+            "review": {
+                "reviewed": false,
+                "note": ""
+            }
+        },
+        {
+            "id": "c-167708-01",
+            "com_id": "167708",
+            "item_index": 1,
+            "source_kind": "chat_transcript",
+            "source_ref": "conversations[com_id=167708]/items[1]",
+            "q_date": "Nov 24, 2026 6:10:43 AM",
+            "q_subject": "Missed chat on www.[customer].com at Monday, November 23, 2026, at\n21:38 (GMT+0)",
+            "question": "I need quotation to this product: Test Probe D of IEC 61032 – Straight Test Probe Product No: SMT-1204",
+            "question_chars": 102,
+            "raw_question_chars": 671,
+            "source_context": null,
+            "language": "en",
+            "language_confidence": "high",
+            "language_basis": "default",
+            "flags": {
+                "contains_standard": true,
+                "contains_model_in_question": true,
+                "is_multi_question": false
+            },
+            "ground_truth": {
+                "expected_codes": [
+                    "SMT-1204"
+                ],
+                "expected_codes_basis": "sales_reply",
+                "expected_code_confidence": "high",
+                "expected_products": [
+                    {
+                        "code": "SMT-1204",
+                        "nameEn": "Test Probe D of IEC 61032 - Straight Test Probe",
+                        "category": "Gauges for Plugs and Sockets"
+                    }
+                ],
+                "expected_family": "Test Probe D of IEC 61032 - Straight Test Probe",
+                "expected_category": "Gauges for Plugs and Sockets",
+                "category_basis": "code",
+                "codes_in_question": [
+                    "SMT-1204"
+                ],
+                "asked_fields": [],
+                "ask_fields_category": "Gauges for Plugs and Sockets",
+                "mapped_must_ask": [],
+                "unknown_fields": [
+                    "asked_fields"
+                ]
+            },
+            "sales_reply": "Regarding your inquiry, here you can find the quotation of our SMT-1204 Straight Test Probe as attached, please check and let me know your comments, thank you",
+            "sales_reply_raw_chars": 750,
+            "review": {
+                "reviewed": false,
+                "note": ""
+            }
+        },
+        {
+            "id": "c-167709-01",
+            "com_id": "167709",
+            "item_index": 1,
+            "source_kind": "mail",
+            "source_ref": "conversations[com_id=167709]/items[1]",
+            "q_date": "Nov 24, 2026 5:43:05 AM",
+            "q_subject": "New RFQ - lisungroup.com - Abandoned",
+            "question": "LUXOMETRO PPFD",
+            "question_chars": 14,
+            "raw_question_chars": 368,
+            "source_context": null,
+            "language": "es",
+            "language_confidence": "medium",
+            "language_basis": "keywords",
+            "flags": {
+                "contains_standard": false,
+                "contains_model_in_question": false,
+                "is_multi_question": false
+            },
+            "ground_truth": {
+                "expected_codes": [],
+                "expected_codes_basis": "unknown",
+                "expected_code_confidence": "unknown",
+                "expected_products": [],
+                "expected_family": null,
+                "expected_category": "LED Test Instrument",
+                "category_basis": "question_keywords",
+                "codes_in_question": [],
+                "asked_fields": [
+                    {
+                        "field": "budget",
+                        "evidence": "3. What is your budget range for this order?"
+                    },
+                    {
+                        "field": "parameter",
+                        "evidence": "2. What is the relevant parameters of the product you will test?"
+                    },
+                    {
+                        "field": "resale",
+                        "evidence": "4. Do you buy the instruments for yourself or resell it to your customers?"
+                    },
+                    {
+                        "field": "standard",
+                        "evidence": "5. What's the detail standard such as IEC/EN/ISO you want to meet?"
+                    }
+                ],
+                "ask_fields_category": "LED Test Instrument",
+                "mapped_must_ask": [
+                    {
+                        "index": 0,
+                        "field": "parameter",
+                        "text": "What parameters do you need to measure (luminous flux / CCT / CRI / PPFD)?"
+                    }
+                ],
+                "unknown_fields": [
+                    "expected_codes"
+                ]
+            },
+            "sales_reply": "Hello [customer]\nRegarding your inquiry, to make sure quote you the Right Products, our engineer dept has the following questions:\n1. Could you please tell me what's product (EUT) you will test?\n2. What is the relevant parameters of the product you will test?\n3. What is your budget range for this order?\n4. Do you buy the instruments for yourself or resell it to your customers?\n5. What's the detail standard such as IEC/EN/ISO you want to meet?\nLooking forward to your quick replying, then we will make a detail solution and formal quotation for you. Thanks and have a nice day!",
+            "sales_reply_raw_chars": 1175,
+            "review": {
+                "reviewed": false,
+                "note": ""
+            }
+        },
+        {
+            "id": "c-167712-01",
+            "com_id": "167712",
+            "item_index": 1,
+            "source_kind": "form_message",
+            "source_ref": "conversations[com_id=167712]/items[1]",
+            "q_date": "Nov 24, 2026 1:18:02 PM",
+            "q_subject": "New RFQ - lisungroup.cn",
+            "question": "想要了解贵司这边UL94垂直燃烧试验机",
+            "question_chars": 19,
+            "raw_question_chars": 212,
+            "source_context": "水平垂直燃烧试验仪",
+            "language": "zh",
+            "language_confidence": "high",
+            "language_basis": "script",
+            "flags": {
+                "contains_standard": true,
+                "contains_model_in_question": false,
+                "is_multi_question": false
+            },
+            "ground_truth": {
+                "expected_codes": [
+                    "HVR-LS"
+                ],
+                "expected_codes_basis": "sales_reply",
+                "expected_code_confidence": "high",
+                "expected_products": [
+                    {
+                        "code": "HVR-LS",
+                        "nameEn": "Horizontal Vertical Flame Test Chamber",
+                        "category": "Electrical Safety Tester"
+                    }
+                ],
+                "expected_family": "Horizontal Vertical Flame Test Chamber",
+                "expected_category": "Electrical Safety Tester",
+                "category_basis": "code",
+                "codes_in_question": [],
+                "asked_fields": [],
+                "ask_fields_category": "Electrical Safety Tester",
+                "mapped_must_ask": [],
+                "unknown_fields": [
+                    "asked_fields"
+                ]
+            },
+            "sales_reply": "朱经理，您好~\n根据贵司的测试要求，请查收附件我们的产品UL94水平垂直燃烧试验仪HVR-LS报价单 QTLS20263921 ，注意此报价为含税13%报价。\n关于设备或者报价有任何疑问，请随时联系我们，谢谢~",
+            "sales_reply_raw_chars": 105,
+            "review": {
+                "reviewed": false,
+                "note": ""
+            }
+        },
+        {
+            "id": "c-167740-01",
+            "com_id": "167740",
+            "item_index": 1,
+            "source_kind": "form_message",
+            "source_ref": "conversations[com_id=167740]/items[1]",
+            "q_date": "Nov 27, 2026 5:44:23 AM",
+            "q_subject": "New RFQ - lisungroup.com - Completely",
+            "question": "we are looking for high-voltage electrostatic discharge equipment up to 100 kV, or a value close to that. Could you let me know if you have any options that meet these requirements?",
+            "question_chars": 181,
+            "raw_question_chars": 1010,
+            "source_context": "Surge Generator",
+            "language": "en",
+            "language_confidence": "high",
+            "language_basis": "default",
+            "flags": {
+                "contains_standard": false,
+                "contains_model_in_question": false,
+                "is_multi_question": false
+            },
+            "ground_truth": {
+                "expected_codes": [],
+                "expected_codes_basis": "unknown",
+                "expected_code_confidence": "unknown",
+                "expected_products": [],
+                "expected_family": null,
+                "expected_category": "EMI and EMC Test System",
+                "category_basis": "question_keywords",
+                "codes_in_question": [],
+                "asked_fields": [
+                    {
+                        "field": "budget",
+                        "evidence": "3. May we know what's your budget price for this high-voltage electrostatic discharge equipment? And when do you plan purchase this equipment?"
+                    },
+                    {
+                        "field": "standard",
+                        "evidence": "2. Please confirm which the specific of IEC standards you need comply this electrostatic discharge test? Do you have any reference product?"
+                    }
+                ],
+                "ask_fields_category": "EMI and EMC Test System",
+                "mapped_must_ask": [
+                    {
+                        "index": 1,
+                        "field": "standard",
+                        "text": "Which specific IEC/EN standard and clause must it meet?"
+                    }
+                ],
+                "unknown_fields": [
+                    "expected_codes"
+                ]
+            },
+            "sales_reply": "Regarding below inquiry, to make sure quote the Right Products to you, our engineer have some questions as following:\n1. Could you tell us what's kind of test sample (DUT) you need test?\n2. Please confirm which the specific of IEC standards you need comply this electrostatic discharge test? Do you have any reference product?\n3. May we know what's your budget price for this high-voltage electrostatic discharge equipment? And when do you plan purchase this equipment?\nLooking forward to your feedback, thanks!",
+            "sales_reply_raw_chars": 1382,
+            "review": {
+                "reviewed": false,
+                "note": ""
+            }
+        }
+    ]
+}
