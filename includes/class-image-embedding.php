@@ -395,77 +395,25 @@ class LISUN_Online_Chat_Image_Embedding {
     /**
      * Generate a multimodal embedding vector for an image.
      *
-     * Uses the Volcano Ark multimodal embedding API to embed an image directly
-     * into a 1024d vector space. This captures visual features (logo, color, fonts,
-     * enclosure design) that text descriptions cannot represent.
+     * 只从字节求向量，**不再把 URL 交给接口去抓**。
      *
-     * @param string $image_url  Full URL to the image
+     * 为什么删掉 URL 回退（2026-12-11 复审）：fetch_image_binary() 会因字节数
+     * 或像素数超限返回 null，而原来的回退分支会把这个 URL 原样交给向量服务，
+     * 等于服务端的大小/像素限制被完全绕过 —— 超限的图照样被拉取。现在拿不到
+     * 合法字节就直接结束，不消耗 API、也不给外部服务递地址。
+     *
+     * @param string $image_url  Full URL or allowed local path to the image
      * @return array|null  Float vector, or null on failure
      */
     public static function get_image_embedding($image_url) {
-        // 本地能拿到字节就直接用字节求向量：接口去抓 URL 这条路在 demo1 上
-        // 既会撞死域名（web.lisungroup.com 已不解析），也会撞 Cloudflare 超时。
         $binary = self::fetch_image_binary($image_url);
-        if ($binary !== null) {
-            $vector = self::embed_image_binary($binary);
-            if (!empty($vector)) return $vector;
-        }
-
-        $provider = self::get_embedding_provider();
-        if (!$provider) {
-            error_log('[lisun online chat] Image embedding: no multimodal embedding provider available');
+        if ($binary === null) {
+            error_log('[lisun online chat] Image embedding: image rejected or unreadable, skipped: '
+                . mb_substr((string) $image_url, 0, 120));
             return null;
         }
 
-        // Chat and embedding are different 接入点 (endpoint IDs) on Volcano Ark.
-        // Use the dedicated image-embedding 接入点 if configured; fall back to the bare model name.
-        $model = get_option('lisun_online_image_embedding_model', self::EMBEDDING_MODEL);
-        if ($model === '') $model = self::EMBEDDING_MODEL;
-
-        $body = [
-            'model'            => $model,
-            'input'            => [
-                ['type' => 'image_url', 'image_url' => ['url' => $image_url]],
-            ],
-            'encoding_format'  => 'float',
-        ];
-        // ep-xxx endpoints have a fixed output dimension; only bare model names
-        // accept an explicit `dimensions` request.
-        if (strpos($model, 'ep-') !== 0) {
-            $body['dimensions'] = self::EMBEDDING_DIMENSIONS;
-        }
-
-        $response = wp_remote_post(self::EMBEDDING_ENDPOINT, [
-            'timeout' => 10,
-            'headers' => [
-                'Content-Type'  => 'application/json',
-                'Authorization' => 'Bearer ' . $provider->get_api_key(),
-            ],
-            'body' => json_encode($body),
-        ]);
-
-        if (is_wp_error($response)) {
-            error_log('[lisun online chat] Image embedding: embedding API error: ' . $response->get_error_message());
-            return null;
-        }
-
-        $status = wp_remote_retrieve_response_code($response);
-        if ($status !== 200) {
-            $resp_body = wp_remote_retrieve_body($response);
-            error_log('[lisun online chat] Image embedding: embedding HTTP ' . $status . ': ' . substr($resp_body, 0, 300));
-            return null;
-        }
-
-        $data = json_decode(wp_remote_retrieve_body($response), true);
-        // Multimodal endpoint returns data.embedding (object); the plain text
-        // endpoint returns data[0].embedding (array). Support both.
-        $vector = $data['data']['embedding'] ?? ($data['data'][0]['embedding'] ?? null);
-
-        if ($vector === null) {
-            error_log('[lisun online chat] Image embedding: no embedding in response from ' . $provider->get_id());
-        }
-
-        return $vector;
+        return self::embed_image_binary($binary);
     }
 
     /**
@@ -1575,7 +1523,34 @@ class LISUN_Online_Chat_Image_Embedding {
      */
     public static function get_stats() {
         $counts = self::count_stored();
-        return self::build_stats((int) $counts['rows'], $counts);
+        $total  = (int) $counts['rows'];
+
+        // 空表不能直接判"全部完成"。新装站点第一次跑时表是空的，用行数当分母
+        // 会得到 remaining=0，自动建索引永远不会启动，功能等于没有。
+        // 这时改用 ACF 里登记了多少张图（一次 COUNT，不扫产品、不取 meta）。
+        if ($total === 0) {
+            $total = self::count_expected_images();
+        }
+
+        return self::build_stats($total, $counts);
+    }
+
+    /**
+     * ACF 里一共登记了多少张产品图（槽位行数，含同图重复）。
+     *
+     * 只做一次 COUNT，用于"表还是空的"时判断有没有活要干。
+     * 不取产品、不解析 meta 值 —— 这个函数会被 admin_init 路径调到。
+     *
+     * @return int
+     */
+    public static function count_expected_images() {
+        global $wpdb;
+
+        return (int) $wpdb->get_var(
+            "SELECT COUNT(*) FROM {$wpdb->postmeta}
+              WHERE meta_key LIKE 'product-image\\_%\\_product-image-item'
+                AND meta_key NOT LIKE '\\_product-image%'"
+        );
     }
 
     /**

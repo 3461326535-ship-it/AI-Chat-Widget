@@ -200,12 +200,52 @@ class LISUN_Online_Chat_API {
         // Image response (existing behavior)
         $size = @getimagesize($dest);
 
+        // 记到本会话的上传清单：/chat 只接受这份清单里的图，
+        // 否则客户可以把任意一张本站 uploads 地址（比如别的客户上传的图、
+        // 或者目录产品图）塞进 images 让服务端去读。
+        $sid = LISUN_Online_Chat_Session::get_or_create_session_id('chat');
+        self::remember_upload($sid, $url);
+
         return new WP_REST_Response([
             'url'    => $url,
             'width'  => $size[0] ?? 0,
             'height' => $size[1] ?? 0,
             'mime'   => $mime,
         ], 200);
+    }
+
+    /**
+     * 记住"这个会话上传过这张图"。
+     *
+     * 存 transient 而不是数据库：上传清单只需要活一小时，过期自动清。
+     *
+     * @param string $sid
+     * @param string $url
+     * @return void
+     */
+    private static function remember_upload($sid, $url) {
+        if ($sid === '' || $url === '') return;
+        $key  = 'lisun_uploads_' . md5($sid);
+        $list = get_transient($key);
+        if (!is_array($list)) $list = [];
+        $list[$url] = time();
+        if (count($list) > 20) {
+            $list = array_slice($list, -20, null, true);
+        }
+        set_transient($key, $list, HOUR_IN_SECONDS);
+    }
+
+    /**
+     * 这张图是不是本会话上传的。
+     *
+     * @param string $sid
+     * @param string $url
+     * @return bool
+     */
+    private static function is_remembered_upload($sid, $url) {
+        if ($sid === '' || $url === '') return false;
+        $list = get_transient('lisun_uploads_' . md5($sid));
+        return is_array($list) && isset($list[$url]);
     }
 
     /* ── POST /chat ── */
@@ -215,13 +255,20 @@ class LISUN_Online_Chat_API {
      *
      * `/chat` 的 images 直接来自请求体。之前原样传给图片匹配，而匹配端会
      * 读本地文件或发 HTTP 请求 —— 等于把服务器当代理用（SSRF：可以指向内网、
-     * 云元数据地址），而且不限大小。这里只放行本站 uploads 目录下的地址，
-     * 也就是只有经过 `/upload` 端点落到本站的图才参与识别。
+     * 云元数据地址），而且不限大小。
      *
-     * @param mixed $images
+     * 两道条件缺一不可：
+     *   1. `is_allowed_image_source()` 挡协议/host/路径/大小；
+     *   2. `is_remembered_upload()` 要求这张图确实是**本会话**通过 /upload 传上来的。
+     *      只做第 1 条是不够的 —— 本站 uploads 下还有别人的图、目录产品图，
+     *      只校验 host+路径的话，客户随便拼一个地址就能让服务端去读。
+     * 内联 data URL 不走 /upload，内容即字节，靠大小限制兜住。
+     *
+     * @param mixed  $images
+     * @param string $sid     当前会话 ID
      * @return array 通过校验的地址（最多 3 张）
      */
-    private static function sanitize_image_urls($images) {
+    private static function sanitize_image_urls($images, $sid = '') {
         if (!is_array($images)) return [];
 
         $site_host = wp_parse_url(home_url(), PHP_URL_HOST);
@@ -229,11 +276,20 @@ class LISUN_Online_Chat_API {
 
         foreach ($images as $url) {
             if (!LISUN_Online_Chat_Image_Embedding::is_allowed_image_source($url, $site_host)) {
-                error_log('[lisun online chat] image rejected: '
+                error_log('[lisun online chat] image rejected (source not allowed): '
                     . (is_string($url) ? mb_substr($url, 0, 120) : gettype($url)));
                 continue;
             }
-            $out[] = trim($url);
+
+            $clean = trim($url);
+            $is_inline = (strpos($clean, 'data:') === 0);
+            if (!$is_inline && !self::is_remembered_upload($sid, $clean)) {
+                error_log('[lisun online chat] image rejected (not uploaded in this session): '
+                    . mb_substr($clean, 0, 120));
+                continue;
+            }
+
+            $out[] = $clean;
             if (count($out) >= 3) break;
         }
 
@@ -245,7 +301,7 @@ class LISUN_Online_Chat_API {
         LISUN_Online_Chat_Session::capture_tracking_data($sid);
         $params = $request->get_json_params();
         $query  = trim(sanitize_text_field($params['message'] ?? ''));
-        $images = self::sanitize_image_urls($params['images'] ?? []);
+        $images = self::sanitize_image_urls($params['images'] ?? [], $sid);
         $documents = $params['documents'] ?? [];
         $consult_type = sanitize_text_field($params['consultType'] ?? '');
 

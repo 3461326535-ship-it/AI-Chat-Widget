@@ -309,6 +309,33 @@ check('占位 + 真实问题 → 不是占位',
     LISUN_Online_Chat_Engine::is_image_placeholder_query($placeholder . "\n---\nDo you have BS 1363?") === false);
 check('真实问题 + 占位 → 不是占位',
     LISUN_Online_Chat_Engine::is_image_placeholder_query("Do you have BS 1363?\n---\n" . $placeholder) === false);
+
+// ── 13. 图片超限后不得回退 URL 给向量服务 ──
+echo "\n[13] 取不到合法字节就直接结束\n";
+$src = @file_get_contents(dirname(__DIR__) . '/includes/class-image-embedding.php');
+if ($src === false) {
+    echo "  ⏭  跳过：读不到源文件\n";
+} else {
+    // get_image_embedding() 的函数体里不允许再出现发请求的代码：否则
+    // fetch_image_binary() 因超限返回 null 后，会把原地址交给向量服务，
+    // 服务端的大小/像素限制等于被绕过。
+    $body = '';
+    if (preg_match('/function\s+get_image_embedding\s*\([^)]*\)\s*\{(.*?)\n    \}/s', $src, $m)) {
+        $body = $m[1];
+    }
+    $hasPost = (strpos($body, 'wp_remote_post') !== false);
+    check('get_image_embedding 不再自己发请求',
+        $body !== '' && !$hasPost,
+        $body === '' ? '没解析到函数体' : ($hasPost ? '函数体仍含 wp_remote_post' : ''));
+    check('get_image_embedding 不再构造 image_url 请求体',
+        $body !== '' && strpos($body, "'image_url'") === false);
+}
+
+// ── 14. 空表不得被当成"全部完成" ──
+echo "\n[14] 空表语义\n";
+check('存在"按 ACF 估算待处理量"的方法',
+    method_exists('LISUN_Online_Chat_Image_Embedding', 'count_expected_images'));
+
 echo "\n[9] 感知哈希\n";
 require_once dirname(__DIR__) . '/includes/class-image-phash.php';
 $PH = 'LISUN_Online_Chat_Image_Phash';
