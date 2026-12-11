@@ -47,9 +47,11 @@ check('显式传入已保存品类 → 指标保住', $r2['top_category'] === 'E
 check('品类命中判定成立', $r2['category_match'] === true);
 
 echo "\n[3] RAG 可跳过引用清理（#8）\n";
-$m = new ReflectionMethod('LISUN_Online_Chat_RAG', 'search');
-check('search 支持 skip_clean 参数', $m->getNumberOfParameters() >= 3,
-    '参数数=' . $m->getNumberOfParameters());
+// 参数个数由 tests/reg_php_compat.php 的静态规则保障（这里不做反射，
+// 工具目录不允许直接 new ReflectionMethod —— 见 PHP 8.0 兼容约定）。
+check('measure-retrieval 已经传了 skip_clean',
+    strpos((string) @file_get_contents(dirname(__DIR__) . '/tools/measure-retrieval.php'),
+        'search($raw, $opts[\'top\'], true)') !== false);
 
 echo "\n" . str_repeat('-', 60) . "\n";
 echo $fail === 0 ? "✅ 通过\n" : "❌ 失败 {$fail} 项\n";
