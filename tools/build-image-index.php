@@ -33,6 +33,9 @@ if ($opts['wp-load'] === '' || !is_file($opts['wp-load'])) {
 }
 
 if (!defined('WP_USE_THEMES')) define('WP_USE_THEMES', false);
+// 批量任务不要顺带触发站点 cron：几分钟内重复拉起会堆积 php-fpm，
+// 2026-12-11 就是因此把 demo1 的内存压到只剩 1.9G、MySQL 崩了 5 次。
+if (!defined('DISABLE_WP_CRON')) define('DISABLE_WP_CRON', true);
 require_once $opts['wp-load'];
 
 if (!defined('LISUN_ONLINE_CHAT_DIR')) define('LISUN_ONLINE_CHAT_DIR', WP_PLUGIN_DIR . '/lisun-online-chat/');
