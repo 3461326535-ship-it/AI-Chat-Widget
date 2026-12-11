@@ -66,6 +66,34 @@ check('中文询价算提问', $T::looks_like_inquiry('我们需要一台恒温�
 check('纯客套不算', !$T::looks_like_inquiry("Thank you.\nBest regards,\nJohn"));
 check('空内容不算', !$T::looks_like_inquiry('   '));
 
+echo "\n[7] 邮件头误判防护（2026-12-11 复审）\n";
+// 客户会把测试报告、规格表整段粘进来，里面完全可能有以 Date / To 开头的行。
+// 单个头名不足以判定为引用历史，必须"至少两个不同的头紧挨着"。
+$spec = "Hi, please quote this:\nTest method: IEC 61000\nDate: 2026-03-01\nQuantity 5 pcs\n";
+$specClean = $T::latest_content($spec);
+check('单行 Date: 不会截断正文', strpos($specClean, 'Quantity 5 pcs') !== false, $specClean);
+
+// 真邮件头块仍然要切掉
+$realHeader = "We need 5 pcs.\n\nFrom: buyer@example.com\nSent: Monday\nTo: sales@lisungroup.com\nSubject: RFQ\n\nold history";
+$realClean = $T::latest_content($realHeader);
+check('真邮件头块仍被切掉', strpos($realClean, 'old history') === false, $realClean);
+check('真邮件头块保留客户正文', strpos($realClean, 'We need 5 pcs') !== false);
+
+echo "\n[8] 绝不返回空串\n";
+// 之前用 $pos === 0 判断，开头多一个换行就把整条提问清空
+$leadingNl = "\nFrom: someone@example.com\nSent: Monday\n\nWe need 5 pcs EMI-9KB";
+check('前导换行不会清空正文', $T::latest_content($leadingNl) !== '');
+check('前导换行仍保留需求', strpos($T::latest_content($leadingNl), 'EMI-9KB') !== false);
+$onlyQuote = "From: a@b.com\nSent: Monday\nSubject: old";
+check('整段都是引用时退回原文', trim($T::latest_content($onlyQuote)) !== '');
+
+echo "\n[9] 法语签名\n";
+$fr = "Devis svp\nEnvoyé de mon iPhone";
+check('Envoyé de mon 能截断', strpos($T::latest_content($fr), 'iPhone') === false, $T::latest_content($fr));
+
+echo "\n[10] 中文问号\n";
+check('全角问号算提问', $T::looks_like_inquiry('你们有 EMI-9KB 吗？'));
+
 echo "\n" . str_repeat('-', 72) . "\n";
 echo $fail === 0 ? "全部通过\n" : "失败项: {$fail}\n";
 exit($fail === 0 ? 0 : 1);

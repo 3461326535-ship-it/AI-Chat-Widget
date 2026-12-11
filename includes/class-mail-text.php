@@ -29,33 +29,75 @@ class LISUN_Online_Chat_Mail_Text {
         '/-{3,}\s*Original Message\s*-{3,}/i',
         '/-{3,}\s*Original message\s*-{3,}/i',
         '/_{10,}/',
-        '/^From:\s*.+$/im',
-        '/^Sent:\s*.+$/im',
-        '/^To:\s*.+$/im',
-        '/^Subject:\s*.+$/im',
-        '/^Date:\s*.+$/im',
         '/^On\s+.+wrote:\s*$/im',
         // 中文
         '/-{3,}\s*原始邮件\s*-{3,}/u',
         '/-{3,}\s*原始郵件\s*-{3,}/u',
-        '/^发件人[:：]/mu',
-        '/^发件时间[:：]/mu',
         '/^在\s*.+写道[:：]\s*$/mu',
         // 西语 / 葡语
-        '/^De:\s*.+$/im',
         '/^Enviado el:\s*.+$/im',
-        '/^Enviado:\s*.+$/im',
-        // 德语 / 法语
-        '/^Von:\s*.+$/im',
+        // 德语
         '/^Gesendet:\s*.+$/im',
-        '/^Envoyé de mon/u',
-        // 俄语
-        '/^От:\s*.+$/imu',
-        '/^Отправлено:\s*.+$/imu',
+        // 法语
+        '/^Envoyé de mon\b/mu',
         // 韩语
         '/^보낸 사람[:：]/mu',
         '/^보낸날짜[:：]/mu',
     ];
+
+    /**
+     * 邮件头名。单个 "Date:" 不足以判定为引用历史 —— 客户粘贴的测试报告、
+     * 规格表里本来就可能有一行以 Date / To 开头。只有"至少两个不同的头
+     * 紧挨在一起"才是真的邮件头块。
+     */
+    const HEADER_NAMES = [
+        'From', 'Sent', 'To', 'Cc', 'Bcc', 'Subject', 'Date', 'Reply-To',
+        '发件人', '收件人', '抄送', '主题', '发件时间',
+        // 西语 / 葡语
+        'De', 'Para', 'Enviado', 'Enviado el', 'Asunto', 'Assunto',
+        // 德语
+        'Von', 'An', 'Gesendet', 'Betreff',
+        // 法语 / 意大利语
+        'Objet', 'Oggetto',
+        // 俄语
+        'От', 'Кому', 'Отправлено', 'Тема',
+    ];
+
+    /** 两个邮件头之间最多隔多少字符仍算"同一块"（真实邮件头通常几十字符一行）。 */
+    const HEADER_BLOCK_MAX_GAP = 600;
+
+    /**
+     * 找出"邮件头块"的位置：至少两个不同的头名紧邻出现。
+     *
+     * 这样既能认出真正的引用历史（From + Sent + To + Subject），
+     * 又不会被客户正文里单独一行 `Date: 2026-03-01` 骗到。
+     *
+     * @param string $text
+     * @return int|null 块起始偏移；没有邮件头块时返回 null
+     */
+    private static function header_block_offset($text) {
+        $hits = [];
+        foreach (self::HEADER_NAMES as $name) {
+            $pattern = '/^' . preg_quote($name, '/') . '\s*[:：]/imu';
+            if (preg_match_all($pattern, $text, $m, PREG_OFFSET_CAPTURE)) {
+                foreach ($m[0] as $row) {
+                    $hits[] = ['pos' => $row[1], 'name' => $name];
+                }
+            }
+        }
+        if (count($hits) < 2) return null;
+
+        usort($hits, function ($a, $b) { return $a['pos'] <=> $b['pos']; });
+
+        for ($i = 0; $i < count($hits) - 1; $i++) {
+            $gap      = $hits[$i + 1]['pos'] - $hits[$i]['pos'];
+            $similar  = $hits[$i + 1]['name'] === $hits[$i]['name'];
+            if ($gap <= self::HEADER_BLOCK_MAX_GAP && !$similar) {
+                return $hits[$i]['pos'];
+            }
+        }
+        return null;
+    }
 
     /**
      * 只保留最新一段内容。
@@ -67,17 +109,29 @@ class LISUN_Online_Chat_Mail_Text {
         $text = (string) $text;
         if (trim($text) === '') return '';
 
-        $splitAt = null;
+        $candidates = [];
+
         foreach (self::QUOTE_PATTERNS as $pattern) {
             if (preg_match($pattern, $text, $m, PREG_OFFSET_CAPTURE)) {
-                $pos = $m[0][1];
-                if ($pos === 0) continue;               // 整段以引用标记开头：不是客户正文
-                if ($splitAt === null || $pos < $splitAt) $splitAt = $pos;
+                $candidates[] = $m[0][1];
             }
+        }
+        $header = self::header_block_offset($text);
+        if ($header !== null) $candidates[] = $header;
+
+        // 取最早的截断点，且要求它前面确实还有正文。否则说明整段本身就是
+        // 引用（例如客户只转发了旧邮件），那就原样返回，绝不返回空串 ——
+        // 之前用 `$pos === 0` 判断，开头多一个换行就会把一个完整提问清空。
+        $splitAt = null;
+        foreach ($candidates as $pos) {
+            if (trim(substr($text, 0, $pos)) === '') continue;
+            if ($splitAt === null || $pos < $splitAt) $splitAt = $pos;
         }
 
         $latest = $splitAt === null ? $text : substr($text, 0, $splitAt);
-        return trim($latest);
+        $latest = trim($latest);
+
+        return $latest === '' ? trim($text) : $latest;
     }
 
     /**
@@ -103,6 +157,7 @@ class LISUN_Online_Chat_Mail_Text {
                  . 'please|could you|can you|do you|how much|recommend|suggest)\b|'
                  . '需要|想|请问|报价|多少钱|推荐|是否|能不能/i';
         if (preg_match($signals, $t)) return true;
-        return strpos($t, '?') !== false;
+        // 中文邮件用全角问号，只查半角会漏掉"你们有 EMI-9KB 吗？"
+        return strpos($t, '?') !== false || strpos($t, '？') !== false;
     }
 }

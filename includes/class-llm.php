@@ -36,12 +36,22 @@ abstract class LISUN_Online_Chat_LLM_Provider {
 
     public function supports_vision() { return false; }
 
+    /**
+     * 单张图片允许的最大字节数。客户上传/粘贴的图片已经过前端压缩，
+     * 8MB 足够；再大基本是误传或恶意 URL，拉回来只会撑爆内存。
+     */
+    const MAX_IMAGE_BYTES = 8388608;
+
     public function fetch_images($image_urls) {
         $images = [];
-        $upload_dir = wp_upload_dir();
         foreach ($image_urls as $url) {
             if (strpos($url, 'data:') === 0) {
                 if (preg_match('/^data:(image\/\w+);base64,(.+)$/', $url, $m)) {
+                    // base64 每 4 个字符对应 3 字节，先按长度判断再解码
+                    if (strlen($m[2]) * 3 / 4 > self::MAX_IMAGE_BYTES) {
+                        error_log('[lisun online chat] fetch_images: inline image too large, skipped');
+                        continue;
+                    }
                     $images[] = ['url' => $url, 'data' => $m[2], 'mime' => $m[1]];
                 }
                 continue;
@@ -52,13 +62,26 @@ abstract class LISUN_Online_Chat_LLM_Provider {
             $local_path = ABSPATH . ltrim($url_path, '/');  // e.g. /www/wwwroot/.../wp-content/uploads/...
             $body = false;
             if (file_exists($local_path)) {
+                if (filesize($local_path) > self::MAX_IMAGE_BYTES) {
+                    error_log('[lisun online chat] fetch_images: local image too large, skipped: ' . $local_path);
+                    continue;
+                }
                 $body = file_get_contents($local_path);
             } else {
                 error_log('[lisun online chat] fetch_images: local file not found at ' . $local_path . ' for URL ' . $url);
                 // Fallback: HTTP download
-                $resp = wp_remote_get($url, ['timeout' => 20, 'sslverify' => false]);
+                $resp = wp_remote_get($url, [
+                    'timeout'   => 20,
+                    'sslverify' => false,
+                    // limit_response_size 让 WP 在超过上限时截断，避免把大文件整个读进内存
+                    'limit_response_size' => self::MAX_IMAGE_BYTES,
+                ]);
                 if (is_wp_error($resp)) { error_log('[lisun online chat] fetch_images HTTP failed: ' . $resp->get_error_message()); continue; }
                 $body = wp_remote_retrieve_body($resp);
+                if (strlen((string) $body) >= self::MAX_IMAGE_BYTES) {
+                    error_log('[lisun online chat] fetch_images: remote image too large, skipped: ' . $url);
+                    continue;
+                }
             }
             if (empty($body)) { error_log('[lisun online chat] fetch_images: empty body for ' . $url); continue; }
             $ext = strtolower(pathinfo(parse_url($url, PHP_URL_PATH), PATHINFO_EXTENSION));

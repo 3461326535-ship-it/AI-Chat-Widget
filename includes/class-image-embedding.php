@@ -174,8 +174,7 @@ class LISUN_Online_Chat_Image_Embedding {
      * @return bool
      */
     private static function has_binary_column() {
-        static $has = null;
-        if ($has !== null) return $has;
+        if (self::$bin_column_cache !== null) return self::$bin_column_cache;
 
         global $wpdb;
         $col = $wpdb->get_var($wpdb->prepare(
@@ -183,9 +182,20 @@ class LISUN_Online_Chat_Image_Embedding {
              WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND COLUMN_NAME = %s",
             self::get_table(), LISUN_Online_Chat_Vector_Codec::BIN_COLUMN
         ));
-        $has = !empty($col);
-        return $has;
+        self::$bin_column_cache = !empty($col);
+        return self::$bin_column_cache;
     }
+
+    /**
+     * 建表/加列之后必须清掉列探测缓存，否则同一请求里先探测、后建列时
+     * 会一直读到"没有这一列"的旧结论。
+     */
+    public static function reset_column_cache() {
+        self::$bin_column_cache = null;
+    }
+
+    /** @var bool|null 见 has_binary_column() */
+    private static $bin_column_cache = null;
 
     /**
      * Create or update the image descriptions table.
@@ -195,13 +205,20 @@ class LISUN_Online_Chat_Image_Embedding {
         $table = self::get_table();
         $charset = $wpdb->get_charset_collate();
 
-        $sql = "CREATE TABLE IF NOT EXISTS {$table} (
-            id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        // dbDelta 要求：不能写 IF NOT EXISTS，索引必须在 CREATE 里声明，
+        // 否则新装站点拿不到 idx_phash / idx_slot，只能靠后面的增量迁移补。
+        //
+        // index_url 是试验阶段"公网可抓副本"的地址列。批量索引最终改成把图缩到
+        // 512px 转 base64 直接送接口（死域名和 Cloudflare 超时都绕开了），所以
+        // 这一列目前不写入；保留是为了兼容已存在的表，不触发删列迁移。
+        $sql = "CREATE TABLE {$table} (
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT,
             product_code VARCHAR(80) NOT NULL,
             product_name VARCHAR(255) DEFAULT NULL,
             image_url VARCHAR(512) NOT NULL,
             image_description TEXT NOT NULL,
             embedding JSON DEFAULT NULL,
+            embedding_bin LONGBLOB,
             image_hash VARCHAR(64) DEFAULT NULL,
             phash CHAR(16) DEFAULT NULL,
             dhash CHAR(16) DEFAULT NULL,
@@ -210,9 +227,12 @@ class LISUN_Online_Chat_Image_Embedding {
             attachment_id INT UNSIGNED DEFAULT NULL,
             created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-            INDEX idx_code (product_code),
-            INDEX idx_hash (image_hash),
-            FULLTEXT idx_description (image_description)
+            PRIMARY KEY  (id),
+            KEY idx_code (product_code),
+            KEY idx_hash (image_hash),
+            KEY idx_phash (phash),
+            KEY idx_slot (product_code, image_slot),
+            FULLTEXT KEY idx_description (image_description)
         ) {$charset};";
 
         require_once ABSPATH . 'wp-admin/includes/upgrade.php';
@@ -238,6 +258,8 @@ class LISUN_Online_Chat_Image_Embedding {
         // index was rebuilt for real — the old rows only carried md5(image_url)
         // in image_hash, which cannot match anything).
         $migrate = [
+            // 打包成 float32 的向量列（LONGBLOB 不支持 DEFAULT，别加）
+            'embedding_bin' => 'LONGBLOB',
             'phash'         => 'CHAR(16)',
             'dhash'         => 'CHAR(16)',
             'index_url'     => 'VARCHAR(512)',
@@ -264,6 +286,9 @@ class LISUN_Online_Chat_Image_Embedding {
         if (empty($slotIdx)) {
             $wpdb->query("ALTER TABLE {$table} ADD INDEX idx_slot (product_code, image_slot)");
         }
+
+        // 表结构可能刚刚变了，别让本次请求继续用旧的列探测结果
+        self::reset_column_cache();
     }
 
     /* ══════════════════════════════════════════════════════════════
@@ -900,8 +925,17 @@ class LISUN_Online_Chat_Image_Embedding {
         $total = count($all_images);
         $batch = array_slice($all_images, $offset, $batch_size);
 
+        // 每个型号当前实际有几个 slot（后台可能把 4 张图删成 2 张）
+        $maxSlotByCode = [];
+        foreach ($all_images as $im) {
+            $c = $im['code'];
+            $s = isset($im['slot']) ? (int) $im['slot'] : 0;
+            if (!isset($maxSlotByCode[$c]) || $s > $maxSlotByCode[$c]) $maxSlotByCode[$c] = $s;
+        }
+
         $processed = 0;
         $errors = 0;
+        $pruned = 0;
 
         foreach ($batch as $img) {
             // Skip if already processed and image hasn't changed
@@ -1005,6 +1039,14 @@ class LISUN_Online_Chat_Image_Embedding {
             }
         }
 
+        // 回收多余的 slot：后台把某产品的图从 4 张删到 2 张后，
+        // slot 2/3 的旧行不会因为 upsert 而消失，会永远留在索引里参与匹配。
+        $batchMax = [];
+        foreach (array_unique(array_column($batch, 'code')) as $code) {
+            $batchMax[$code] = isset($maxSlotByCode[$code]) ? (int) $maxSlotByCode[$code] : 0;
+        }
+        $pruned = self::prune_stale_slots($batchMax);
+
         $new_offset = $offset + count($batch);
         $done = $new_offset >= $total;
 
@@ -1014,7 +1056,32 @@ class LISUN_Online_Chat_Image_Embedding {
             'errors'    => $errors,
             'offset'    => $new_offset,
             'done'      => $done,
+            'pruned'    => $pruned,
         ];
+    }
+
+    /**
+     * 删掉超出实际图片数的 slot 行。
+     *
+     * 一个型号在 ACF 里最多 4 张图。若后台把图删到只剩 2 张，slot 2/3 的
+     * 旧行不会因为 upsert 消失，会一直留在索引里参与匹配 —— 那等于拿一张
+     * 后台已经删掉的图去认产品。
+     *
+     * @param array<string,int> $maxSlotByCode 型号 => 当前最大 slot
+     * @return int 删除的行数
+     */
+    public static function prune_stale_slots(array $maxSlotByCode) {
+        global $wpdb;
+        $table = self::get_table();
+        $deleted = 0;
+        foreach ($maxSlotByCode as $code => $max) {
+            $n = $wpdb->query($wpdb->prepare(
+                "DELETE FROM {$table} WHERE product_code = %s AND image_slot > %d",
+                $code, (int) $max
+            ));
+            if ($n) $deleted += (int) $n;
+        }
+        return $deleted;
     }
 
     /* ══════════════════════════════════════════════════════════════
