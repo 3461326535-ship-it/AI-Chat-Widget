@@ -71,8 +71,10 @@ foreach ($cases as $i => $case) {
     $clean = LISUN_Online_Chat_Mail_Text::latest_content($raw);
     if ($clean === '') $clean = $raw;
 
-    $rawRes   = LISUN_Online_Chat_RAG::search($raw, $opts['top']);
-    $cleanRes = LISUN_Online_Chat_RAG::search($clean, $opts['top']);
+    // 第三参数跳过 RAG 内部的引用清理：否则两次调用搜的都是清理后的文本，
+    // 这个工具想量的"整封 vs 清理后"差异会被抹平。
+    $rawRes   = LISUN_Online_Chat_RAG::search($raw, $opts['top'], true);
+    $cleanRes = LISUN_Online_Chat_RAG::search($clean, $opts['top'], true);
 
     $rawProd   = count(array_filter((array) $rawRes, 'lisun_is_product_row')) > 0;
     $cleanProd = count(array_filter((array) $cleanRes, 'lisun_is_product_row')) > 0;

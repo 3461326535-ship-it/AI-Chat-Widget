@@ -1,4 +1,7 @@
 <?php
+// 只能命令行跑：会加载 WordPress 并读写 transient，部署后不应能被 HTTP 触发。
+if (PHP_SAPI !== 'cli') { http_response_code(403); exit('CLI only'); }
+
 /**
  * 验证：
  *   1. /chat 只接受「本会话上传过」的图片（跨会话复用要被拒）

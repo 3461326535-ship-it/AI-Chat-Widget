@@ -730,13 +730,18 @@ class LISUN_Online_Chat_Image_Embedding {
     public static function is_allowed_image_source($url, $allowed_host) {
         if (!is_string($url)) return false;
         $url = trim($url);
-        if ($url === '' || strlen($url) > 2048) return false;
+        if ($url === '') return false;
 
-        // 内联图片：只接受图片 MIME，且体积受限（base64 每 4 字符 = 3 字节）
+        // 内联图片要单独判，而且必须在长度检查之前：一条 8MB 的 data URL
+        // 光是 base64 就有上千万字符，先套 2048 会让这个分支永远走不到
+        // （之前就是这样，内联图基本无一生还）。体积靠 MAX_IMAGE_BYTES 兜。
         if (strpos($url, 'data:') === 0) {
             if (!preg_match('#^data:image/(png|jpe?g|webp|gif);base64,#i', $url)) return false;
             return (strlen($url) * 3 / 4) <= self::MAX_IMAGE_BYTES;
         }
+
+        // 普通 URL 才限制长度
+        if (strlen($url) > 2048) return false;
 
         $parts = parse_url($url);
         if (empty($parts['host']) || empty($parts['scheme'])) return false;
@@ -1094,6 +1099,10 @@ class LISUN_Online_Chat_Image_Embedding {
         global $wpdb;
         $table = self::get_table();
 
+        // 老库可能还没有 image_slot 等列，先保证结构可用，
+        // 否则下面的 SELECT 会 "Unknown column" 直接返回空。
+        self::ensure_schema();
+
         // Load all rows that have an embedding vector.
         // Prefer the packed binary column (1/4 size, no JSON parse).
         $has_bin = self::has_binary_column();
@@ -1389,6 +1398,9 @@ class LISUN_Online_Chat_Image_Embedding {
 
         if (!class_exists('LISUN_Online_Chat_Image_Phash')) return [];
 
+        // phash/dhash 列在老库上可能还不存在
+        self::ensure_schema();
+
         $binary = self::fetch_image_binary($user_image_url);
         if ($binary === null) {
             error_log('[lisun online chat] pHash: cannot read user image');
@@ -1509,6 +1521,32 @@ class LISUN_Online_Chat_Image_Embedding {
        ══════════════════════════════════════════════════════════════ */
 
     /**
+     * 确保查询需要的列已经存在。
+     *
+     * search_by_embedding() 要读 image_slot、match_by_phash() 要读 phash/dhash。
+     * 老库升级上来时这些列没有，查询会直接 "Unknown column" 返回空 ——
+     * 而 create_table() 只在激活、批处理、显式工具里被调到；一个已经嵌满的
+     * 老库 remaining=0，cron 永远不会跑，也就永远走不到迁移。
+     *
+     * 用 option 记 schema 版本，跑过就不再查；没跑过才做一次 dbDelta。
+     * 读取 option 走 WP object cache，对每个请求的额外开销可以忽略。
+     */
+    public static function ensure_schema() {
+        static $done = false;
+        if ($done) return;
+        $done = true;
+
+        if ((int) get_option(self::SCHEMA_OPTION, 0) >= self::SCHEMA_VERSION) return;
+
+        self::create_table();
+        update_option(self::SCHEMA_OPTION, self::SCHEMA_VERSION, false);
+    }
+
+    /** 表结构版本，配合 ensure_schema() 用。改结构时 +1。 */
+    const SCHEMA_OPTION  = 'lisun_online_image_schema_version';
+    const SCHEMA_VERSION = 2;
+
+    /**
      * Get processing stats.
      *
      * 刻意**不**调用 collect_product_images()。这个函数挂在 admin_init 上
@@ -1523,23 +1561,28 @@ class LISUN_Online_Chat_Image_Embedding {
      */
     public static function get_stats() {
         $counts = self::count_stored();
-        $total  = (int) $counts['rows'];
 
-        // 空表不能直接判"全部完成"。新装站点第一次跑时表是空的，用行数当分母
-        // 会得到 remaining=0，自动建索引永远不会启动，功能等于没有。
-        // 这时改用 ACF 里登记了多少张图（一次 COUNT，不扫产品、不取 meta）。
+        // 分母用 ACF 里登记的图片总数，**不能**用索引表行数。
+        // 表行数只反映"已经插进来多少"：新装站点第一批插入并嵌入后，行数就等于
+        // 已处理数，remaining 立刻变 0，cron_process_batch() 会把自己停掉，
+        // 剩下的目录永远不处理；同理，后台新加的产品图也没法让已完成的索引重新启动。
+        $total = self::count_expected_images();
         if ($total === 0) {
-            $total = self::count_expected_images();
+            // ACF 里没有产品图（或不是产品站）→ 退回表行数，至少反映现有索引
+            $total = (int) $counts['rows'];
         }
 
         return self::build_stats($total, $counts);
     }
 
     /**
-     * ACF 里一共登记了多少张产品图（槽位行数，含同图重复）。
+     * ACF 里一共有多少张"该建索引"的图。
      *
-     * 只做一次 COUNT，用于"表还是空的"时判断有没有活要干。
-     * 不取产品、不解析 meta 值 —— 这个函数会被 admin_init 路径调到。
+     * 必须按 (型号, 槽位) 去重，不能直接数 meta 行：同一个 product-no 可能对应
+     * 多个产品 post，每个 post 都挂了一份 ACF 图。demo1 实测原始 1224 行，
+     * 去重后 1145 —— 直接用 1224 会让 remaining 永远停在 79，cron 空转。
+     *
+     * 只做一次聚合查询，不取产品、不解析 meta 值 —— 这个函数会被 admin_init 路径调到。
      *
      * @return int
      */
@@ -1547,9 +1590,16 @@ class LISUN_Online_Chat_Image_Embedding {
         global $wpdb;
 
         return (int) $wpdb->get_var(
-            "SELECT COUNT(*) FROM {$wpdb->postmeta}
-              WHERE meta_key LIKE 'product-image\\_%\\_product-image-item'
-                AND meta_key NOT LIKE '\\_product-image%'"
+            "SELECT COUNT(*) FROM (
+                SELECT DISTINCT m_no.meta_value AS code, m_img.meta_key AS slot_key
+                  FROM {$wpdb->postmeta} m_img
+                  JOIN {$wpdb->postmeta} m_no
+                    ON m_no.post_id = m_img.post_id AND m_no.meta_key = 'product-no'
+                 WHERE m_img.meta_key LIKE 'product-image\\_%\\_product-image-item'
+                   AND m_img.meta_key NOT LIKE '\\_product-image%'
+                   AND m_img.meta_value <> ''
+                   AND m_no.meta_value <> ''
+             ) t"
         );
     }
 

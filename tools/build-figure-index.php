@@ -12,6 +12,8 @@
  * 用法：php tools/build-figure-index.php
  */
 
+if (PHP_SAPI !== 'cli') { http_response_code(403); exit('CLI only'); }
+
 $root = dirname(__DIR__);
 $src  = $root . '/data/products.json';
 $dst  = $root . '/data/figure-index.json';

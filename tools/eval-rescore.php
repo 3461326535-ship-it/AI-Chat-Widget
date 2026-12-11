@@ -50,7 +50,10 @@ foreach ($picked as $pick) {
     $expected = LISUN_Online_Chat_Eval_Scorer::expected_category($question, $askCfg);
 
     $s = LISUN_Online_Chat_Eval_Scorer::score_reply(
-        (string) ($r['reply'] ?? ''), $sources, $codes, $expected, $question
+        (string) ($r['reply'] ?? ''), $sources, $codes, $expected, $question,
+        // 报告里只存了 top_category（没有产品 code），显式作为品类证据传入，
+        // 否则复评会把这项指标清零。
+        (string) ($r['top_category'] ?? '')
     );
     $s['com_id']   = $r['com_id'] ?? '';
     $s['question'] = $question;

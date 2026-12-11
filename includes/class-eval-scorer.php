@@ -120,9 +120,10 @@ class LISUN_Online_Chat_Eval_Scorer {
      * @param array  $codes   catalogue_codes() 的结果
      * @param string $expectedCategory
      * @param string $question 客户原话（用于排除客户自己提到的编号）
+     * @param string $savedCategory 报告里已保存的品类证据（离线复评用）
      * @return array
      */
-    public static function score_reply($reply, array $sources, array $codes, $expectedCategory = '', $question = '') {
+    public static function score_reply($reply, array $sources, array $codes, $expectedCategory = '', $question = '', $savedCategory = '') {
         $reply = (string) $reply;
         $upper = strtoupper($reply);
 
@@ -135,11 +136,15 @@ class LISUN_Online_Chat_Eval_Scorer {
         }
 
         // 2) 回复里形似型号、但目录里没有的 → 编造
-        preg_match_all('/\b[A-Z]{2,6}[- ]?[A-Z0-9]{1,6}[- ]?\d[A-Z0-9-]*\b/', $reply, $m);
+        //
+        // 用线上门禁同一份提取器（Model_Tokens::extract）。之前这里自写了一条
+        // 要求"必须含数字"的正则，会漏掉 D-UV-2（首段只有 1 个字母）和
+        // HVR-FAKE（整段没有数字）这类编造型号，让评测的编造率虚低。
+        $candidates = LISUN_Online_Chat_Model_Tokens::extract($reply);
         $hallucinated = [];
         $asked = strtoupper(trim((string) $question));
         $erp = LISUN_Online_Chat_Model_Tokens::erp_codes();
-        foreach (array_unique($m[0] ?? []) as $cand) {
+        foreach ($candidates as $cand) {
             $token = strtoupper(trim($cand));
             $norm  = preg_replace('/[^A-Z0-9]/', '', $token);
             if (strlen($norm) < 4) continue;      // 太短，多为单位/标准号前缀
@@ -175,6 +180,12 @@ class LISUN_Online_Chat_Eval_Scorer {
                 $topCategory = (string) $src['categoryName'];
                 break;
             }
+        }
+        // 离线复评：保存的报告里只有 top_category，没有产品 code，重建出的
+        // source 过不了上面那道"必须有 code"的检查，品类指标会被清零。
+        // 这时用显式传入的已保存品类，保住这项独立指标。
+        if ($topCategory === '' && (string) $savedCategory !== '') {
+            $topCategory = (string) $savedCategory;
         }
         $expectedCategory = (string) $expectedCategory;
 

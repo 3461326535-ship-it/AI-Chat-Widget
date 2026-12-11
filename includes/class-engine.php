@@ -223,19 +223,32 @@ class LISUN_Online_Chat_Engine {
     /**
      * Is this the frontend's "file only, no text" placeholder?
      *
-     * 必须容忍被拼接过的形态。`/chat` 会在 8 秒窗口内把连续消息合成
-     * "上一条\n---\n本条"，纯图消息就变成 "占位句\n---\n占位句"，
-     * 只做整句相等比较会漏判，于是占位句被当成真实问题送进文本检索。
+     * 前端发图时的真实形态（assets/js/lisun-upload.js:172）是：
+     *   ns.call(inp, msg + '\n\n[Image](' + d.url + ')')
+     * 也就是占位句后面**会追加一条附件标记**。所以必须先把这个标记剥掉，
+     * 否则整句比较、以及按 `---` 拆段都不会命中，占位句被当成真实问题
+     * 送去文本检索 —— 这正是要拦的情况。
      *
      * @param string $message
      * @return bool
      */
     public static function is_image_placeholder_query($message) {
-        $msg = strtolower(trim((string) $message));
-        if ($msg === '') return false;
+        $raw = trim((string) $message);
+        if ($raw === '') return false;
+
+        // 剥掉附件标记：[Image](url) / [Document](url) / [File](url)
+        $stripped = preg_replace('/\[(?:Image|Document|File)\]\([^)\s]*\)/iu', ' ', $raw);
+        $hadAttachment = ($stripped !== $raw);
+
+        // 归一化空白后再比较（换行、连续空格都不影响判断）
+        $msg = strtolower(trim(preg_replace('/\s+/u', ' ', (string) $stripped)));
+
+        // 只有附件标记、没有文字 —— 同样是"只发了文件"
+        if ($msg === '') return $hadAttachment;
+
         if (in_array($msg, self::IMAGE_PLACEHOLDER_QUERIES, true)) return true;
 
-        // 拆开合并分隔符，要求每一段都是占位句（否则是真实问题）
+        // 快速消息合并会把多条拼成 "x\n---\ny"，逐段判断
         $parts = preg_split('/\s*-{3,}\s*/', $msg);
         if (!is_array($parts) || count($parts) < 2) return false;
         foreach ($parts as $part) {

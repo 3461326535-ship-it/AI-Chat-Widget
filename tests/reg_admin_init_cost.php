@@ -134,6 +134,26 @@ if (class_exists('LISUN_Online_Chat_Image_Embedding')) {
         'total_products=' . ($stats['total_products'] ?? '?')
         . ' processed=' . ($stats['processed'] ?? '?')
         . ' remaining=' . ($stats['remaining'] ?? '?'));
+
+    // 分母必须是 ACF 里登记的图片数，不是索引表行数 —— 否则新装跑完第一批
+    // 就会 remaining=0 自我停掉，后台新加的图也永远触发不了重建。
+    $expected = LISUN_Online_Chat_Image_Embedding::count_expected_images();
+    check('分母取 ACF 图片数，不取表行数',
+        $expected === 0 || (int) $stats['total_products'] === $expected,
+        "total={$stats['total_products']} acf={$expected} rows={$stats['rows']}");
+    check('未处理的图不会被"已完成"掩盖',
+        $expected === 0 || (int) $stats['remaining'] === max(0, $expected - (int) $stats['processed']),
+        "remaining={$stats['remaining']} 预期=" . max(0, $expected - (int) $stats['processed']));
+
+    // 新装最危险的时刻：第一批刚跑完。表里有 N 行且都有向量，
+    // 旧逻辑拿 N 当分母 → remaining=0 → cron_process_batch() 把自己停掉，
+    // 剩下的目录永远不处理。用 build_stats 直接模拟这个时刻。
+    if ($expected > 10) {
+        $sim = LISUN_Online_Chat_Image_Embedding::build_stats($expected, ['rows' => 10, 'processed' => 10]);
+        check('第一批跑完不会自我停止',
+            (int) $sim['remaining'] === $expected - 10,
+            "remaining={$sim['remaining']} 预期=" . ($expected - 10));
+    }
 } else {
     echo "  SKIP: 图片向量类未加载\n";
 }

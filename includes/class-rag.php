@@ -27,11 +27,12 @@ class LISUN_Online_Chat_RAG {
     /**
      * Search knowledge base for relevant content.
      *
-     * @param string $query  User query
-     * @param int    $top_k  Max results to return
+     * @param string $query      User query
+     * @param int    $top_k      Max results to return
+     * @param bool   $skip_clean 跳过邮件引用清理（评测要测"整封 vs 清理后"的差异时必须关掉）
      * @return array Array of ['content', 'source_url', 'source_title', 'source_type', 'score']
      */
-    public static function search($query, $top_k = 0) {
+    public static function search($query, $top_k = 0, $skip_clean = false) {
         global $wpdb;
         if ($top_k <= 0) {
             $top_k = (int) get_option('lisun_online_search_top_k', 5);
@@ -45,7 +46,7 @@ class LISUN_Online_Chat_RAG {
         // 下限只取 4 个字符：客户可能只回一句 "EMI-9KB?" 后面拖着整封历史，
         // 这恰恰是最有价值的查询。之前的 12 字符门槛会把它退回原查询，
         // 等于把历史又捡回来。latest_content() 已保证不会返回空串。
-        if (class_exists('LISUN_Online_Chat_Mail_Text') && mb_strlen($query) > 400) {
+        if (!$skip_clean && class_exists('LISUN_Online_Chat_Mail_Text') && mb_strlen($query) > 400) {
             $latest = LISUN_Online_Chat_Mail_Text::latest_content($query);
             if ($latest !== '' && mb_strlen($latest) >= 4) {
                 $query = $latest;

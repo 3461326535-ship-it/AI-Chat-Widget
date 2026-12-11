@@ -1,4 +1,9 @@
 <?php
+// 只能命令行跑：这个脚本会加载 WordPress、调图片匹配和 Engine::generate_response()，
+// 用的是站点真实 API 凭据，并且绕过了 /chat 的会话限流。部署后若能通过 HTTP 访问，
+// 反复请求就会持续消耗付费 API 和 PHP 工人。
+if (PHP_SAPI !== 'cli') { http_response_code(403); exit('CLI only'); }
+
 /**
  * 验证「只发图 + 图片无命中 + 不走文本检索」。
  *
@@ -36,11 +41,17 @@ $probeUrl = trailingslashit($upload['baseurl']) . 'lisun-image-index/' . basenam
 printf("探针图片: %s (%d bytes)\n\n", basename($probe), filesize($probe));
 
 $placeholder = 'please look at this image.';
-$merged = $placeholder . "\n---\n" . $placeholder;   // /chat 合并后的真实形态
+// 前端真实形态：lisun-upload.js:172 会把附件标记追加在占位句后面
+$asSent = $placeholder . "\n\n[Image](" . $probeUrl . ')';
+// 再加上 /chat 的快速消息合并形态
+$merged = $asSent . "\n---\n" . $asSent;
 
 echo "[1] 占位句判定\n";
 check('原始单句被认作占位', LISUN_Online_Chat_Engine::is_image_placeholder_query($placeholder));
-check('拼接形态仍被认作占位', LISUN_Online_Chat_Engine::is_image_placeholder_query($merged), $merged);
+check('前端真实形态（占位句 + [Image] 标记）被认作占位',
+    LISUN_Online_Chat_Engine::is_image_placeholder_query($asSent), mb_substr($asSent, 0, 80));
+check('再叠加合并分隔符仍被认作占位',
+    LISUN_Online_Chat_Engine::is_image_placeholder_query($merged));
 
 echo "\n[2] 图片匹配（应当无命中）\n";
 $m = LISUN_Online_Chat_Image_Embedding::match_user_image($probeUrl, 3);
@@ -56,7 +67,6 @@ $profile = ['name'=>'','company'=>'','email'=>'','phone'=>'','country'=>'',
 $t0 = microtime(true);
 $out = LISUN_Online_Chat_Engine::generate_response($merged, [], '', 'pre_sale', [$probeUrl], [], $profile, null);
 $elapsed = microtime(true) - $t0;
-
 $sources = (array) ($out['sources'] ?? []);
 printf("  耗时 %.1fs，sources %d 条\n", $elapsed, count($sources));
 foreach (array_slice($sources, 0, 5) as $i => $s) {

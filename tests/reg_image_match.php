@@ -49,6 +49,18 @@ if (!function_exists('wp_remote_retrieve_body')) {
     function wp_remote_retrieve_body($r) { return (string) ($r['body'] ?? ''); }
 }
 
+// ensure_schema() 会读 option 决定要不要跑迁移。测试里直接返回"已是最新"，
+// 避免在没有 dbDelta / 数据库的环境里去改表。
+if (!function_exists('get_option')) {
+    function get_option($key, $default = false) {
+        if ($key === 'lisun_online_image_schema_version') return 999;
+        return $default;
+    }
+}
+if (!function_exists('update_option')) {
+    function update_option($key, $value, $autoload = null) { return true; }
+}
+
 /**
  * 最小 $wpdb 替身：只回答这几个类需要的问题，并记录调用。
  */
@@ -335,6 +347,39 @@ if ($src === false) {
 echo "\n[14] 空表语义\n";
 check('存在"按 ACF 估算待处理量"的方法',
     method_exists('LISUN_Online_Chat_Image_Embedding', 'count_expected_images'));
+check('存在升级期结构迁移入口',
+    method_exists('LISUN_Online_Chat_Image_Embedding', 'ensure_schema'));
+
+// ── 15. 前端追加的附件标记必须先剥掉 ──
+echo "\n[15] 附件标记 [Image](url)\n";
+// assets/js/lisun-upload.js:172 的真实形态
+$withMarkup = $placeholder . "\n\n[Image](https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_abc.jpg)";
+check('占位句 + [Image] 标记 → 认作占位',
+    LISUN_Online_Chat_Engine::is_image_placeholder_query($withMarkup) === true,
+    $withMarkup);
+check('只有 [Image] 标记、没有文字 → 认作占位',
+    LISUN_Online_Chat_Engine::is_image_placeholder_query('[Image](https://x.test/a.jpg)') === true);
+check('[Document] 标记同样处理',
+    LISUN_Online_Chat_Engine::is_image_placeholder_query(
+        'please look at this document.' . "\n\n[Document](https://x.test/a.pdf)") === true);
+check('真实问题 + [Image] 标记 → 不是占位',
+    LISUN_Online_Chat_Engine::is_image_placeholder_query(
+        'Do you have BS 1363 gauges?' . "\n\n[Image](https://x.test/a.jpg)") === false);
+
+// ── 16. 内联图片不受 2048 字符限制 ──
+echo "\n[16] data URL 与长度限制的顺序\n";
+// 225KB 的 probe-base.png 转 base64 约 300KB，远超 2048，但远低于 8MB
+$big = 'data:image/png;base64,' . str_repeat('A', 5000);
+check('超过 2048 字符的内联图仍被接受',
+    LISUN_Online_Chat_Image_Embedding::is_allowed_image_source($big, $host) === true,
+    strlen($big) . ' 字符');
+check('超过 8MB 的内联图被拒',
+    LISUN_Online_Chat_Image_Embedding::is_allowed_image_source(
+        'data:image/png;base64,' . str_repeat('A', (int) (LISUN_Online_Chat_Image_Embedding::MAX_IMAGE_BYTES * 4 / 3) + 100),
+        $host) === false);
+check('普通 URL 仍受 2048 限制',
+    LISUN_Online_Chat_Image_Embedding::is_allowed_image_source(
+        'https://demo1.lisungroup.com/wp-content/uploads/' . str_repeat('a', 2100) . '.jpg', $host) === false);
 
 echo "\n[9] 感知哈希\n";
 require_once dirname(__DIR__) . '/includes/class-image-phash.php';
