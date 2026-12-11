@@ -412,12 +412,17 @@ class LISUN_Online_Chat_Session {
     public static function get_recent_history($session_id, $count = 20) {
         global $wpdb;
 
-        return $wpdb->get_results($wpdb->prepare(
+        // 取**最近**的 N 条，不是最早的 N 条。
+        // 之前是 ORDER BY id ASC LIMIT 20：会话超过 20 条以后，拿到的永远是
+        // 开头那 20 条，最新几轮反而看不到，上下文和追问判定都会失效。
+        $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT role, content, created_at FROM {$wpdb->prefix}lisun_messages
-             WHERE session_id = %s ORDER BY id ASC LIMIT %d",
+             WHERE session_id = %s ORDER BY id DESC LIMIT %d",
             $session_id,
             $count
-        ), ARRAY_A) ?: [];
+        ), ARRAY_A);
+
+        return $rows ? array_reverse($rows) : [];
     }
 
     /**

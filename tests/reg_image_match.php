@@ -29,6 +29,26 @@ if (!defined('LISUN_ONLINE_CHAT_DIR')) {
 }
 if (!defined('ARRAY_A')) define('ARRAY_A', 'ARRAY_A');
 
+// fetch_image_binary() 只允许读站点目录内的文件。测试环境下把仓库根目录
+// 当作 ABSPATH，这样才能用 data/probe-base.png 做探针。
+if (!defined('ABSPATH')) define('ABSPATH', dirname(__DIR__) . '/');
+
+// HTTP 桩：测试里绝不允许真的发请求。返回 0 → 调用方按失败处理。
+if (!function_exists('wp_remote_get')) {
+    function wp_remote_get($url, $args = []) {
+        return ['response' => ['code' => 0], 'body' => ''];
+    }
+}
+if (!function_exists('is_wp_error')) {
+    function is_wp_error($thing) { return false; }
+}
+if (!function_exists('wp_remote_retrieve_response_code')) {
+    function wp_remote_retrieve_response_code($r) { return (int) ($r['response']['code'] ?? 0); }
+}
+if (!function_exists('wp_remote_retrieve_body')) {
+    function wp_remote_retrieve_body($r) { return (string) ($r['body'] ?? ''); }
+}
+
 /**
  * 最小 $wpdb 替身：只回答这几个类需要的问题，并记录调用。
  */
@@ -251,7 +271,44 @@ $weak = [
 ];
 check('覆盖率不足则放弃', $FM::decide($weak, ['1', '2', '3', '4', '5']) === null);
 
-// ── 9. 感知哈希（认"自家图片的副本"） ──
+// ── 11. 客户端图片地址白名单（SSRF / 大小边界） ──
+echo "\n[11] 客户端图片地址白名单\n";
+$IE = 'LISUN_Online_Chat_Image_Embedding';
+$host = 'demo1.lisungroup.com';
+
+check('本站 uploads 允许',
+    $IE::is_allowed_image_source('https://demo1.lisungroup.com/wp-content/uploads/2026/01/a.jpg', $host) === true);
+check('外站一律拒绝（SSRF）',
+    $IE::is_allowed_image_source('https://evil.example.com/wp-content/uploads/a.jpg', $host) === false);
+check('云元数据地址拒绝',
+    $IE::is_allowed_image_source('http://169.254.169.254/latest/meta-data/', $host) === false);
+check('本站非 uploads 路径拒绝',
+    $IE::is_allowed_image_source('https://demo1.lisungroup.com/wp-config.php', $host) === false);
+check('路径穿越拒绝',
+    $IE::is_allowed_image_source('https://demo1.lisungroup.com/wp-content/uploads/../../wp-config.php', $host) === false);
+check('非 http(s) 协议拒绝',
+    $IE::is_allowed_image_source('file:///etc/passwd', $host) === false);
+check('空 host 拒绝',
+    $IE::is_allowed_image_source('https://demo1.lisungroup.com/wp-content/uploads/a.jpg', '') === false);
+check('非字符串拒绝',
+    $IE::is_allowed_image_source(['x'], $host) === false);
+check('超长地址拒绝',
+    $IE::is_allowed_image_source('https://demo1.lisungroup.com/wp-content/uploads/' . str_repeat('a', 2100) . '.jpg', $host) === false);
+check('图片 data URL 允许',
+    $IE::is_allowed_image_source('data:image/png;base64,iVBORw0KGgo=', $host) === true);
+check('非图片 data URL 拒绝',
+    $IE::is_allowed_image_source('data:text/html;base64,PHNjcmlwdD4=', $host) === false);
+
+// ── 12. 纯图消息被拼接后仍要认作占位句 ──
+echo "\n[12] 占位句被拼接后仍能识别\n";
+$placeholder = 'please look at this image.';
+check('单句占位', LISUN_Online_Chat_Engine::is_image_placeholder_query($placeholder) === true);
+check('被自身拼接（旧 bug 的实际形态）',
+    LISUN_Online_Chat_Engine::is_image_placeholder_query($placeholder . "\n---\n" . $placeholder) === true);
+check('占位 + 真实问题 → 不是占位',
+    LISUN_Online_Chat_Engine::is_image_placeholder_query($placeholder . "\n---\nDo you have BS 1363?") === false);
+check('真实问题 + 占位 → 不是占位',
+    LISUN_Online_Chat_Engine::is_image_placeholder_query("Do you have BS 1363?\n---\n" . $placeholder) === false);
 echo "\n[9] 感知哈希\n";
 require_once dirname(__DIR__) . '/includes/class-image-phash.php';
 $PH = 'LISUN_Online_Chat_Image_Phash';

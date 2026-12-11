@@ -110,6 +110,11 @@ class LISUN_Online_Chat_Image_Embedding {
     public static function schedule_if_pending() {
         if (!self::get_embedding_provider()) return; // no API key → don't spin
 
+        // 节流：本函数由 admin_init 驱动，后台每翻一页都会进来一次。
+        // 没有这道闸，一个开着后台刷新的管理员就能把 PHP 工人占满。
+        if (get_transient('lisun_image_embed_schedule_check')) return;
+        set_transient('lisun_image_embed_schedule_check', 1, 5 * MINUTE_IN_SECONDS);
+
         $stats = self::get_stats();
         if ($stats['remaining'] <= 0) return; // All done
 
@@ -368,94 +373,6 @@ class LISUN_Online_Chat_Image_Embedding {
 
     /** ACF 图片槽位：0=主图，1..3=副图。 */
     const IMAGE_SLOTS = [0, 1, 2, 3];
-
-    /**
-     * Build a lookup index of all image files in the uploads directory.
-     *
-     * @param string $base_dir  Uploads base directory
-     * @return array ['by_code' => [...], 'by_name' => [...]]
-     */
-    private static function build_uploads_index($base_dir) {
-        $index = ['by_code' => [], 'by_name' => []];
-        if (!is_dir($base_dir)) return $index;
-
-        $iterator = new RecursiveIteratorIterator(
-            new RecursiveDirectoryIterator($base_dir, RecursiveDirectoryIterator::SKIP_DOTS)
-        );
-
-        foreach ($iterator as $file) {
-            if (!$file->isFile()) continue;
-            $filename = $file->getFilename();
-            $ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
-            if (!in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp'], true)) continue;
-
-            // Relative path from base_dir
-            $rel_path = str_replace($base_dir . '/', '', $file->getPathname());
-
-            // Index by filename
-            $index['by_name'][$filename] = $rel_path;
-
-            // Index by potential product code extracted from filename
-            // e.g., "LSG-1200A-AC-DC-power-supply-100x100.jpg" → "LSG-1200A"
-            // e.g., "LS5562_AL1-1-400x400.jpg" → "LS5562"
-            $name_no_ext = pathinfo($filename, PATHINFO_FILENAME);
-            // Match product codes: 2-6 uppercase letters, optional dash/space, digits + optional suffix letter
-            // Then stop at underscore, dash followed by non-digit, or size suffix
-            if (preg_match('/^([A-Z]{2,6}[- ]?\d+[A-Za-z]?)(?:[_\- ](?!\d)|$)/i', $name_no_ext, $m)) {
-                $extracted_code = strtoupper($m[1]);
-                // Store the first match per code (prefer full-size images over thumbnails)
-                $is_thumb = preg_match('/-\d+x\d+\.(jpg|jpeg|png|gif|webp)$/i', $filename);
-                if (!isset($index['by_code'][$extracted_code]) || !$is_thumb) {
-                    $index['by_code'][$extracted_code] = $rel_path;
-                }
-            }
-        }
-
-        return $index;
-    }
-
-    /**
-     * Find an image file by product code in the uploads index.
-     *
-     * @param string $code       Product model code (e.g., "LSG-1200A")
-     * @param array  $file_index  Uploads file index from build_uploads_index()
-     * @param string $base_url    Uploads base URL
-     * @return string|null        Full image URL or null
-     */
-    private static function find_image_by_code($code, $file_index, $base_url) {
-        $normalized = strtoupper(str_replace(' ', '-', $code));
-
-        // Exact match
-        if (isset($file_index['by_code'][$normalized])) {
-            return $base_url . '/' . $file_index['by_code'][$normalized];
-        }
-
-        // Fuzzy match: check prefix overlap in both directions
-        foreach ($file_index['by_code'] as $file_code => $rel_path) {
-            $file_normalized = strtoupper(str_replace(' ', '-', $file_code));
-
-            // Exact after normalization
-            if ($file_normalized === $normalized) {
-                return $base_url . '/' . $rel_path;
-            }
-
-            // One is prefix of the other (handles LS5562A ↔ LS5562)
-            if (strpos($normalized, $file_normalized) === 0 || strpos($file_normalized, $normalized) === 0) {
-                return $base_url . '/' . $rel_path;
-            }
-
-            // Common stem: both share same prefix of at least 4 chars
-            // e.g., "LPCE-2" ↔ "LPCE-2LMS" → common prefix "LPCE-2"
-            $min_len = min(strlen($normalized), strlen($file_normalized));
-            for ($i = $min_len; $i >= 4; $i--) {
-                if (substr($normalized, 0, $i) === substr($file_normalized, 0, $i)) {
-                    return $base_url . '/' . $rel_path;
-                }
-            }
-        }
-
-        return null;
-    }
 
     /* ══════════════════════════════════════════════════════════════
        Multimodal Embedding (CLIP-style: image → vector)
@@ -851,11 +768,59 @@ class LISUN_Online_Chat_Image_Embedding {
     }
 
     /**
+     * 判断客户端给的图片地址是否允许被识别链路读取。
+     *
+     * 纯逻辑、不依赖 WordPress，方便单测。`/chat` 的 images 直接来自请求体，
+     * 而读取端会读本地文件或发 HTTP 请求 —— 白名单必须挡在最前面：
+     * 只放行本站 uploads 目录下的地址，也就是只有走过 `/upload` 落盘的图
+     * 才参与识别。否则可以把服务器当代理去访问内网/云元数据地址。
+     *
+     * @param mixed  $url
+     * @param string $allowed_host 只允许这个主机（通常是本站 host）
+     * @return bool
+     */
+    public static function is_allowed_image_source($url, $allowed_host) {
+        if (!is_string($url)) return false;
+        $url = trim($url);
+        if ($url === '' || strlen($url) > 2048) return false;
+
+        // 内联图片：只接受图片 MIME，且体积受限（base64 每 4 字符 = 3 字节）
+        if (strpos($url, 'data:') === 0) {
+            if (!preg_match('#^data:image/(png|jpe?g|webp|gif);base64,#i', $url)) return false;
+            return (strlen($url) * 3 / 4) <= self::MAX_IMAGE_BYTES;
+        }
+
+        $parts = parse_url($url);
+        if (empty($parts['host']) || empty($parts['scheme'])) return false;
+        if (!in_array(strtolower($parts['scheme']), ['http', 'https'], true)) return false;
+
+        if ($allowed_host === '' || $allowed_host === null) return false;
+        if (strcasecmp($parts['host'], $allowed_host) !== 0) return false;
+
+        $path = (string) ($parts['path'] ?? '');
+        if (strpos($path, '/wp-content/uploads/') === false) return false;
+        if (strpos($path, '..') !== false) return false;
+
+        return true;
+    }
+
+    /** 单张图片字节上限，与 LLM 抓图那条链保持一致。 */
+    const MAX_IMAGE_BYTES = 8388608;        // 8 MB
+
+    /** 解码前就拦掉的像素上限，防止一张小文件解出几 GB 的位图。 */
+    const MAX_IMAGE_PIXELS = 40000000;      // 约 6300×6300
+
+    /**
      * 取图片字节。
      *
      * 优先映射到本地 wp-content/uploads 下的真实文件：服务器 curl 自己的域名
      * 会连不上（demo1 实测 HTTP 000），但文件就在磁盘上；直接读盘既稳又快。
      * 映射不到才走 HTTP（外部图片）。
+     *
+     * 边界（2026-12-11 补）：这个函数的入参可能来自客户端，所以
+     *   · 不接受站点目录以外的本地路径（否则是可读任意文件）；
+     *   · 三种来源都先卡字节数，再用 getimagesizefromstring 卡像素数，
+     *     之后才允许解码。
      *
      * @param string $image_url
      * @return string|null
@@ -864,22 +829,101 @@ class LISUN_Online_Chat_Image_Embedding {
         $image_url = (string) $image_url;
         if ($image_url === '') return null;
 
-        if (is_file($image_url)) {
-            $c = @file_get_contents($image_url);
-            return $c === false ? null : $c;
+        $binary = null;
+
+        // 1) 内联 data URL
+        if (strpos($image_url, 'data:') === 0) {
+            if (!preg_match('#^data:image/[a-z+]+;base64,(.+)$#i', $image_url, $m)) return null;
+            if (strlen($m[1]) * 3 / 4 > self::MAX_IMAGE_BYTES) {
+                error_log('[lisun online chat] image: inline payload too large');
+                return null;
+            }
+            $binary = base64_decode($m[1], true);
+            if ($binary === false) return null;
+        } else {
+            // 2) 本站磁盘文件（工具脚本会直接传绝对路径）
+            $local = self::resolve_local_source($image_url);
+            if ($local !== null) {
+                $size = @filesize($local);
+                if ($size !== false && $size > self::MAX_IMAGE_BYTES) {
+                    error_log('[lisun online chat] image: local file too large ' . $local);
+                    return null;
+                }
+                $read = @file_get_contents($local);
+                if ($read !== false) $binary = $read;
+            }
+
+            // 3) 外部 HTTP
+            if ($binary === null) {
+                $res = wp_remote_get($image_url, [
+                    'timeout'             => 20,
+                    'limit_response_size' => self::MAX_IMAGE_BYTES,
+                ]);
+                if (is_wp_error($res)) return null;
+                if ((int) wp_remote_retrieve_response_code($res) !== 200) return null;
+                $body = wp_remote_retrieve_body($res);
+                if ($body === '' || $body === null) return null;
+                $binary = $body;
+            }
         }
 
-        $local = self::url_to_local_path($image_url);
-        if ($local !== null && is_file($local)) {
-            $c = @file_get_contents($local);
-            if ($c !== false) return $c;
+        if ($binary === null || $binary === '') return null;
+        if (strlen($binary) > self::MAX_IMAGE_BYTES) {
+            error_log('[lisun online chat] image: payload too large after fetch');
+            return null;
         }
 
-        $res = wp_remote_get($image_url, ['timeout' => 20]);
-        if (is_wp_error($res)) return null;
-        if ((int) wp_remote_retrieve_response_code($res) !== 200) return null;
-        $body = wp_remote_retrieve_body($res);
-        return ($body === '' || $body === null) ? null : $body;
+        // 解码前先用文件头判断尺寸：小文件也可能解出巨图
+        $info = @getimagesizefromstring($binary);
+        if ($info === false) {
+            error_log('[lisun online chat] image: not a readable image');
+            return null;
+        }
+        $pixels = (int) $info[0] * (int) $info[1];
+        if ($pixels > self::MAX_IMAGE_PIXELS) {
+            error_log('[lisun online chat] image: too many pixels ' . $info[0] . 'x' . $info[1]);
+            return null;
+        }
+
+        return $binary;
+    }
+
+    /**
+     * 把入参解析成一个允许读取的本地文件路径。
+     *
+     * 只放行站点目录（ABSPATH / WP_CONTENT_DIR）下的文件；`/etc/passwd`
+     * 这类路径一律返回 null，交给后面的 HTTP 分支去失败。
+     *
+     * @param string $path_or_url
+     * @return string|null
+     */
+    private static function resolve_local_source($path_or_url) {
+        $candidates = [];
+
+        // 直接给的绝对路径
+        if (strpos($path_or_url, '://') === false && strpos($path_or_url, 'data:') !== 0) {
+            $candidates[] = $path_or_url;
+        }
+        // URL 映射到 uploads
+        $mapped = self::url_to_local_path($path_or_url);
+        if ($mapped !== null) $candidates[] = $mapped;
+
+        $roots = [];
+        if (defined('ABSPATH')) $roots[] = rtrim(ABSPATH, '/\\') . DIRECTORY_SEPARATOR;
+        if (defined('WP_CONTENT_DIR')) $roots[] = rtrim(WP_CONTENT_DIR, '/\\') . DIRECTORY_SEPARATOR;
+
+        foreach ($candidates as $candidate) {
+            if ($candidate === '' || !is_file($candidate)) continue;
+            $real = @realpath($candidate);
+            if ($real === false) continue;
+            foreach ($roots as $root) {
+                $real_root = @realpath($root);
+                if ($real_root === false) continue;
+                if (strpos($real, $real_root) === 0) return $real;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -1519,11 +1563,19 @@ class LISUN_Online_Chat_Image_Embedding {
     /**
      * Get processing stats.
      *
+     * 刻意**不**调用 collect_product_images()。这个函数挂在 admin_init 上
+     * （maybe_start_cron → schedule_if_pending → 这里），也就是每个后台请求
+     * 都会进来；而 collect_product_images() 要为 748 个产品各查 4 次 ACF meta
+     * 再取附件 URL，一次就是几千条查询。2026-11 那次 502 就是插件在普通后台
+     * 请求里反复扫全站产品图把 PHP 工人占满 —— 换成扫 meta 是同一个坑。
+     *
+     * 分母用表里的行数（由 sync-image-rows-from-acf.php 同步），两次查询就够了。
+     *
      * @return array
      */
     public static function get_stats() {
         $counts = self::count_stored();
-        return self::build_stats(count(self::collect_product_images()), $counts);
+        return self::build_stats((int) $counts['rows'], $counts);
     }
 
     /**

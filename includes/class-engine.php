@@ -223,13 +223,27 @@ class LISUN_Online_Chat_Engine {
     /**
      * Is this the frontend's "file only, no text" placeholder?
      *
+     * 必须容忍被拼接过的形态。`/chat` 会在 8 秒窗口内把连续消息合成
+     * "上一条\n---\n本条"，纯图消息就变成 "占位句\n---\n占位句"，
+     * 只做整句相等比较会漏判，于是占位句被当成真实问题送进文本检索。
+     *
      * @param string $message
      * @return bool
      */
     public static function is_image_placeholder_query($message) {
         $msg = strtolower(trim((string) $message));
         if ($msg === '') return false;
-        return in_array($msg, self::IMAGE_PLACEHOLDER_QUERIES, true);
+        if (in_array($msg, self::IMAGE_PLACEHOLDER_QUERIES, true)) return true;
+
+        // 拆开合并分隔符，要求每一段都是占位句（否则是真实问题）
+        $parts = preg_split('/\s*-{3,}\s*/', $msg);
+        if (!is_array($parts) || count($parts) < 2) return false;
+        foreach ($parts as $part) {
+            $part = trim($part);
+            if ($part === '') continue;
+            if (!in_array($part, self::IMAGE_PLACEHOLDER_QUERIES, true)) return false;
+        }
+        return true;
     }
 
     public static function is_profile_response($message) {
