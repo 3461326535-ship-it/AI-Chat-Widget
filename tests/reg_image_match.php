@@ -152,6 +152,24 @@ check('0.61 vs 0.59 不足分差不认',
     LISUN_Online_Chat_Image_Embedding::search_by_embedding([1.0, 0.0], 3) === []);
 check('top_k=1 仍检查第二名',
     LISUN_Online_Chat_Image_Embedding::search_by_embedding([1.0, 0.0], 1) === []);
+
+// 一个型号现在有多张图（ACF slot 0..3）。同一型号的两张图分数本来就接近，
+// 若按行比较会被误判成"两个产品分不清"，导致该型号永远认不出来。
+$wpdb->rows_with_vectors = [
+    ['product_code' => 'MULTI-1', 'product_name' => 'Multi', 'image_url' => 'a.jpg',
+     'image_description' => '', 'image_slot' => 0, 'embedding_bin' => null,
+     'embedding' => json_encode([0.85, sqrt(1 - 0.85 * 0.85)])],
+    ['product_code' => 'MULTI-1', 'product_name' => 'Multi', 'image_url' => 'b.jpg',
+     'image_description' => '', 'image_slot' => 1, 'embedding_bin' => null,
+     'embedding' => json_encode([0.83, sqrt(1 - 0.83 * 0.83)])],
+];
+$multi = LISUN_Online_Chat_Image_Embedding::search_by_embedding([1.0, 0.0], 3);
+check('同型号多图按型号聚合，不算冲突',
+    count($multi) === 1 && ($multi[0]['code'] ?? '') === 'MULTI-1',
+    'count=' . count($multi) . ' code=' . ($multi[0]['code'] ?? '-'));
+check('聚合后保留最高分那张', abs(((float) ($multi[0]['score'] ?? 0)) - 0.85) < 1e-6,
+    'score=' . ($multi[0]['score'] ?? '-'));
+$wpdb->rows_with_vectors = [];
 $wpdb->rows_with_vectors = [];
 
 // ── 6. 引擎不把占位句当检索问题 ──

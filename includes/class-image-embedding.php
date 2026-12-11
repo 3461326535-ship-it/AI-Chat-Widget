@@ -206,6 +206,8 @@ class LISUN_Online_Chat_Image_Embedding {
             phash CHAR(16) DEFAULT NULL,
             dhash CHAR(16) DEFAULT NULL,
             index_url VARCHAR(512) DEFAULT NULL,
+            image_slot TINYINT DEFAULT 0,
+            attachment_id INT UNSIGNED DEFAULT NULL,
             created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             INDEX idx_code (product_code),
@@ -235,19 +237,32 @@ class LISUN_Online_Chat_Image_Embedding {
         // Migration: perceptual-hash columns (added 2026-12-10 when the image
         // index was rebuilt for real — the old rows only carried md5(image_url)
         // in image_hash, which cannot match anything).
-        foreach (['phash' => 'CHAR(16)', 'dhash' => 'CHAR(16)', 'index_url' => 'VARCHAR(512)'] as $name => $type) {
+        $migrate = [
+            'phash'         => 'CHAR(16)',
+            'dhash'         => 'CHAR(16)',
+            'index_url'     => 'VARCHAR(512)',
+            // 2026-12-11：一个型号在 ACF 里最多挂 4 张图（0=主图），
+            // 必须能区分，否则副图会覆盖主图。
+            'image_slot'    => 'TINYINT DEFAULT 0',
+            'attachment_id' => 'INT UNSIGNED DEFAULT NULL',
+        ];
+        foreach ($migrate as $name => $type) {
             $exists = $wpdb->get_var($wpdb->prepare(
                 "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
                  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND COLUMN_NAME = %s",
                 $table, $name
             ));
             if (empty($exists)) {
-                $wpdb->query("ALTER TABLE {$table} ADD COLUMN {$name} {$type} DEFAULT NULL");
+                $wpdb->query("ALTER TABLE {$table} ADD COLUMN {$name} {$type}");
             }
         }
         $hasIdx = $wpdb->get_results("SHOW INDEX FROM {$table} WHERE Key_name = 'idx_phash'");
         if (empty($hasIdx)) {
             $wpdb->query("ALTER TABLE {$table} ADD INDEX idx_phash (phash)");
+        }
+        $slotIdx = $wpdb->get_results("SHOW INDEX FROM {$table} WHERE Key_name = 'idx_slot'");
+        if (empty($slotIdx)) {
+            $wpdb->query("ALTER TABLE {$table} ADD INDEX idx_slot (product_code, image_slot)");
         }
     }
 
@@ -256,105 +271,78 @@ class LISUN_Online_Chat_Image_Embedding {
        ══════════════════════════════════════════════════════════════ */
 
     /**
-     * Collect all product images from CPT + products.json.
+     * 收集每个产品自己的图片 —— 唯一真值是后端的 ACF 字段。
      *
-     * Returns array of:
-     *   ['code' => 'LSG-xxx', 'name' => '...', 'image_url' => 'https://...']
+     * 为什么不再用别的源（2026-12-11 实测）：
+     *   · 特色图片（_thumbnail_id）：748 个产品一个都没有；
+     *   · products.json 的 productImg：81.9% 文件名对不上型号，
+     *     LS-PA 系列 10 个不同功率共用一张 LS-PA80M1G-300W 的图；
+     *   · 旧图片表：607 行里 101 个型号共用同一张默认图。
+     *   ACF 是后台手工维护的，748 个产品有 729 个填了图，且能一一对上。
+     *
+     * ACF 结构是一个 repeater：product-image_{0..3}_product-image-item 存附件 ID。
+     * slot 0 是主图，其余是副图。
+     *
+     * URL 必须走 wp_get_attachment_url()，不要读 wp_posts.guid ——
+     * guid 是入库时的历史字符串（web1.lisungroup.com），迁移后 WordPress 不更新它，
+     * 而前台展示走的是 siteurl。
+     *
+     * @return array<int,array{code:string,name:string,image_url:string,slot:int,attachment_id:int}>
      */
     public static function collect_product_images() {
+        global $wpdb;
+
+        $posts = $wpdb->get_results(
+            "SELECT p.ID, p.post_title, m_no.meta_value AS code
+               FROM {$wpdb->posts} p
+               JOIN {$wpdb->postmeta} m_no
+                 ON m_no.post_id = p.ID AND m_no.meta_key = 'product-no'
+              WHERE p.post_type = 'products' AND p.post_status = 'publish'
+                AND m_no.meta_value <> ''
+              ORDER BY p.ID",
+            ARRAY_A
+        );
+
         $images = [];
-        $seen_codes = [];
+        $seen   = [];
 
-        // 1. From products CPT (featured image)
-        $products = get_posts([
-            'post_type'      => 'products',
-            'posts_per_page' => -1,
-            'post_status'    => 'publish',
-            'fields'         => 'ids',
-        ]);
+        foreach ($posts as $post) {
+            $code = trim((string) $post['code']);
+            if ($code === '') continue;
 
-        foreach ($products as $post_id) {
-            $thumbnail_id = get_post_thumbnail_id($post_id);
-            if (!$thumbnail_id) continue;
+            foreach (self::IMAGE_SLOTS as $slot) {
+                $att_id = get_post_meta(
+                    (int) $post['ID'],
+                    'product-image_' . $slot . '_product-image-item',
+                    true
+                );
+                if (empty($att_id)) continue;
 
-            $img_url = wp_get_attachment_image_url($thumbnail_id, 'full');
-            if (!$img_url) continue;
+                $att_id = (int) $att_id;
+                if ($att_id <= 0) continue;
 
-            $code = get_post_meta($post_id, 'product-no', true)
-                 ?: get_post_meta($post_id, '_product_code', true);
-            if (empty($code)) {
-                $title = get_the_title($post_id);
-                if (preg_match('/\b([A-Z]{2,6}[- ]?\w[\w-]*\d\w*)\b/', $title, $m)) {
-                    $code = $m[1];
-                }
-            }
-            if (empty($code) || isset($seen_codes[$code])) continue;
+                $url = wp_get_attachment_url($att_id);
+                if (!$url) continue;
 
-            $seen_codes[$code] = true;
-            $images[] = [
-                'code'      => $code,
-                'name'      => get_the_title($post_id),
-                'image_url' => $img_url,
-            ];
-        }
+                $key = $code . '|' . $slot;
+                if (isset($seen[$key])) continue;
+                $seen[$key] = true;
 
-        // Pre-scan uploads directory for quick filename lookup
-        $upload_dir = wp_upload_dir();
-        $base_url = $upload_dir['baseurl'];
-        $base_dir = $upload_dir['basedir'];
-        $file_index = self::build_uploads_index($base_dir);
-
-        // 2. From products.json — resolve images by product code
-        $json_path = LISUN_ONLINE_CHAT_DIR . 'data/products.json';
-        if (file_exists($json_path)) {
-            $data = json_decode(file_get_contents($json_path), true);
-            if (is_array($data)) {
-                foreach ($data as $p) {
-                    $code = strtoupper(trim($p['code'] ?? ''));
-                    if (empty($code) || isset($seen_codes[$code])) continue;
-
-                    $img_path = $p['productImg'] ?? '';
-
-                    // Try multiple strategies to find the image URL
-                    $img_url = null;
-
-                    // Strategy A: Direct match from products.json path (local file exists)
-                    if (!empty($img_path)) {
-                        $candidate_url = $base_url . '/' . ltrim($img_path, '/');
-                        $candidate_path = $base_dir . '/' . ltrim($img_path, '/');
-                        if (file_exists($candidate_path)) {
-                            $img_url = $candidate_url;
-                        }
-                    }
-
-                    // Strategy B: Search uploads directory by product code
-                    if (!$img_url) {
-                        $img_url = self::find_image_by_code($code, $file_index, $base_url);
-                    }
-
-                    // Strategy C: Find by image filename from products.json
-                    if (!$img_url && !empty($img_path)) {
-                        $filename = basename($img_path);
-                        if (isset($file_index['by_name'][$filename])) {
-                            $img_url = $base_url . '/' . $file_index['by_name'][$filename];
-                        }
-                    }
-
-                    // Skip products whose images can't be found — no point in collecting dead URLs
-                    if (!$img_url) continue;
-
-                    $seen_codes[$code] = true;
-                    $images[] = [
-                        'code'      => $code,
-                        'name'      => $p['nameEn'] ?? '',
-                        'image_url' => $img_url,
-                    ];
-                }
+                $images[] = [
+                    'code'          => $code,
+                    'name'          => (string) $post['post_title'],
+                    'image_url'     => $url,
+                    'slot'          => $slot,
+                    'attachment_id' => $att_id,
+                ];
             }
         }
 
         return $images;
     }
+
+    /** ACF 图片槽位：0=主图，1..3=副图。 */
+    const IMAGE_SLOTS = [0, 1, 2, 3];
 
     /**
      * Build a lookup index of all image files in the uploads directory.
@@ -918,10 +906,13 @@ class LISUN_Online_Chat_Image_Embedding {
         foreach ($batch as $img) {
             // Skip if already processed and image hasn't changed
             $binary_col = self::has_binary_column();
+            // 一个型号现在最多有 4 张图（ACF 的 0..3），所以按 code+slot 认行，
+            // 不能只按 product_code —— 那样每张副图都会覆盖主图。
+            $slot = isset($img['slot']) ? (int) $img['slot'] : 0;
             $existing = $wpdb->get_row($wpdb->prepare(
                 "SELECT id, image_hash, embedding" . ($binary_col ? ", embedding_bin" : "")
-                . " FROM {$table} WHERE product_code = %s",
-                $img['code']
+                . " FROM {$table} WHERE product_code = %s AND image_slot = %d",
+                $img['code'], $slot
             ));
 
             // Hash based on image URL — re-embed if URL changes
@@ -976,9 +967,11 @@ class LISUN_Online_Chat_Image_Embedding {
                     'image_hash'        => empty($vector) ? null : $hash,
                     'phash'             => $hashes['phash'],
                     'dhash'             => $hashes['dhash'],
+                    'image_slot'        => $slot,
+                    'attachment_id'     => isset($img['attachment_id']) ? (int) $img['attachment_id'] : null,
                     'updated_at'        => current_time('mysql'),
                 ];
-                $fmts = ['%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s'];
+                $fmts = ['%s', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%d', '%s'];
                 // An old binary vector must never survive a changed image URL or a failed re-embed.
                 if ($binary_col) {
                     $fields[LISUN_Online_Chat_Vector_Codec::BIN_COLUMN] = $bin !== '' ? $bin : null;
@@ -995,10 +988,12 @@ class LISUN_Online_Chat_Image_Embedding {
                     'image_hash'        => empty($vector) ? null : $hash,
                     'phash'             => $hashes['phash'],
                     'dhash'             => $hashes['dhash'],
+                    'image_slot'        => $slot,
+                    'attachment_id'     => isset($img['attachment_id']) ? (int) $img['attachment_id'] : null,
                     'created_at'        => current_time('mysql'),
                     'updated_at'        => current_time('mysql'),
                 ];
-                $fmts = ['%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s'];
+                $fmts = ['%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%d', '%s', '%s'];
                 if ($bin !== '') { $fields[LISUN_Online_Chat_Vector_Codec::BIN_COLUMN] = $bin; $fmts[] = '%s'; }
                 $wpdb->insert($table, $fields, $fmts);
             }
@@ -1047,7 +1042,7 @@ class LISUN_Online_Chat_Image_Embedding {
         $where    = $has_bin ? "(embedding IS NOT NULL OR embedding_bin IS NOT NULL)" : "embedding IS NOT NULL";
 
         $rows = $wpdb->get_results(
-            "SELECT product_code, product_name, image_url, image_description, {$vec_cols}
+            "SELECT product_code, product_name, image_url, image_description, image_slot, {$vec_cols}
              FROM {$table}
              WHERE {$where}",
             ARRAY_A
@@ -1078,17 +1073,23 @@ class LISUN_Online_Chat_Image_Embedding {
             $score = self::cosine_similarity($query_vector, $stored_vector);
             // Keep the runner-up even below the acceptance floor. A winner at
             // 0.61 versus a runner-up at 0.59 is ambiguous, not a unique match.
-            $scored[] = [
-                'code'        => $row['product_code'],
+            $code = (string) $row['product_code'];
+            // 一个型号最多有 4 张图（ACF slot 0..3）。同一型号的两张图分数本来
+            // 就接近，若按行比较会把它们当成"两个产品分不清"，必须按型号聚合。
+            if (isset($scored[$code]) && $scored[$code]['score'] >= $score) continue;
+            $scored[$code] = [
+                'code'        => $code,
                 'name'        => $row['product_name'],
                 'image_url'   => $row['image_url'],
                 'description' => $row['image_description'] ?? '',
                 'score'       => $score,
                 'match_type'  => 'image',
+                'image_slot'  => isset($row['image_slot']) ? (int) $row['image_slot'] : 0,
             ];
         }
 
-        // Sort by descending score and take top-k
+        // Sort by descending score
+        $scored = array_values($scored);
         usort($scored, function($a, $b) {
             return $b['score'] <=> $a['score'];
         });
