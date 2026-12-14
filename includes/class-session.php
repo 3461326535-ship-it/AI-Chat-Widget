@@ -1058,7 +1058,7 @@ class LISUN_Online_Chat_Session {
             'entrySource'  => $entry_source,
             // 客户从哪个站进来。gtranslate 是虚拟子域，服务端 home_url() 永远
             // 是 www，只有 Host 头反映真实子域（ru./de./es. …）。
-            'siteHost'     => self::detect_site_host(),
+            'siteHost'     => !empty($profile['siteHost']) ? $profile['siteHost'] : self::detect_site_host(),
             'utmSource'    => is_array($landing) && !empty($landing['utm']['utm_source']) ? $landing['utm']['utm_source'] : '',
             'utmMedium'    => is_array($landing) && !empty($landing['utm']['utm_medium']) ? $landing['utm']['utm_medium'] : '',
             'utmCampaign'  => is_array($landing) && !empty($landing['utm']['utm_campaign']) ? $landing['utm']['utm_campaign'] : '',
