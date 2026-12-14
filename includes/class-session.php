@@ -231,6 +231,7 @@ class LISUN_Online_Chat_Session {
             'application'       => mb_substr($profile['application'] ?? '', 0, 500),
             'consultation_type' => mb_substr($profile['consultationType'] ?? '', 0, 20),
             'lead_status'      => $profile['leadStatus'] ?? 'new',
+            'site_host'        => mb_substr((string) ($profile['siteHost'] ?? ''), 0, 100),
             'conversation_stage'    => (int) ($profile['conversationStage'] ?? 0),
             'stage_questions_asked' => (int) ($profile['stageQuestionsAsked'] ?? 0),
             'stage_pending_questions' => is_array($profile['stagePendingQuestions'] ?? null)
@@ -258,6 +259,19 @@ class LISUN_Online_Chat_Session {
             'user_agent'       => $profile['userAgent'] ?? null,
             'page_visits'      => isset($profile['pageVisits']) ? (is_array($profile['pageVisits']) ? json_encode($profile['pageVisits']) : $profile['pageVisits']) : null,
         ];
+
+        // abandoned_at: 放弃线索的时间。之前这个值只在 profile 数组里赋过，
+        // 没有对应写入列，于是永久丢失（后台/邮件都看不出什么时候走的）。
+        if (!empty($profile['abandonedAt'])) {
+            $aa = $profile['abandonedAt'];
+            if (is_numeric($aa) && $aa > 1000000000000) {
+                $data['abandoned_at'] = gmdate('Y-m-d H:i:s', (int) ($aa / 1000));
+            } elseif (is_numeric($aa)) {
+                $data['abandoned_at'] = gmdate('Y-m-d H:i:s', (int) $aa);
+            } else {
+                $data['abandoned_at'] = $aa;
+            }
+        }
 
         // email_sent_at: always set (NULL if not available)
         if (!empty($profile['emailSentAt'])) {
@@ -796,6 +810,18 @@ class LISUN_Online_Chat_Session {
             $params[] = (int) $correction;
         }
 
+        // 来源站筛选（www / ru / de …）。存的是完整 host，
+        // 按第一个子域段匹配，这样传 "ru" 也能筛出 ru.lisungroup.com。
+        $site = trim((string) ($filters['site'] ?? ''));
+        if ($site !== '') {
+            $site = strtolower(preg_replace('/[^a-z0-9.-]/', '', $site));
+            if ($site !== '') {
+                $where[]  = "(p.site_host = %s OR p.site_host LIKE %s)";
+                $params[] = $site;
+                $params[] = $wpdb->esc_like($site) . '.%';
+            }
+        }
+
         $where_sql = '';
         if (!empty($where)) {
             $where_sql = 'AND ' . implode(' AND ', $where);
@@ -833,6 +859,9 @@ class LISUN_Online_Chat_Session {
             p.lead_status,
             p.email_sent,
             p.email_msg_count,
+            p.site_host,
+            p.abandoned_at,
+            p.page_visits,
             {$source_sql},
             {$corr_sql},
             {$msg_sql}";
@@ -919,6 +948,8 @@ class LISUN_Online_Chat_Session {
             'lastSeen'        => !empty($row['last_seen']) ? strtotime($row['last_seen']) * 1000 : (time() * 1000),
             // Visitor tracking
             'landingUrl'      => $row['landing_url'] ?? '',
+            'siteHost'        => $row['site_host'] ?? '',
+            'abandonedAt'     => $row['abandoned_at'] ?? '',
             'sourceUrl'       => $row['source_url'] ?? '',
             'referrer'        => $row['referrer'] ?? '',
             'entrySource'     => $row['entry_source'] ?? '',
@@ -1025,6 +1056,9 @@ class LISUN_Online_Chat_Session {
             'sourceUrl'    => $source_url,
             'referrer'     => $referrer,
             'entrySource'  => $entry_source,
+            // 客户从哪个站进来。gtranslate 是虚拟子域，服务端 home_url() 永远
+            // 是 www，只有 Host 头反映真实子域（ru./de./es. …）。
+            'siteHost'     => !empty($profile['siteHost']) ? $profile['siteHost'] : self::detect_site_host(),
             'utmSource'    => is_array($landing) && !empty($landing['utm']['utm_source']) ? $landing['utm']['utm_source'] : '',
             'utmMedium'    => is_array($landing) && !empty($landing['utm']['utm_medium']) ? $landing['utm']['utm_medium'] : '',
             'utmCampaign'  => is_array($landing) && !empty($landing['utm']['utm_campaign']) ? $landing['utm']['utm_campaign'] : '',
@@ -1077,6 +1111,56 @@ class LISUN_Online_Chat_Session {
         }
         $merged = array_merge($profile, $tracking);
         self::save_profile($session_id, $merged);
+    }
+
+    /**
+     * 识别客户这次访问落在哪个站。
+     *
+     * gtranslate 的小语种站是**虚拟子域**：ru.lisungroup.com 指向同一个
+     * WordPress 实例，`siteurl`/`home` 配置始终是 www，所以 `home_url()`
+     * 永远返回 www —— 用 home_url() 记录来源的程序（例如 WPForms）正是
+     * 因此分不清子域。
+     *
+     * 唯一可靠的是请求头 `Host`。这里做格式校验（Host 是客户端可控的），
+     * 只保留合法 hostname，丢弃端口和畸形值。
+     *
+     * @return string 例如 "ru.lisungroup.com"；拿不到时返回空串
+     */
+    public static function detect_site_host() {
+        $host = '';
+        if (!empty($_SERVER['HTTP_HOST'])) {
+            $host = (string) $_SERVER['HTTP_HOST'];
+        } elseif (!empty($_SERVER['SERVER_NAME'])) {
+            $host = (string) $_SERVER['SERVER_NAME'];
+        }
+
+        $host = strtolower(trim($host));
+        if (($pos = strpos($host, ':')) !== false) {   // 去掉端口
+            $host = substr($host, 0, $pos);
+        }
+        if ($host === '' || strlen($host) > 100) return '';
+        if (!preg_match('/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/', $host)) return '';
+
+        return $host;
+    }
+
+    /**
+     * 把 host 转成邮件标题里的站点标签：ru.lisungroup.com → RU，
+     * www.lisungroup.com → WWW，裸域名也归 WWW。
+     *
+     * @param string $host
+     * @return string
+     */
+    public static function site_label($host) {
+        $host = strtolower(trim((string) $host));
+        if ($host === '') return 'UNKNOWN';
+
+        $parts = explode('.', $host);
+        if (count($parts) < 3) return 'WWW';     // 裸域名 = 主站
+        $sub = $parts[0];
+        if ($sub === '' || $sub === 'www') return 'WWW';
+
+        return strtoupper(preg_replace('/[^a-z0-9]/', '', $sub));
     }
 
     /**

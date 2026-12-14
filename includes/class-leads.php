@@ -55,6 +55,7 @@ class LISUN_Online_Chat_Leads {
             'country'      => sanitize_text_field($_GET['country'] ?? ''),
             'send_status'  => sanitize_text_field($_GET['send_status'] ?? ''),
             'correction_count' => sanitize_text_field($_GET['correction_count'] ?? ''),
+            'site'         => sanitize_text_field($_GET['site'] ?? ''),
         ];
 
         foreach (['orderby', 'order'] as $key) {
@@ -94,6 +95,7 @@ class LISUN_Online_Chat_Leads {
             'country'      => sanitize_text_field($_GET['country'] ?? ''),
             'send_status'  => sanitize_text_field($_GET['send_status'] ?? ''),
             'correction_count' => sanitize_text_field($_GET['correction_count'] ?? ''),
+            'site'         => sanitize_text_field($_GET['site'] ?? ''),
         ];
         $html = '';
         foreach ($fields as $name => $value) {
@@ -116,6 +118,7 @@ class LISUN_Online_Chat_Leads {
         $date_to         = sanitize_text_field($_GET['date_to'] ?? '');
         $country_filter  = sanitize_text_field($_GET['country'] ?? '');
         $send_status     = sanitize_text_field($_GET['send_status'] ?? '');
+        $site_filter     = sanitize_text_field($_GET['site'] ?? '');
 
         $base_url = admin_url('admin.php?page=lisun-online-chat-leads');
         $export_url = wp_nonce_url(admin_url('admin.php?page=lisun-online-chat-leads&action=export'), 'lisun_online_export_leads');
@@ -124,6 +127,22 @@ class LISUN_Online_Chat_Leads {
         global $wpdb;
         $countries = $wpdb->get_col("SELECT DISTINCT COALESCE(NULLIF(country,''), geo_country) AS display_country FROM {$wpdb->prefix}lisun_profiles WHERE (country IS NOT NULL AND country != '') OR (geo_country IS NOT NULL AND geo_country != '') ORDER BY display_country ASC");
         if (!is_array($countries)) $countries = [];
+
+        // 来源站下拉：从已有数据聚合，不写死语言列表（gtranslate 可能加任意语种）
+        $site_rows = $wpdb->get_results(
+            "SELECT site_host, COUNT(*) AS n FROM {$wpdb->prefix}lisun_profiles
+              WHERE site_host IS NOT NULL AND site_host <> ''
+              GROUP BY site_host ORDER BY n DESC LIMIT 20",
+            ARRAY_A
+        );
+        $sites = [];
+        foreach ((array) $site_rows as $sr) {
+            $sites[] = [
+                'host'  => $sr['site_host'],
+                'label' => LISUN_Online_Chat_Session::site_label($sr['site_host'])
+                           . ' (' . (int) $sr['n'] . ')',
+            ];
+        }
 
         // Build active filter tags
         $active_tags = [];
@@ -205,6 +224,32 @@ class LISUN_Online_Chat_Leads {
                 .lisun-leads-wrap .send-status { background:#f0f3f7; color:#485a70; border-radius:20px; padding:4px 9px; font-size:13px; }
                 .lisun-leads-wrap .send-status.sent { background:#e4f6ee; color:#116644; }
                 .lisun-leads-wrap .send-status.retry { background:#fff2d6; color:#895006; }
+                /* 来源站标签：主站灰、子域（小语种站）蓝，一眼能分开 */
+                .lisun-leads-wrap .site-tag {
+                    display:inline-block; border-radius:20px; padding:3px 9px;
+                    font-size:12px; font-weight:600; white-space:nowrap;
+                }
+                .lisun-leads-wrap .site-tag.site-www { background:#eef2f7; color:#42556b; }
+                .lisun-leads-wrap .site-tag.site-sub { background:#e3eefc; color:#1a5ba8; }
+                .lisun-leads-wrap .journey-mini { white-space:nowrap; color:#40536a; font-size:13px; }
+                /* 详情页访问轨迹时间线 */
+                .lisun-leads-wrap .lisun-journey {
+                    list-style:none; margin:8px 0 0; padding:0;
+                    border-left:2px solid #dbe4ef; margin-left:4px;
+                }
+                .lisun-leads-wrap .lisun-journey li {
+                    position:relative; padding:0 0 12px 16px; font-size:13px; line-height:1.5;
+                }
+                .lisun-leads-wrap .lisun-journey li::before {
+                    content:''; position:absolute; left:-5px; top:6px; width:8px; height:8px;
+                    border-radius:50%; background:#9db6d3;
+                }
+                .lisun-leads-wrap .lisun-journey .j-time { color:#5b6d82; font-variant-numeric:tabular-nums; margin-right:8px; }
+                .lisun-leads-wrap .lisun-journey .j-gap { color:#94a3b8; font-size:12px; margin-right:8px; }
+                .lisun-leads-wrap .lisun-journey .j-url { color:#2269a4; text-decoration:none; word-break:break-all; }
+                .lisun-leads-wrap .lisun-journey .j-url:hover { text-decoration:underline; }
+                .lisun-leads-wrap .j-more { color:#94a3b8; font-size:12px; margin:4px 0 0 16px; }
+                .lisun-leads-wrap .empty { color:#94a3b8; }
                 .lisun-leads-wrap .lead-actions { flex-wrap:nowrap; white-space:nowrap; }
                 .lisun-leads-wrap details { position:relative; }
                 .lisun-leads-wrap summary { cursor:pointer; color:#2269a4; }
@@ -258,6 +303,15 @@ class LISUN_Online_Chat_Leads {
                             <option value="">全部来源</option>
                             <option value="chat" <?php selected($source_filter, 'chat'); ?>>在线聊天</option>
                             <option value="form" <?php selected($source_filter, 'form'); ?>>表单</option>
+                        </select>
+                        <select name="site" aria-label="来源站">
+                            <option value="">全部站点</option>
+                            <?php foreach ($sites as $site_opt): ?>
+                                <option value="<?php echo esc_attr($site_opt['host']); ?>"
+                                    <?php selected($site_filter, $site_opt['host']); ?>>
+                                    <?php echo esc_html($site_opt['label']); ?>
+                                </option>
+                            <?php endforeach; ?>
                         </select>
                         <select name="country" aria-label="国家或地区">
                             <option value="">所有国家/地区</option>
@@ -326,18 +380,118 @@ class LISUN_Online_Chat_Leads {
 
     /* ── Detail View ── */
 
+    /**
+     * 从 page_visits 算"看了几页、待了多久"。
+     *
+     * page_visits 是前端写的 JSON：[{url, ts}, ...]（最多 20 条）。
+     *
+     * @param mixed $page_visits JSON 字符串或数组
+     * @return array{pages:int,duration:string,span:int,first:int,last:int,summary:string}
+     */
+    public static function journey_stats($page_visits) {
+        $empty = ['pages' => 0, 'duration' => '', 'span' => 0, 'first' => 0, 'last' => 0,
+                  'summary' => '没有访问轨迹'];
+        $visits = is_array($page_visits) ? $page_visits : json_decode((string) $page_visits, true);
+        if (!is_array($visits) || empty($visits)) return $empty;
+
+        $ts = [];
+        foreach ($visits as $v) {
+            if (is_array($v) && isset($v['ts'])) {
+                $ts[] = (int) $v['ts'];
+            }
+        }
+        $pages = count($visits);
+        if (empty($ts)) {
+            return ['pages' => $pages, 'duration' => '', 'span' => 0, 'first' => 0, 'last' => 0,
+                    'summary' => "{$pages} 个页面（无时间戳）"];
+        }
+
+        $first = min($ts);
+        $last  = max($ts);
+        $span  = (int) max(0, ($last - $first) / 1000);   // 秒
+
+        if ($span < 60) {
+            $duration = $span > 0 ? $span . ' 秒' : '不到 1 分钟';
+        } elseif ($span < 3600) {
+            $duration = (int) round($span / 60) . ' 分钟';
+        } else {
+            $h = (int) floor($span / 3600);
+            $m = (int) round(($span % 3600) / 60);
+            $duration = $h . ' 小时' . ($m > 0 ? " {$m} 分" : '');
+        }
+
+        return [
+            'pages'    => $pages,
+            'duration' => $duration,
+            'span'     => $span,
+            'first'    => $first,
+            'last'     => $last,
+            'summary'  => "{$pages} 个页面，跨度 {$duration}",
+        ];
+    }
+
+    /**
+     * 详情页的访问轨迹时间线。
+     *
+     * @param mixed $page_visits
+     * @param int   $limit 最多显示几条，0 = 全部
+     * @return string HTML
+     */
+    public static function render_journey($page_visits, $limit = 12) {
+        $visits = is_array($page_visits) ? $page_visits : json_decode((string) $page_visits, true);
+        if (!is_array($visits) || empty($visits)) {
+            return '<p class="empty">没有访问轨迹（客户可能直接打开了聊天窗口，或浏览器拦截了 cookie）。</p>';
+        }
+
+        // 按时间排序，最早在前
+        usort($visits, function ($a, $b) {
+            return ((int) ($a['ts'] ?? 0)) <=> ((int) ($b['ts'] ?? 0));
+        });
+
+        $total = count($visits);
+        $shown = ($limit > 0 && $total > $limit) ? array_slice($visits, -$limit) : $visits;
+
+        $out = '<ol class="lisun-journey">';
+        $prevTs = null;
+        foreach ($shown as $i => $v) {
+            $url = (string) ($v['url'] ?? '');
+            $ts  = (int) ($v['ts'] ?? 0);
+            $path = $url;
+            if ($url !== '') {
+                $p = parse_url($url);
+                $path = ($p['path'] ?? '/') . (!empty($p['query']) ? '?' . $p['query'] : '');
+            }
+
+            $time = $ts > 0 ? wp_date('m-d H:i:s', (int) ($ts / 1000)) : '—';
+            $gap = '';
+            if ($prevTs !== null && $ts > 0) {
+                $d = (int) (($ts - $prevTs) / 1000);
+                if ($d > 0) $gap = $d < 60 ? "{$d} 秒后" : ((int) round($d / 60)) . ' 分钟后';
+            }
+            $prevTs = $ts ?: null;
+
+            $out .= '<li>';
+            $out .= '<span class="j-time">' . esc_html($time) . '</span>';
+            $out .= '<span class="j-gap">' . esc_html($gap) . '</span>';
+            $out .= '<a class="j-url" href="' . esc_url($url) . '" target="_blank" rel="noopener" title="'
+                 . esc_attr($url) . '">' . esc_html(mb_substr($path, 0, 70)) . '</a>';
+            $out .= '</li>';
+        }
+        $out .= '</ol>';
+
+        if ($total > count($shown)) {
+            $out .= '<p class="j-more">仅显示最近 ' . count($shown) . ' 条，共 ' . $total . ' 条。</p>';
+        }
+
+        return $out;
+    }
+
     public static function render_detail($sid) {
         global $wpdb;
 
         $profile = LISUN_Online_Chat_Session::get_profile($sid);
 
-        // Lazy backfill: if IP address exists but geo_country is missing,
-        // re-run capture to try Cloudflare/ipapi.co (no API key needed).
-        if ($profile && !empty($profile['ipAddress']) && empty($profile['geoCountry'])) {
-            LISUN_Online_Chat_Session::capture_tracking_data($sid);
-            $profile = LISUN_Online_Chat_Session::get_profile($sid);
-        }
-
+        // Viewing a lead must never sample the administrator's IP or campaign cookies.
         $messages = LISUN_Online_Chat_Session::get_messages($sid);
 
         // Handle status update
@@ -479,6 +633,26 @@ class LISUN_Online_Chat_Leads {
                             </tr>
                         </tbody>
                     </table>
+
+                    <?php
+                    $site_host = (string) ($profile['siteHost'] ?? '');
+                    $site_label = $site_host !== '' ? LISUN_Online_Chat_Session::site_label($site_host) : '';
+                    $jstats = self::journey_stats($profile['pageVisits'] ?? '');
+                    ?>
+                    <h3 style="margin:20px 0 10px;">来源与访问轨迹</h3>
+                    <p style="margin:0 0 8px;">
+                        <strong>来源站：</strong>
+                        <?php if ($site_host === ''): ?>
+                            <span style="color:#94a3b8;">未知（采集上线前的记录）</span>
+                        <?php else: ?>
+                            <span class="site-tag <?php echo $site_label === 'WWW' ? 'site-www' : 'site-sub'; ?>"><?php echo esc_html($site_label); ?></span>
+                            <code style="font-size:11px;margin-left:6px;"><?php echo esc_html($site_host); ?></code>
+                        <?php endif; ?>
+                    </p>
+                    <?php if ($jstats['pages'] > 0): ?>
+                        <p style="margin:0 0 8px;"><strong>轨迹：</strong><?php echo esc_html($jstats['summary']); ?></p>
+                    <?php endif; ?>
+                    <?php echo self::render_journey($profile['pageVisits'] ?? ''); ?>
 
                     <p style="margin-top:12px;">
                         <strong>Session ID:</strong><br />
@@ -924,6 +1098,8 @@ class LISUN_Online_Leads_Table extends WP_List_Table {
             'country'          => '国家/地区',
             'type'             => '类型',
             'source'           => '来源',
+            'site'             => '来源站',
+            'journey'          => '访问轨迹',
             'messages'         => '消息数',
             'send_status'      => '内部通知',
             'correction_count' => '修正次数',
@@ -951,6 +1127,28 @@ class LISUN_Online_Leads_Table extends WP_List_Table {
 
             case 'source':
                 return !empty($item['is_chat']) ? '在线聊天' : '表单';
+
+            case 'site':
+                // gtranslate 虚拟子域：只有 Host 能区分 ru./de.，
+                // home_url() 永远返回 www，所以这里读的是采集时存的 site_host。
+                $host = (string) ($item['site_host'] ?? '');
+                if ($host === '') {
+                    return '<span class="empty">&mdash;</span>';
+                }
+                $label = LISUN_Online_Chat_Session::site_label($host);
+                $class = $label === 'WWW' ? 'site-www' : 'site-sub';
+                return '<span class="site-tag ' . esc_attr($class) . '" title="' . esc_attr($host) . '">'
+                    . esc_html($label) . '</span>';
+
+            case 'journey':
+                $stats = LISUN_Online_Chat_Leads::journey_stats($item['page_visits'] ?? '');
+                if ($stats['pages'] <= 0) {
+                    return '<span class="empty">&mdash;</span>';
+                }
+                return '<span class="journey-mini" title="' . esc_attr($stats['summary']) . '">'
+                    . (int) $stats['pages'] . ' 页'
+                    . ($stats['duration'] !== '' ? ' / ' . esc_html($stats['duration']) : '')
+                    . '</span>';
 
             case 'messages':
                 return (string) (int) ($item['msg_count'] ?? 0);
@@ -1036,6 +1234,7 @@ class LISUN_Online_Leads_Table extends WP_List_Table {
             'country'      => sanitize_text_field($_GET['country'] ?? ''),
             'send_status'  => sanitize_text_field($_GET['send_status'] ?? ''),
             'correction_count' => sanitize_text_field($_GET['correction_count'] ?? ''),
+            'site'         => sanitize_text_field($_GET['site'] ?? ''),
         ];
 
         // Handle sorting (including advanced filter mappings)

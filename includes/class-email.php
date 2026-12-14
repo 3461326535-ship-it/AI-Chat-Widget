@@ -121,9 +121,22 @@ class LISUN_Online_Chat_Email {
             return false;
         }
 
+        // 来源站：gtranslate 虚拟子域下 home_url() 永远是 www，
+        // 只有请求 Host 能反映 ru./de. 这类真实子域。
+        // 优先用 profile 里存的（会话建立时抓的），cron 场景下也拿得到。
+        $p = $profile ?: [];
+        $site_host = (string) ($p['siteHost'] ?? '');
+        if ($site_host === '') {
+            $site_host = LISUN_Online_Chat_Session::detect_site_host();
+        }
+        $site_label = LISUN_Online_Chat_Session::site_label($site_host);
+
         // Build fields
         $fields = [];
-        $p = $profile ?: [];
+        // 来源站放第一行：销售一打开就知道该用哪种语言回。
+        if ($site_host !== '') {
+            $fields['Source Site'] = $site_host;
+        }
         if (!empty($p['name'])) $fields['Name'] = $p['name'];
         if (!empty($p['email'])) $fields['Email'] = $p['email'];
         if (!empty($p['company'])) $fields['Company'] = $p['company'];
@@ -143,12 +156,13 @@ class LISUN_Online_Chat_Email {
         // Only include if explicitly and reliably provided.
         if (!empty($p['quantity'])) $fields['Quantity'] = $p['quantity'];
 
-        // Subject: [lisun online chat] {Pre-sale|After-sale} - {Client Name} - {YYYY-MM-DD HH:mm}
+        // Subject: [LISUN {SITE}] {Pre-sale|After-sale|General Inquiry} - {Client Name} - {YYYY-MM-DD HH:mm}
+        // $site_label 已在上面按请求 Host 算好，这里直接复用。
         $name = $p['name'] ?? ($p['email'] ?? 'Unknown');
         $consult_type = $p['consultationType'] ?? ($p['consultation_type'] ?? 'General');
         $consult_label = ($consult_type === 'pre_sale') ? 'Pre-sale' : (($consult_type === 'after_sale') ? 'After-sale' : 'General Inquiry');
         $date_label = current_time('Y-m-d H:i');
-        $subject = "[lisun online chat] {$consult_label} - {$name} - {$date_label}";
+        $subject = "[LISUN {$site_label}] {$consult_label} - {$name} - {$date_label}";
 
         // Build HTML (summary via LLM)
         $summary = self::generate_summary($fields, $messages);

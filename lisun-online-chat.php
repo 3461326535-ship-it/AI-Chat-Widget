@@ -145,6 +145,8 @@ function lisun_online_chat_activate() {
         quantity VARCHAR(60) DEFAULT NULL,
         application TEXT DEFAULT NULL,
         lead_status VARCHAR(20) DEFAULT 'new',
+        abandoned_at DATETIME DEFAULT NULL,
+        site_host VARCHAR(100) DEFAULT NULL,
         email_sent TINYINT(1) DEFAULT 0,
         email_sent_at DATETIME DEFAULT NULL,
         email_msg_count INT UNSIGNED DEFAULT 0,
@@ -491,6 +493,16 @@ function lisun_online_chat_ensure_columns() {
         // Visitor tracking columns
         if (!in_array('landing_url', $cols2)) {
             $wpdb->query("ALTER TABLE {$table2} ADD COLUMN landing_url VARCHAR(1024) DEFAULT NULL AFTER consultation_type");
+        }
+        // 客户从哪个站进来（www / ru / de …）。gtranslate 是虚拟子域，
+        // 服务端的 home_url() 永远是 www，只有 HTTP_HOST 反映真实子域。
+        if (!in_array('site_host', $cols2)) {
+            $wpdb->query("ALTER TABLE {$table2} ADD COLUMN site_host VARCHAR(100) DEFAULT NULL AFTER landing_url");
+        }
+        // 放弃时间。之前只在 profile 数组里赋了值，save_profile() 没写这一列，
+        // 于是"什么时候放弃的"永久丢失。
+        if (!in_array('abandoned_at', $cols2)) {
+            $wpdb->query("ALTER TABLE {$table2} ADD COLUMN abandoned_at DATETIME DEFAULT NULL AFTER lead_status");
         }
         if (!in_array('source_url', $cols2)) {
             $wpdb->query("ALTER TABLE {$table2} ADD COLUMN source_url VARCHAR(1024) DEFAULT NULL AFTER landing_url");
