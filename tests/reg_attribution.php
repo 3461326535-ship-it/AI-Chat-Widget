@@ -49,3 +49,23 @@ verify($data['entries'][123]['ids']['gclid'] === 'wp-click');
 verify($data['touches']['first']['ids']['gclid'] === 'test');
 verify($a::channel($data['touches']['last']) === 'Google Ads');
 echo "attribution tests passed\n";
+
+function get_option($key, $default) { return $GLOBALS['policy'] ?? $default; }
+verify($a::policy()['mode'] === 'zaraz');
+$policy = ['mode'=>'manual'];
+verify(!$a::enabled() && !$a::enabled('analytics'));
+$policy['ads'] = '1';
+verify($a::enabled() && !$a::enabled('analytics'));
+$policy = ['mode'=>'manual','analytics'=>'1'];
+verify(!$a::enabled() && $a::enabled('analytics'));
+$policy = ['mode'=>'off','analytics'=>'1','ads'=>'1'];
+verify(!$a::enabled() && !$a::enabled('analytics'));
+$policy = ['mode'=>'wp'];
+verify(!$a::enabled() && !$a::enabled('analytics'));
+$policy = ['mode'=>'zaraz','cookie'=>'custom','ads_id'=>'A','analytics_id'=>'B'];
+$_COOKIE['custom'] = '{"A":false,"B":true}';
+verify(!$a::enabled() && $a::enabled('analytics'));
+$policy['ads_id'] = 'B';
+verify($a::policy()['mode'] === 'off');
+verify($a::sanitize_policy(['mode'=>'bad'])['mode'] === 'off');
+echo "server mode tests passed\n";

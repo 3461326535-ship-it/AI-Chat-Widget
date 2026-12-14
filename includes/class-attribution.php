@@ -4,13 +4,49 @@ class LISUN_Lead_Attribution {
     const IDS = ['gclid','gbraid','wbraid','yclid','msclkid'];
     const UTM = ['utm_source','utm_medium','utm_campaign','utm_term','utm_content'];
 
+    const OPTION = 'lisun_online_tracking_policy';
+    const DEFAULTS = [
+        'mode' => 'zaraz', 'ads' => false, 'analytics' => false,
+        'ads_id' => 'Encx', 'analytics_id' => 'uzbE', 'cookie' => 'cf_consent',
+    ];
+
+    public static function sanitize_policy($input) {
+        $policy = self::DEFAULTS;
+        $mode = $input['mode'] ?? '';
+        $policy['mode'] = in_array($mode, ['zaraz','wp','manual','off'], true) ? $mode : 'off';
+        foreach (['ads','analytics'] as $key) {
+            $policy[$key] = $policy['mode'] === 'manual' && in_array($input[$key] ?? false, [true, '1', 1], true);
+        }
+        foreach (['ads_id','analytics_id','cookie'] as $key) {
+            $value = $input[$key] ?? $policy[$key];
+            if (is_string($value) && preg_match('/^[A-Za-z0-9_-]{1,80}$/D', $value)) $policy[$key] = $value;
+            elseif ($policy['mode'] === 'zaraz') $policy['mode'] = 'off';
+        }
+        if ($policy['mode'] === 'zaraz' && $policy['ads_id'] === $policy['analytics_id']) $policy['mode'] = 'off';
+        return $policy;
+    }
+
+    public static function policy() {
+        return self::sanitize_policy(get_option(self::OPTION, self::DEFAULTS));
+    }
+
     // Recheck on submission, including WPForms fields populated by other plugins.
-    public static function enabled($purpose = 'Encx') {
-        if (!apply_filters('lisun_lead_attribution_enabled', true)) return false;
-        $key = apply_filters('lisun_zaraz_consent_cookie', 'cf_consent');
-        $choices = self::cookie($key);
-        if (($choices[$purpose] ?? null) !== true) return false;
-        return !function_exists('wp_has_consent') || wp_has_consent($purpose === 'Encx' ? 'marketing' : 'statistics');
+    public static function enabled($purpose = 'ads') {
+        if (!in_array($purpose, ['ads','analytics'], true) || !apply_filters('lisun_lead_attribution_enabled', true)) return false;
+        $config = self::policy();
+        $category = $purpose === 'ads' ? 'marketing' : 'statistics';
+        switch ($config['mode']) {
+            case 'manual':
+                return $config[$purpose];
+            case 'wp':
+                return function_exists('wp_has_consent') && wp_has_consent($category);
+            case 'zaraz':
+                $choices = self::cookie(apply_filters('lisun_zaraz_consent_cookie', $config['cookie']));
+                if (($choices[$config[$purpose . '_id']] ?? null) !== true) return false;
+                return !function_exists('wp_has_consent') || wp_has_consent($category);
+            default:
+                return false;
+        }
     }
 
     private static function cookie($name) {
@@ -46,7 +82,7 @@ class LISUN_Lead_Attribution {
     }
 
     public static function visits() {
-        if (!self::enabled('uzbE')) return [];
+        if (!self::enabled('analytics')) return [];
         return array_values(array_filter(array_map([self::class, 'visit'], array_slice(self::cookie('lisun_visits'), -20))));
     }
 

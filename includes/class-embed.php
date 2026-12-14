@@ -16,7 +16,9 @@ class LISUN_Online_Chat_Embed {
         if ((get_option('lisun_online_embed_enabled', '1') === '1' || self::has_shortcode() || function_exists('wpforms')) && apply_filters('lisun_lead_attribution_enabled', true)) {
             wp_register_script('lisun-journey', false, [], null, true);
             wp_enqueue_script('lisun-journey');
-            wp_add_inline_script('lisun-journey', self::tracking_js());
+            $policy = LISUN_Lead_Attribution::policy();
+            unset($policy['cookie']);
+            wp_add_inline_script('lisun-journey', str_replace('__LISUN_POLICY__', wp_json_encode($policy), self::tracking_js()));
         }
         $enabled = get_option('lisun_online_embed_enabled', '1');
         if ($enabled !== '1' && !self::has_shortcode()) return;
@@ -172,15 +174,25 @@ class LISUN_Online_Chat_Embed {
         while (visits.length && !write('lisun_visits', visits, 30)) visits.shift();
     }
 
-    // Never infer geography or grant consent here. Zaraz owns regional defaults.
+    const policy = __LISUN_POLICY__;
     let ads = false, analytics = false;
     function syncConsent() {
-        const api = window.zaraz && window.zaraz.consent;
-        if (!api || !api.APIReady) return;
-        const choices = api.getAll() || {};
-        const wpAllows = key => typeof window.wp_has_consent !== 'function' || window.wp_has_consent(key);
-        const nextAds = choices.Encx === true && wpAllows('marketing');
-        const nextAnalytics = choices.uzbE === true && wpAllows('statistics');
+        let nextAds = false, nextAnalytics = false;
+        const hasWP = typeof window.wp_has_consent === 'function';
+        if (policy.mode === 'zaraz') {
+            const api = window.zaraz && window.zaraz.consent;
+            if (!api || !api.APIReady || typeof api.getAll !== 'function') return;
+            const choices = api.getAll() || {};
+            nextAds = choices[policy.ads_id] === true && (!hasWP || window.wp_has_consent('marketing'));
+            nextAnalytics = choices[policy.analytics_id] === true && (!hasWP || window.wp_has_consent('statistics'));
+        } else if (policy.mode === 'wp') {
+            if (!hasWP) return;
+            nextAds = !!window.wp_has_consent('marketing');
+            nextAnalytics = !!window.wp_has_consent('statistics');
+        } else if (policy.mode === 'manual') {
+            nextAds = policy.ads;
+            nextAnalytics = policy.analytics;
+        }
         if (!nextAds) write('lisun_landing', {}, 0);
         if (!nextAnalytics) write('lisun_visits', [], 0);
         if ((nextAds && !ads) || (nextAnalytics && !analytics)) {
@@ -193,9 +205,15 @@ class LISUN_Online_Chat_Embed {
         ads = nextAds;
         analytics = nextAnalytics;
     }
-    document.addEventListener('zarazConsentAPIReady', syncConsent);
-    document.addEventListener('zarazConsentChoicesUpdated', syncConsent);
-    document.addEventListener('wp_listen_for_consent_change', syncConsent);
+    if (policy.mode === 'zaraz') {
+        document.addEventListener('zarazConsentAPIReady', syncConsent);
+        document.addEventListener('zarazConsentChoicesUpdated', syncConsent);
+    }
+    if (policy.mode === 'wp' || policy.mode === 'zaraz') {
+        document.addEventListener('wp_listen_for_consent_change', syncConsent);
+        document.addEventListener('wp_consent_type_defined', syncConsent);
+        document.addEventListener('DOMContentLoaded', syncConsent);
+    }
     syncConsent();
 })();
 JS;

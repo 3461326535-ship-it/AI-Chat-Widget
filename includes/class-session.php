@@ -1018,7 +1018,7 @@ class LISUN_Online_Chat_Session {
         // Check if we already have geo — skip only that part
         $has_geo = $profile && !empty($profile['geoCountry']);
 
-        $analytics = LISUN_Lead_Attribution::enabled('uzbE');
+        $analytics = LISUN_Lead_Attribution::enabled('analytics');
         if (!$analytics && !LISUN_Lead_Attribution::enabled()) return;
         $touches = LISUN_Lead_Attribution::touches();
         $landing = $touches['last'] ?? null;

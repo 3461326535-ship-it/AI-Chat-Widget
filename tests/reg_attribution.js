@@ -1,6 +1,8 @@
 // Run with node tests/reg_attribution.js (no dependencies).
 const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
-const script = fs.readFileSync(__dirname + '/../includes/class-embed.php','utf8').split("<<<'JS'\n")[1].split('\nJS;')[0];
+const template = fs.readFileSync(__dirname + '/../includes/class-embed.php','utf8').split("<<<'JS'\n")[1].split('\nJS;')[0];
+function configured(policy) { return template.replace('__LISUN_POLICY__', JSON.stringify(policy)); }
+const script = configured({mode:'zaraz',ads_id:'Encx',analytics_id:'uzbE'});
 const jar = {};
 let now = Date.now();
 const events = {};
@@ -75,3 +77,28 @@ choices.Encx = false;
 events.zarazConsentChoicesUpdated();
 assert.deepEqual(jar,{});
 console.log('Zaraz consent tests passed');
+
+function runMode(policy, api={}) {
+    vm.runInNewContext(configured(policy), {document,window:api,
+        location:new URL('https://test.example/demo?gclid=demo'),URL,URLSearchParams,Date:{now:()=>now}});
+}
+runMode({mode:'zaraz'});
+runMode({mode:'wp'});
+assert.deepEqual(jar,{});
+runMode({mode:'manual',ads:true,analytics:false});
+assert.ok(jar.lisun_landing && !jar.lisun_visits);
+runMode({mode:'manual',ads:false,analytics:true});
+assert.ok(!jar.lisun_landing && jar.lisun_visits);
+runMode({mode:'manual',ads:true,analytics:true});
+assert.ok(jar.lisun_landing && jar.lisun_visits);
+runMode({mode:'off'});
+assert.deepEqual(jar,{});
+let wpAllowed = 'statistics';
+runMode({mode:'wp'}, {wp_has_consent:key=>key===wpAllowed});
+assert.ok(!jar.lisun_landing && jar.lisun_visits);
+wpAllowed = 'marketing';
+events.wp_listen_for_consent_change();
+assert.ok(jar.lisun_landing && !jar.lisun_visits);
+runMode({mode:'zaraz',ads_id:'adv',analytics_id:'stat'}, {zaraz:{consent:{APIReady:true,getAll:()=>({adv:false,stat:true})}}});
+assert.ok(!jar.lisun_landing && jar.lisun_visits);
+console.log('tracking modes passed');
