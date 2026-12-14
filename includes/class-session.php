@@ -12,6 +12,7 @@
  */
 
 class LISUN_Online_Chat_Session {
+    private static $pending_hosts = [];
 
     /* ── Product keywords for interest detection ── */
 
@@ -231,7 +232,6 @@ class LISUN_Online_Chat_Session {
             'application'       => mb_substr($profile['application'] ?? '', 0, 500),
             'consultation_type' => mb_substr($profile['consultationType'] ?? '', 0, 20),
             'lead_status'      => $profile['leadStatus'] ?? 'new',
-            'site_host'        => mb_substr((string) ($profile['siteHost'] ?? ''), 0, 100),
             'conversation_stage'    => (int) ($profile['conversationStage'] ?? 0),
             'stage_questions_asked' => (int) ($profile['stageQuestionsAsked'] ?? 0),
             'stage_pending_questions' => is_array($profile['stagePendingQuestions'] ?? null)
@@ -331,6 +331,7 @@ class LISUN_Online_Chat_Session {
             // New profile — add session_id and first_seen
             $data['session_id'] = $session_id;
             $data['first_seen'] = $now;
+            $data['site_host'] = self::$pending_hosts[$session_id] ?? ($profile['siteHost'] ?? '');
             if (empty($data['lead_status'])) {
                 $data['lead_status'] = 'new';
             }
@@ -1013,7 +1014,24 @@ class LISUN_Online_Chat_Session {
      * @param string $session_id
      */
     public static function capture_tracking_data($session_id) {
+        global $wpdb;
         $profile = self::get_profile($session_id);
+
+        // Only a visitor request can supply the initial site. Do not create
+        // an empty lead just because a visitor opened the widget.
+        if (empty($profile['siteHost'])) {
+            $host = self::detect_site_host();
+            if ($host !== '' && !$profile) {
+                self::$pending_hosts[$session_id] = $host;
+            } elseif ($host !== '') {
+                // WPForms may already have saved the contact before this hook.
+                $wpdb->query($wpdb->prepare(
+                    "UPDATE {$wpdb->prefix}lisun_profiles SET site_host = %s
+                     WHERE session_id = %s AND (site_host IS NULL OR site_host = '')",
+                    $host, $session_id
+                ));
+            }
+        }
 
         // Check if we already have geo — skip only that part
         $has_geo = $profile && !empty($profile['geoCountry']);
@@ -1051,9 +1069,6 @@ class LISUN_Online_Chat_Session {
             'sourceUrl'    => $source_url,
             'referrer'     => $referrer,
             'entrySource'  => $entry_source,
-            // 客户从哪个站进来。gtranslate 是虚拟子域，服务端 home_url() 永远
-            // 是 www，只有 Host 头反映真实子域（ru./de./es. …）。
-            'siteHost'     => self::detect_site_host(),
             'utmSource'    => is_array($landing) && !empty($landing['utm']['utm_source']) ? $landing['utm']['utm_source'] : '',
             'utmMedium'    => is_array($landing) && !empty($landing['utm']['utm_medium']) ? $landing['utm']['utm_medium'] : '',
             'utmCampaign'  => is_array($landing) && !empty($landing['utm']['utm_campaign']) ? $landing['utm']['utm_campaign'] : '',

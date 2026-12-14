@@ -1184,7 +1184,7 @@ class LISUN_Online_Leads_Table extends WP_List_Table {
                     . esc_html($label) . '</span>';
 
             case 'journey':
-                $stats = self::journey_stats($item['page_visits'] ?? '');
+                $stats = LISUN_Online_Chat_Leads::journey_stats($item['page_visits'] ?? '');
                 if ($stats['pages'] <= 0) {
                     return '<span class="empty">&mdash;</span>';
                 }
