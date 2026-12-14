@@ -1018,16 +1018,10 @@ class LISUN_Online_Chat_Session {
         // Check if we already have geo — skip only that part
         $has_geo = $profile && !empty($profile['geoCountry']);
 
-        $landing = null;
-        $visits  = null;
-        if (!empty($_COOKIE['lisun_landing'])) {
-            $raw = urldecode(wp_unslash($_COOKIE['lisun_landing']));
-            $landing = json_decode($raw, true);
-        }
-        if (!empty($_COOKIE['lisun_visits'])) {
-            $raw = urldecode(wp_unslash($_COOKIE['lisun_visits']));
-            $visits = json_decode($raw, true);
-        }
+        if (!LISUN_Lead_Attribution::enabled()) return;
+        $touches = LISUN_Lead_Attribution::touches();
+        $landing = $touches['last'] ?? null;
+        $visits = LISUN_Lead_Attribution::visits();
 
         $referrer = '';
         $entry_source = 'direct';
@@ -1064,7 +1058,7 @@ class LISUN_Online_Chat_Session {
             'utmCampaign'  => is_array($landing) && !empty($landing['utm']['utm_campaign']) ? $landing['utm']['utm_campaign'] : '',
             'ipAddress'    => $ip,
             'userAgent'    => $ua,
-            'pageVisits'   => is_array($visits) ? json_encode($visits) : null,
+            'pageVisits'   => $visits ? json_encode($visits) : null,
         ];
 
         // Geo lookup (skip if already captured — cached per IP)
@@ -1109,6 +1103,12 @@ class LISUN_Online_Chat_Session {
                 'emailSent' => false, 'emailSentAt' => 0, 'emailMsgCount' => 0,
             ];
         }
+        // Missing cookies on a subsequent request must not erase the original visit.
+        if (!$landing && !empty($profile['entrySource'])) unset($tracking['entrySource']);
+        if (!$landing) {
+            foreach (['landingUrl','referrer','utmSource','utmMedium','utmCampaign'] as $key) unset($tracking[$key]);
+        }
+        if (!$visits) unset($tracking['sourceUrl'], $tracking['pageVisits']);
         $merged = array_merge($profile, $tracking);
         self::save_profile($session_id, $merged);
     }

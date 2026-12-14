@@ -453,11 +453,12 @@ class LISUN_Online_Chat_Leads {
             }
             $prevTs = $ts ?: null;
 
+            $title = is_string($v['title'] ?? null) ? trim($v['title']) : '';
             $out .= '<li>';
             $out .= '<span class="j-time">' . esc_html($time) . '</span>';
             $out .= '<span class="j-gap">' . esc_html($gap) . '</span>';
             $out .= '<a class="j-url" href="' . esc_url($url) . '" target="_blank" rel="noopener" title="'
-                 . esc_attr($url) . '">' . esc_html($path === '/' ? '首页 /' : $path) . '</a>';
+                 . esc_attr($url) . '">' . esc_html($title ?: ($path === '/' ? '首页 /' : $path)) . '</a>';
             $out .= '</li>';
         }
         $out .= '</ol>';
@@ -474,13 +475,7 @@ class LISUN_Online_Chat_Leads {
 
         $profile = LISUN_Online_Chat_Session::get_profile($sid);
 
-        // Lazy backfill: if IP address exists but geo_country is missing,
-        // re-run capture to try Cloudflare/ipapi.co (no API key needed).
-        if ($profile && !empty($profile['ipAddress']) && empty($profile['geoCountry'])) {
-            LISUN_Online_Chat_Session::capture_tracking_data($sid);
-            $profile = LISUN_Online_Chat_Session::get_profile($sid);
-        }
-
+        // Viewing a lead must never sample the administrator's IP or campaign cookies.
         $messages = LISUN_Online_Chat_Session::get_messages($sid);
 
         // Handle status update
@@ -551,6 +546,11 @@ class LISUN_Online_Chat_Leads {
                 .ld-view .ld-ok { background:#e0f6ed; color:#09664a; }
                 .ld-view .ld-fail { background:#fff0ed; color:#a73322; }
                 .ld-view .site-tag { background:#e8f0ff; color:var(--blue); font-weight:600; padding:3px 7px; border-radius:5px; }
+                .ld-view .ld-attribution summary { color:var(--blue); cursor:pointer; margin-top:12px; padding-top:12px; border-top:1px solid var(--line); }
+                .ld-view .ld-attribution h2 span { font-weight:400; margin-left:6px; }
+                .ld-view .ld-raw { display:flex; gap:6px; align-items:end; margin-bottom:8px; }
+                .ld-view .ld-raw label { flex:1; min-width:0; font-size:12px; color:var(--soft); }
+                .ld-view .ld-raw input { display:block; width:100%; margin:0; font-size:13px; }
                 .ld-view .lisun-journey { list-style:none; margin:18px 0 0 5px; padding:0; }
                 .ld-view .lisun-journey li { position:relative; padding:0 0 16px 16px; margin:0; border-left:2px solid var(--line); }
                 .ld-view .lisun-journey li:last-child { border-color:transparent; padding-bottom:0; }
@@ -677,6 +677,7 @@ class LISUN_Online_Chat_Leads {
                         </div>
                     </div>
                 </section>
+                <?php include __DIR__ . '/lead-attribution-card.php'; ?>
                 <section class="ld-card">
                     <?php
                     $site_host = (string) ($profile['siteHost'] ?? '');
@@ -698,7 +699,7 @@ class LISUN_Online_Chat_Leads {
                     <?php endif; ?>
                     <?php echo self::render_journey($profile['pageVisits'] ?? ''); ?>
 
-                    <details style="margin-top:16px"><summary>会话 ID</summary><code><?php echo esc_html($sid); ?></code></details>
+
                 </section>
                 </aside>
                 <div class="ld-card ld-thread">
