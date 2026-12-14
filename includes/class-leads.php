@@ -232,23 +232,6 @@ class LISUN_Online_Chat_Leads {
                 .lisun-leads-wrap .site-tag.site-www { background:#eef2f7; color:#42556b; }
                 .lisun-leads-wrap .site-tag.site-sub { background:#e3eefc; color:#1a5ba8; }
                 .lisun-leads-wrap .journey-mini { white-space:nowrap; color:#40536a; font-size:13px; }
-                /* 详情页访问轨迹时间线 */
-                .lisun-leads-wrap .lisun-journey {
-                    list-style:none; margin:8px 0 0; padding:0;
-                    border-left:2px solid #dbe4ef; margin-left:4px;
-                }
-                .lisun-leads-wrap .lisun-journey li {
-                    position:relative; padding:0 0 12px 16px; font-size:13px; line-height:1.5;
-                }
-                .lisun-leads-wrap .lisun-journey li::before {
-                    content:''; position:absolute; left:-5px; top:6px; width:8px; height:8px;
-                    border-radius:50%; background:#9db6d3;
-                }
-                .lisun-leads-wrap .lisun-journey .j-time { color:#5b6d82; font-variant-numeric:tabular-nums; margin-right:8px; }
-                .lisun-leads-wrap .lisun-journey .j-gap { color:#94a3b8; font-size:12px; margin-right:8px; }
-                .lisun-leads-wrap .lisun-journey .j-url { color:#2269a4; text-decoration:none; word-break:break-all; }
-                .lisun-leads-wrap .lisun-journey .j-url:hover { text-decoration:underline; }
-                .lisun-leads-wrap .j-more { color:#94a3b8; font-size:12px; margin:4px 0 0 16px; }
                 .lisun-leads-wrap .empty { color:#94a3b8; }
                 .lisun-leads-wrap .lead-actions { flex-wrap:nowrap; white-space:nowrap; }
                 .lisun-leads-wrap details { position:relative; }
@@ -397,7 +380,7 @@ class LISUN_Online_Chat_Leads {
         $ts = [];
         foreach ($visits as $v) {
             if (is_array($v) && isset($v['ts'])) {
-                $ts[] = (int) $v['ts'];
+                $ts[] = PHP_INT_SIZE >= 8 ? (int) $v['ts'] : (float) $v['ts'];
             }
         }
         $pages = count($visits);
@@ -445,7 +428,7 @@ class LISUN_Online_Chat_Leads {
 
         // 按时间排序，最早在前
         usort($visits, function ($a, $b) {
-            return ((int) ($a['ts'] ?? 0)) <=> ((int) ($b['ts'] ?? 0));
+            return ((float) ($a['ts'] ?? 0)) <=> ((float) ($b['ts'] ?? 0));
         });
 
         $total = count($visits);
@@ -455,7 +438,7 @@ class LISUN_Online_Chat_Leads {
         $prevTs = null;
         foreach ($shown as $i => $v) {
             $url = (string) ($v['url'] ?? '');
-            $ts  = (int) ($v['ts'] ?? 0);
+            $ts  = (float) ($v['ts'] ?? 0);
             $path = $url;
             if ($url !== '') {
                 $p = parse_url($url);
@@ -466,7 +449,7 @@ class LISUN_Online_Chat_Leads {
             $gap = '';
             if ($prevTs !== null && $ts > 0) {
                 $d = (int) (($ts - $prevTs) / 1000);
-                if ($d > 0) $gap = $d < 60 ? "{$d} 秒后" : ((int) round($d / 60)) . ' 分钟后';
+                if ($d > 0) $gap = $d < 60 ? "{$d} 秒后" : ($d < 3600 ? (int) floor($d / 60) . ' 分钟后' : floor($d / 3600) . ' 小时 ' . floor(($d % 3600) / 60) . ' 分钟后');
             }
             $prevTs = $ts ?: null;
 
@@ -474,7 +457,7 @@ class LISUN_Online_Chat_Leads {
             $out .= '<span class="j-time">' . esc_html($time) . '</span>';
             $out .= '<span class="j-gap">' . esc_html($gap) . '</span>';
             $out .= '<a class="j-url" href="' . esc_url($url) . '" target="_blank" rel="noopener" title="'
-                 . esc_attr($url) . '">' . esc_html(mb_substr($path, 0, 70)) . '</a>';
+                 . esc_attr($url) . '">' . esc_html($path === '/' ? '首页 /' : $path) . '</a>';
             $out .= '</li>';
         }
         $out .= '</ol>';
@@ -542,9 +525,66 @@ class LISUN_Online_Chat_Leads {
             echo '<div class="notice notice-' . ($sent_ok ? 'success' : 'error') . '"><p>' . esc_html($msg) . '</p></div>';
         }
         ?>
-        <div class="wrap">
-            <h1>线索详情
-                <a href="<?php echo admin_url('admin.php?page=lisun-online-chat-leads'); ?>" class="page-title-action">返回列表</a>
+        <div class="wrap ld-view">
+            <style>
+                .ld-view { --ink:#192e48; --soft:#586c83; --line:#e2e8f0; --blue:#2159b5; color:var(--ink); font-size:14px; }
+                .ld-view a { color:var(--blue); text-decoration:none; }
+                .ld-view a:hover { text-decoration:underline; }
+                .ld-view .ld-top { display:flex; align-items:center; gap:10px; margin:18px 0; flex-wrap:wrap; }
+                .ld-view .ld-top h1 { margin:0 auto 0 0; padding:0; font-size:22px; font-weight:600; color:var(--ink); }
+                .ld-view .button { border-radius:6px; }
+                .ld-view .ld-grid { display:grid; grid-template-columns:clamp(330px,25%,410px) minmax(0,1fr); gap:18px; align-items:start; }
+                .ld-view .ld-card { min-width:0; background:white; border:1px solid #dae2ed; border-radius:12px; padding:20px; box-shadow:0 2px 5px #16366905; overflow-wrap:anywhere; }
+                .ld-view aside { min-width:0; display:grid; gap:16px; }
+                .ld-view .ld-card h2 { font-size:16px; margin:0 0 14px; color:var(--ink); line-height:1.5; }
+                .ld-view .ld-person { display:flex; gap:12px; align-items:center; padding-bottom:16px; margin-bottom:10px; border-bottom:1px solid var(--line); }
+                .ld-view .ld-person strong { font-size:18px; line-height:1.5; display:block; }
+                .ld-view .ld-person small { color:var(--soft); font-size:13px; }
+                .ld-view .ld-avatar { flex:0 0 44px; line-height:44px; text-align:center; border-radius:50%; background:#e8efff; color:var(--blue); font-size:18px; font-weight:600; }
+                .ld-view table { width:100%; table-layout:fixed; border-collapse:collapse; }
+                .ld-view th, .ld-view td { padding:6px 0; font-size:14px; line-height:1.55; text-align:left; vertical-align:top; }
+                .ld-view th { width:82px; color:var(--soft); font-weight:400; }
+                .ld-view .ld-mail { margin-top:12px; padding-top:14px; border-top:1px solid var(--line); }
+                .ld-view .ld-mail .ld-row { display:grid; grid-template-columns:72px 1fr auto; gap:8px; align-items:baseline; padding:6px 0; font-size:13px; }
+                .ld-view .ld-mail a { white-space:nowrap; }
+                .ld-view .ld-pill { display:inline-block; border-radius:6px; padding:2px 8px; background:#eff3f8; color:#50647b; font-size:12px; }
+                .ld-view .ld-ok { background:#e0f6ed; color:#09664a; }
+                .ld-view .ld-fail { background:#fff0ed; color:#a73322; }
+                .ld-view .site-tag { background:#e8f0ff; color:var(--blue); font-weight:600; padding:3px 7px; border-radius:5px; }
+                .ld-view .lisun-journey { list-style:none; margin:18px 0 0 5px; padding:0; }
+                .ld-view .lisun-journey li { position:relative; padding:0 0 16px 16px; margin:0; border-left:2px solid var(--line); }
+                .ld-view .lisun-journey li:last-child { border-color:transparent; padding-bottom:0; }
+                .ld-view .lisun-journey li::before { content:""; position:absolute; width:8px; height:8px; border-radius:50%; background:#5388da; left:-5px; top:5px; box-shadow:0 0 0 3px white; }
+                .ld-view .j-time { font-variant-numeric:tabular-nums; font-size:13px; }
+                .ld-view .j-gap { color:var(--soft); font-size:12px; margin-left:12px; }
+                .ld-view .j-url { display:block; margin-top:4px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; font-size:13px; direction:ltr; }
+                .ld-view .ld-thread h2 { border-bottom:1px solid var(--line); padding-bottom:16px; display:flex; align-items:center; gap:10px; }
+                .ld-view .ld-thread h2 a { font-size:13px; font-weight:400; margin-left:auto; }
+                .ld-view .ld-stream { max-width:1080px; margin:auto; }
+                .ld-view .ld-message { display:flex; flex-direction:column; align-items:flex-start; gap:6px; margin:20px 0; }
+                .ld-view .ld-user { align-items:flex-end; }
+                .ld-view .ld-meta { display:flex; flex-wrap:wrap; gap:10px; align-items:center; color:var(--soft); font-size:12px; }
+                .ld-view .ld-meta strong { font-size:13px; color:var(--ink); }
+                .ld-view .ld-user strong { color:var(--blue); }
+                .ld-view .ld-bubble { background:#f3f6fa; line-height:1.7; font-size:15px; border-radius:3px 13px 13px; padding:12px 16px; box-sizing:border-box; max-width:min(88%,82ch); }
+                .ld-view .ld-user .ld-bubble { background:#e7f0ff; color:#153d78; border-radius:13px 3px 13px 13px; }
+                .ld-view .ld-sources { border-top:1px solid #d6e1ef; margin-top:12px; padding-top:8px; font-size:13px; color:var(--soft); }
+                .ld-view .ld-bubble img { max-width:100%; }
+                .ld-view #lisun-correction-panel { grid-column:1/-1; scroll-margin-top:60px; }
+                @media(max-width:1050px) {
+                    .ld-view .ld-grid { grid-template-columns:minmax(0,1fr); }
+                    .ld-view aside { grid-template-columns:repeat(2,minmax(0,1fr)); }
+                }
+                @media(max-width:700px) {
+                    .ld-view aside { grid-template-columns:minmax(0,1fr); }
+                    .ld-view .ld-card { padding:14px; }
+                    .ld-view .ld-bubble { max-width:98%; padding:10px 12px; }
+                }
+            </style>
+            <div class="ld-top">
+                <a href="<?php echo esc_url(admin_url('admin.php?page=lisun-online-chat-leads')); ?>">← 客户线索</a>
+                <span aria-hidden="true">/</span><h1>线索详情</h1>
+            </div>
                 <?php
                 $resend_internal_url = wp_nonce_url(
                     admin_url('admin.php?page=lisun-online-chat-leads&action=view&sid=' . urlencode($sid) . '&resend=internal'),
@@ -555,35 +595,33 @@ class LISUN_Online_Chat_Leads {
                     'lisun_resend_email_' . $sid
                 );
                 ?>
-                <a href="<?php echo esc_url($resend_internal_url); ?>" class="page-title-action" onclick="return confirm('确定要重新发送通知邮件给内部团队吗？');">重发通知邮件</a>
-                <a href="<?php echo esc_url($resend_customer_url); ?>" class="page-title-action" onclick="return confirm('确定要重新发送对话摘要给客户吗？');">重发客户邮件</a>
-            </h1>
-
-            <div style="display:flex; gap:20px; margin-top:20px;">
-                <!-- 客户资料 -->
-                <div style="flex:0 0 320px; background:#fff; border:1px solid #ccd0d4; border-radius:4px; padding:20px;">
-                    <h2 style="margin-top:0;">客户资料</h2>
-                    <table class="widefat striped">
+            <div class="ld-grid">
+                <aside>
+                <section class="ld-card" aria-label="客户资料">
+                    <?php $name = trim((string) ($profile['name'] ?? '')) ?: '未留姓名'; ?>
+                    <div class="ld-person">
+                        <span class="ld-avatar" aria-hidden="true"><?php echo esc_html(mb_substr($name, 0, 1)); ?></span>
+                        <div><strong><?php echo esc_html($name); ?></strong><small><?php echo esc_html($profile['company'] ?? ''); ?></small></div>
+                    </div>
+                    <table>
                         <tbody>
                             <?php
                             $fields = [
-                                '姓名'     => $profile['name'] ?? '',
                                 '邮箱'     => $profile['email'] ?? '',
-                                '公司'     => $profile['company'] ?? '',
                                 '电话'     => $profile['phone'] ?? '',
                                 '国家/地区' => $profile['country'] ?? '',
                                 '咨询类型' => ($profile['consultationType'] ?? '') === 'pre_sale' ? '售前 Pre-sale' : (($profile['consultationType'] ?? '') === 'after_sale' ? '售后 After-sale' : ''),
                                 '需求'     => $profile['application'] ?? '',
                                 '产品兴趣' => !empty($profile['productInterest']) ? implode(', ', (array)$profile['productInterest']) : '',
                                 '数量'     => $profile['quantity'] ?? '',
-                                '首次访问' => isset($profile['firstSeen']) ? gmdate('Y-m-d H:i', (int)($profile['firstSeen'] / 1000)) : '',
-                                '最近访问' => isset($profile['lastSeen']) ? gmdate('Y-m-d H:i', (int)($profile['lastSeen'] / 1000)) : '',
+                                '首次访问' => isset($profile['firstSeen']) ? wp_date('Y-m-d H:i', (int)($profile['firstSeen'] / 1000)) : '',
+                                '最近访问' => isset($profile['lastSeen']) ? wp_date('Y-m-d H:i', (int)($profile['lastSeen'] / 1000)) : '',
                             ];
                             foreach ($fields as $label => $value):
                                 if (empty($value)) continue;
                             ?>
                                 <tr>
-                                    <th style="text-align:left; width:100px;"><?php echo esc_html($label); ?></th>
+                                    <th><?php echo esc_html($label); ?></th>
                                     <td><?php echo esc_html($value); ?></td>
                                 </tr>
                             <?php endforeach; ?>
@@ -593,7 +631,7 @@ class LISUN_Online_Chat_Leads {
                                     <form method="post" style="display:inline;">
                                         <?php wp_nonce_field('lisun_update_lead'); ?>
                                         <input type="hidden" name="update_status" value="1" />
-                                        <select name="lead_status" onchange="this.form.submit()" style="width:120px;">
+                                        <select name="lead_status" aria-label="线索状态" onchange="this.form.submit()" style="width:120px;">
                                             <?php
                                             $statuses = ['new' => '新线索', 'abandoned' => '已放弃', 'contacted' => '已联系', 'converted' => '已转化'];
                                             $current = $profile['leadStatus'] ?? 'new';
@@ -605,51 +643,51 @@ class LISUN_Online_Chat_Leads {
                                     </form>
                                 </td>
                             </tr>
-                            <tr>
-                                <th>通知邮件</th>
-                                <td><?php echo !empty($profile['emailSent']) ? '&#x2705; 已发送至内部团队' : '&#x274C; 未发送'; ?></td>
-                            </tr>
-                            <tr>
-                                <th>客户邮件</th>
-                                <td>
-                                <?php
-                                $cust_email = $profile['email'] ?? '';
-                                if (empty($cust_email)) {
-                                    echo '&#x26A0;&#xFE0F; 客户未提供邮箱';
-                                } elseif (!empty($profile['customerEmailSent'])) {
-                                    echo '&#x2705; 已发送至 <strong>' . esc_html($cust_email) . '</strong>';
-                                    if (!empty($profile['customerEmailSentAt'])) {
-                                        echo '<br><small style="color:#94a3b8;">' . esc_html(gmdate('Y-m-d H:i:s', (int)($profile['customerEmailSentAt'] / 1000))) . '</small>';
-                                    }
-                                } elseif (isset($profile['customerEmailSent']) && $profile['customerEmailSent'] === false) {
-                                    echo '&#x274C; 发送失败 — 请检查 SMTP 配置或客户邮箱是否正确';
-                                    if (!empty($profile['customerEmailError'])) {
-                                        echo '<br><small style="color:#ef4444;">' . esc_html($profile['customerEmailError']) . '</small>';
-                                    }
-                                } else {
-                                    echo '&#x23F3; 未发送';
-                                }
-                                // Show open count if tracked
-                                $open_count = $profile['customerEmailOpenCount'] ?? 0;
-                                if ($open_count > 0) {
-                                    echo ' &middot; <span style="color:#16a34a;">邮件已被打开 ' . (int)$open_count . ' 次</span>';
-                                }
-                                ?>
-                                </td>
-                            </tr>
                         </tbody>
                     </table>
-
+                    <div class="ld-mail">
+                        <div class="ld-row">
+                            <span>内部通知</span>
+                            <span><?php echo !empty($profile['emailSent']) ? '<span class="ld-pill ld-ok">已发送</span>' : (!empty($profile['emailMsgCount']) ? '<span class="ld-pill">待重发</span>' : '<span class="ld-pill">未发送</span>'); ?></span>
+                            <a href="<?php echo esc_url($resend_internal_url); ?>" onclick="return confirm('确定重新发送通知邮件给内部团队吗？');">重发通知</a>
+                        </div>
+                        <div class="ld-row">
+                            <span>客户摘要</span>
+                            <div>
+                                <?php if (empty($profile['email'])): ?>
+                                    未提供邮箱
+                                <?php elseif (!empty($profile['customerEmailSent'])): ?>
+                                    <span class="ld-pill ld-ok">已发送</span>
+                                    <?php if (!empty($profile['customerEmailSentAt'])): ?>
+                                        <br><small><?php echo esc_html(wp_date('Y-m-d H:i:s', (int)($profile['customerEmailSentAt'] / 1000))); ?></small>
+                                    <?php endif; ?>
+                                <?php elseif (!empty($profile['customerEmailError'])): ?>
+                                    <span class="ld-pill ld-fail">发送失败</span>
+                                    <br><small><?php echo esc_html($profile['customerEmailError']); ?></small>
+                                <?php else: ?>
+                                    <span class="ld-pill">未发送</span>
+                                <?php endif; ?>
+                                <?php if (!empty($profile['customerEmailOpenCount'])): ?>
+                                    <br>已打开 <?php echo (int)$profile['customerEmailOpenCount']; ?> 次
+                                <?php endif; ?>
+                            </div>
+                            <?php if (!empty($profile['email'])): ?>
+                                <a href="<?php echo esc_url($resend_customer_url); ?>" onclick="return confirm('确定重新发送对话摘要给客户吗？');">重发摘要</a>
+                            <?php endif; ?>
+                        </div>
+                    </div>
+                </section>
+                <section class="ld-card">
                     <?php
                     $site_host = (string) ($profile['siteHost'] ?? '');
                     $site_label = $site_host !== '' ? LISUN_Online_Chat_Session::site_label($site_host) : '';
                     $jstats = self::journey_stats($profile['pageVisits'] ?? '');
                     ?>
-                    <h3 style="margin:20px 0 10px;">来源与访问轨迹</h3>
+                    <h2>来源与访问轨迹</h2>
                     <p style="margin:0 0 8px;">
                         <strong>来源站：</strong>
                         <?php if ($site_host === ''): ?>
-                            <span style="color:#94a3b8;">未知（采集上线前的记录）</span>
+                            <span style="color:#94a3b8;">未记录</span>
                         <?php else: ?>
                             <span class="site-tag <?php echo $site_label === 'WWW' ? 'site-www' : 'site-sub'; ?>"><?php echo esc_html($site_label); ?></span>
                             <code style="font-size:11px;margin-left:6px;"><?php echo esc_html($site_host); ?></code>
@@ -660,40 +698,37 @@ class LISUN_Online_Chat_Leads {
                     <?php endif; ?>
                     <?php echo self::render_journey($profile['pageVisits'] ?? ''); ?>
 
-                    <p style="margin-top:12px;">
-                        <strong>Session ID:</strong><br />
-                        <code style="font-size:11px;"><?php echo esc_html($sid); ?></code>
-                    </p>
-                </div>
-
-                <!-- 对话记录 -->
-                <div style="flex:1; background:#fff; border:1px solid #ccd0d4; border-radius:4px; padding:20px;">
-                    <h2 style="margin-top:0;">对话记录</h2>
+                    <details style="margin-top:16px"><summary>会话 ID</summary><code><?php echo esc_html($sid); ?></code></details>
+                </section>
+                </aside>
+                <div class="ld-card ld-thread">
+                    <h2>对话记录 <span class="ld-pill"><?php echo count($messages); ?> 条</span>
+                        <?php if ($messages): ?><a href="#ld-last">跳到末条 ↓</a><?php endif; ?>
+                    </h2>
                     <?php if (empty($messages)): ?>
                         <p style="color:#999;">暂无消息记录。</p>
                     <?php else: ?>
-                        <div style="background:#f9f9fb; border-radius:8px; padding:16px;">
+                        <div class="ld-stream">
                             <?php foreach ($messages as $msg):
                                 $is_user = $msg['role'] === 'user';
-                                $bubble  = $is_user ? 'background:#007AFF;color:#fff;' : 'background:#e9e9eb;color:#1c1c1e;';
-                                $align   = $is_user ? 'flex-end' : 'flex-start';
-                                $label   = $is_user ? '客户' : 'LISUN AI';
-                                $msg_id  = $msg['id'] ?? 0;
-                                $time    = '';
-                                if (!empty($msg['timestamp'])) {
-                                    $time = gmdate('H:i', (int)($msg['timestamp'] / 1000));
-                                }
+                                $msg_id = $msg['id'] ?? 0;
+                                // created_at already uses WordPress local time.
+                                $time = !empty($msg['created_at']) ? substr($msg['created_at'], 5, 11) : '';
                             ?>
-                                <div style="margin-bottom:14px;display:flex;flex-direction:column;align-items:<?php echo $align; ?>;">
-                                    <div style="font-size:10px;color:#8e8e93;margin-bottom:2px;">
-                                        <?php echo esc_html($label . ' · ' . $time); ?>
+                                <div class="ld-message<?php echo $is_user ? ' ld-user' : ''; ?>">
+                                    <div class="ld-meta">
+                                        <strong><?php echo $is_user ? '客户' : 'LISUN AI'; ?></strong>
+                                        <?php echo esc_html($time); ?>
                                         <?php if (!$is_user && $msg_id): ?>
-                                            <a href="#" class="lisun-correct-btn" data-msg-id="<?php echo (int)$msg_id; ?>" data-content="<?php echo esc_attr($msg['content']); ?>" style="font-size:10px;margin-left:6px;color:#f5a623;">修正</a>
+                                            <a href="#" class="lisun-correct-btn" data-msg-id="<?php echo (int)$msg_id; ?>" data-content="<?php echo esc_attr($msg['content']); ?>">修正回复</a>
                                         <?php endif; ?>
                                     </div>
-                                    <div style="max-width:80%;<?php echo $bubble; ?>padding:8px 12px;border-radius:14px;font-size:13px;line-height:1.4;word-wrap:break-word;overflow-wrap:break-word;">
+                                    <div class="ld-bubble">
                                         <?php
                                         $display_content = esc_html($msg['content']);
+                                        if (!$is_user && !preg_match('/\[(Image|Document)\]\(/', $display_content)) {
+                                            $display_content = preg_replace('/\*\*([^*\r\n]+)\*\*/u', '<strong>$1</strong>', $display_content);
+                                        }
                                         $display_content = nl2br($display_content);
                                         echo LISUN_Online_Chat_Email::render_attachments_in_text($display_content);
                                         ?>
@@ -706,13 +741,13 @@ class LISUN_Online_Chat_Leads {
                                                 $referenced = LISUN_Online_Chat_Email::filter_referenced_sources($sources_data, $ai_content);
                                                 if (!empty($referenced)):
                                         ?>
-                                        <div style="margin-top:8px;padding-top:6px;border-top:1px solid rgba(0,0,0,0.1);font-size:10px;opacity:0.85;">
+                                        <div class="ld-sources">参考资料
                                             <?php foreach ($referenced as $src):
                                                 $s_url = $src['url'] ?? '';
                                                 $s_title = $src['nameEn'] ?? ($src['source_title'] ?? '');
                                             ?>
                                                 <div style="margin-top:3px;">
-                                                    &#x1F4CE; <?php if ($s_url): ?><a href="<?php echo esc_url($s_url); ?>" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;"><?php echo esc_html($s_title); ?></a><?php else: echo esc_html($s_title); endif; ?>
+                                                    ↗ <?php if ($s_url): ?><a href="<?php echo esc_url($s_url); ?>" target="_blank" rel="noopener"><?php echo esc_html($s_title); ?></a><?php else: echo esc_html($s_title); endif; ?>
                                                 </div>
                                             <?php endforeach; ?>
                                         </div>
@@ -720,12 +755,13 @@ class LISUN_Online_Chat_Leads {
                                     </div>
                                 </div>
                             <?php endforeach; ?>
+                            <div id="ld-last"></div>
                         </div>
                     <?php endif; ?>
                 </div>
 
                 <!-- 纠错编辑面板（默认隐藏） -->
-                <div id="lisun-correction-panel" style="display:none; background:#fffbe6; border:1px solid #f5a623; border-radius:6px; padding:16px; margin-top:12px;">
+                <div id="lisun-correction-panel" class="ld-card" style="display:none">
                     <h3 style="margin:0 0 12px;">修正 AI 回复</h3>
                     <div id="lisun-correction-original" style="background:#f9f9fb; padding:10px 14px; border-radius:4px; margin-bottom:12px; font-size:13px; color:#555; max-height:150px; overflow-y:auto;"></div>
                     <form id="lisun-correction-form">
