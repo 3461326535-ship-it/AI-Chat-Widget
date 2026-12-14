@@ -54,8 +54,12 @@ class LISUN_Online_Chat_Leads {
             'date_to'      => sanitize_text_field($_GET['date_to'] ?? ''),
             'country'      => sanitize_text_field($_GET['country'] ?? ''),
             'send_status'  => sanitize_text_field($_GET['send_status'] ?? ''),
+            'correction_count' => sanitize_text_field($_GET['correction_count'] ?? ''),
         ];
 
+        foreach (['orderby', 'order'] as $key) {
+            $params[$key] = sanitize_text_field($_GET[$key] ?? '');
+        }
         // Apply overrides (null = remove)
         foreach ($overrides as $key => $val) {
             if ($val === null) {
@@ -89,6 +93,7 @@ class LISUN_Online_Chat_Leads {
             'date_to'      => sanitize_text_field($_GET['date_to'] ?? ''),
             'country'      => sanitize_text_field($_GET['country'] ?? ''),
             'send_status'  => sanitize_text_field($_GET['send_status'] ?? ''),
+            'correction_count' => sanitize_text_field($_GET['correction_count'] ?? ''),
         ];
         $html = '';
         foreach ($fields as $name => $value) {
@@ -122,18 +127,25 @@ class LISUN_Online_Chat_Leads {
 
         // Build active filter tags
         $active_tags = [];
+        $correction = sanitize_text_field($_GET['correction_count'] ?? '');
+        if (in_array($correction, ['0', '1', '2'], true)) {
+            $active_tags[] = ['label' => '修正次数 ' . ($correction === '0' ? '= 0' : '≥ ' . $correction), 'key' => 'correction_count'];
+        }
+        if ($search_query !== '') {
+            $active_tags[] = ['label' => '搜索 ' . $search_query, 'key' => 's'];
+        }
         if ($consult_filter) {
             $active_tags[] = ['label' => '对话类型: ' . ($consult_filter === 'pre_sale' ? '售前' : '售后'), 'key' => 'consult_type'];
         }
         if ($source_filter) {
-            $active_tags[] = ['label' => '来源: ' . ($source_filter === 'chat' ? 'Chat' : 'Form'), 'key' => 'source'];
+            $active_tags[] = ['label' => '来源: ' . ($source_filter === 'chat' ? '在线聊天' : '表单'), 'key' => 'source'];
         }
         if ($country_filter) {
             $active_tags[] = ['label' => '国家/地区: ' . $country_filter, 'key' => 'country'];
         }
         if ($send_status) {
-            $ss_labels = ['sent' => '已发', 'retry' => '重发', 'unsent' => '未发'];
-            $active_tags[] = ['label' => '发送: ' . ($ss_labels[$send_status] ?? $send_status), 'key' => 'send_status'];
+            $ss_labels = ['sent' => '已发送', 'retry' => '待重发', 'unsent' => '未发送'];
+            $active_tags[] = ['label' => '内部通知: ' . ($ss_labels[$send_status] ?? $send_status), 'key' => 'send_status'];
         }
         if ($date_from || $date_to) {
             $dt = '日期: ' . ($date_from ?: '⋯') . ' ~ ' . ($date_to ?: '⋯');
@@ -142,307 +154,86 @@ class LISUN_Online_Chat_Leads {
         ?>
         <div class="wrap lisun-leads-wrap">
             <style>
-                /* ── Scoped styles for leads list (matches lisun_leads_list_redesign.html) ── */
-
-                /* ── Page header ── */
-                .lisun-leads-wrap .page-header {
-                    display: flex;
-                    justify-content: space-between;
-                    align-items: center;
-                    margin-bottom: 16px;
-                    flex-wrap: wrap;
-                    gap: 12px;
+                .lisun-leads-wrap { --muted:#526378; color:#192b40; padding-bottom:90px; }
+                .lisun-leads-wrap .page-header, .lisun-leads-wrap .tablenav,
+                .lisun-leads-wrap .search-row, .lisun-leads-wrap .active-filters,
+                .lisun-leads-wrap .advanced-filters.open, .lisun-leads-wrap .lead-actions {
+                    display:flex; align-items:center; flex-wrap:wrap; gap:10px;
                 }
-                .lisun-leads-wrap .page-header h1 { margin: 0; }
-
-                /* ── Filter label ── */
-                .lisun-leads-wrap .search-bar {
-                    background: #fff;
-                    border: 1px solid #c3c4c7;
-                    border-radius: 4px;
-                    padding: 12px 16px;
-                    margin-bottom: 12px;
+                .lisun-leads-wrap .page-header { justify-content:space-between; margin:14px 0; }
+                .lisun-leads-wrap .page-header h1 { padding:0; font-weight:600; }
+                .lisun-leads-wrap .search-bar, .lisun-leads-wrap table.leads {
+                    background:white; border:1px solid #dce2e9; border-radius:9px; box-shadow:0 1px 3px #172e4808;
                 }
-                .lisun-leads-wrap .search-row {
-                    display: flex;
-                    flex-wrap: wrap;
-                    gap: 10px;
-                    align-items: center;
+                .lisun-leads-wrap .search-bar { padding:16px; }
+                .lisun-leads-wrap .search-input-wrap { flex:2 1 260px; position:relative; }
+                .lisun-leads-wrap .search-icon { position:absolute; top:11px; left:11px; color:var(--muted); }
+                .lisun-leads-wrap .search-bar input[type=search] { width:100%; padding-left:34px; }
+                .lisun-leads-wrap .search-bar input, .lisun-leads-wrap select, .lisun-leads-wrap .button {
+                    min-height:38px; margin:0; border-radius:6px; font-size:14px;
                 }
-                .lisun-leads-wrap .search-input-wrap {
-                    position: relative;
-                    flex: 1 1 240px;
-                    min-width: 200px;
+                .lisun-leads-wrap .search-bar input, .lisun-leads-wrap select { border-color:#bcc8d6; }
+                .lisun-leads-wrap .search-row select { flex:1 1 125px; min-width:0; max-width:220px; }
+                .lisun-leads-wrap .search-row select[name=country] { flex-basis:155px; }
+                .lisun-leads-wrap .advanced-filters { display:none; margin-top:14px; padding-top:14px; border-top:1px solid #e5eaf0; }
+                .lisun-leads-wrap .advanced-filters label { display:flex; align-items:center; gap:8px; }
+                .lisun-leads-wrap .active-filters { margin-top:12px; }
+                .lisun-leads-wrap .filter-tag { background:#dfedff; border-radius:5px; padding:4px 9px; }
+                .lisun-leads-wrap a { text-decoration:none; }
+                .lisun-leads-wrap a:hover { text-decoration:underline; }
+                .lisun-leads-wrap .tablenav { height:auto; margin:12px 0; padding:0; }
+                .lisun-leads-wrap .tablenav .tablenav-pages { margin:0 0 0 auto; width:auto; }
+                .lisun-leads-wrap .tablenav .clear, .lisun-leads-wrap .tablenav .bulkactions:empty,
+                .lisun-leads-wrap table.leads tfoot { display:none; }
+                .lisun-leads-wrap .tablenav-pages .button { min-height:30px; }
+                .lisun-leads-wrap table.leads { table-layout:auto; border-spacing:0; }
+                .lisun-leads-wrap table.leads thead th, .lisun-leads-wrap table.leads thead td {
+                    background:#f7f9fc; color:var(--muted); font-weight:600; white-space:nowrap; border-color:#dee5ed;
                 }
-                .lisun-leads-wrap .search-input-wrap input {
-                    width: 100%;
-                    padding: 6px 10px 6px 32px;
-                    border: 1px solid #8c8f94;
-                    border-radius: 3px;
-                    font-size: 13px;
-                    font-family: inherit;
-                    line-height: 1.4;
+                .lisun-leads-wrap table.leads tbody tr { background:white; }
+                .lisun-leads-wrap table.leads tbody tr:hover { background:#f6faff; }
+                .lisun-leads-wrap table.leads tbody :is(td,th) {
+                    vertical-align:middle; font-size:14px; color:#23374d; padding-block:13px; border-bottom:1px solid #edf0f4;
                 }
-                .lisun-leads-wrap .search-input-wrap input:focus {
-                    border-color: #2271b1;
-                    box-shadow: 0 0 0 1px #2271b1;
-                    outline: none;
+                .lisun-leads-wrap table.leads .column-name { width:30%; overflow-wrap:anywhere; }
+                .lisun-leads-wrap table.leads .column-country { overflow-wrap:anywhere; max-width:145px; }
+                .lisun-leads-wrap .lead-company, .lisun-leads-wrap .col-date, .lisun-leads-wrap .corr-zero {
+                    display:block; font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums;
                 }
-                .lisun-leads-wrap .search-icon {
-                    position: absolute;
-                    left: 10px;
-                    top: 50%;
-                    transform: translateY(-50%);
-                    color: #8c8f94;
-                    pointer-events: none;
+                .lisun-leads-wrap .col-date { max-width:10ch; }
+                .lisun-leads-wrap .send-status, .lisun-leads-wrap .badge { white-space:nowrap; }
+                .lisun-leads-wrap .send-status { background:#f0f3f7; color:#485a70; border-radius:20px; padding:4px 9px; font-size:13px; }
+                .lisun-leads-wrap .send-status.sent { background:#e4f6ee; color:#116644; }
+                .lisun-leads-wrap .send-status.retry { background:#fff2d6; color:#895006; }
+                .lisun-leads-wrap .lead-actions { flex-wrap:nowrap; white-space:nowrap; }
+                .lisun-leads-wrap details { position:relative; }
+                .lisun-leads-wrap summary { cursor:pointer; color:#2269a4; }
+                .lisun-leads-wrap .lead-menu {
+                    position:absolute; right:0; top:100%; z-index:5; padding:5px; background:white;
+                    border:1px solid #dae2ed; border-radius:8px; box-shadow:0 6px 20px #192b4020;
                 }
-
-                /* ── Checkbox groups ── */
-                .lisun-leads-wrap .checkbox-group {
-                    display: flex;
-                    align-items: center;
-                    gap: 12px;
-                    flex-wrap: wrap;
+                .lisun-leads-wrap .lead-menu :is(a,button) {
+                    display:block; text-align:left; background:white; border:none; width:100%; box-sizing:border-box;
+                    padding:9px 12px; color:#23374d; font-size:14px; cursor:pointer;
                 }
-                .lisun-leads-wrap .checkbox-group label {
-                    display: inline-flex;
-                    align-items: center;
-                    gap: 4px;
-                    font-size: 13px;
-                    cursor: pointer;
-                    user-select: none;
+                .lisun-leads-wrap .lead-menu :is(a,button):hover { background:#eff5fc; }
+                .lisun-leads-wrap .lead-menu a.delete { color:#b32d2e; border-top:1px solid #edf0f4; }
+                @media (min-width:783px) and (max-width:1200px) {
+                    .lisun-leads-wrap table.leads .column-name { width:20%; }
+                    .lisun-leads-wrap table.leads :is(td,th):not(.check-column) { padding-inline:5px; }
                 }
-                .lisun-leads-wrap .checkbox-group input[type="checkbox"] { margin: 0; }
-                .lisun-leads-wrap .checkbox-group .group-label {
-                    font-size: 12px;
-                    color: #646970;
-                    font-weight: 500;
-                    margin-right: 4px;
-                }
-
-                /* ── Filter selects ── */
-                .lisun-leads-wrap .filter-select {
-                    padding: 6px 24px 6px 8px;
-                    border: 1px solid #8c8f94;
-                    border-radius: 3px;
-                    font-size: 13px;
-                    font-family: inherit;
-                    background: #fff;
-                    min-width: 120px;
-                    line-height: 1.4;
-                }
-                .lisun-leads-wrap .filter-select:focus {
-                    border-color: #2271b1;
-                    box-shadow: 0 0 0 1px #2271b1;
-                    outline: none;
-                }
-
-                /* ── Date range ── */
-                .lisun-leads-wrap .date-range {
-                    display: flex;
-                    align-items: center;
-                    gap: 6px;
-                }
-                .lisun-leads-wrap .date-range input {
-                    padding: 6px 8px;
-                    border: 1px solid #8c8f94;
-                    border-radius: 3px;
-                    font-size: 13px;
-                    font-family: inherit;
-                    width: 130px;
-                    line-height: 1.4;
-                }
-                .lisun-leads-wrap .date-range span { color: #646970; font-size: 12px; }
-
-                /* ── Buttons ── */
-                .lisun-leads-wrap .button {
-                    display: inline-flex; align-items: center; gap: 6px;
-                    padding: 6px 14px; border-radius: 3px;
-                    border: 1px solid #2271b1; background: #2271b1; color: #fff;
-                    font-size: 13px; cursor: pointer; text-decoration: none;
-                    white-space: nowrap; font-family: inherit; line-height: 1.4;
-                }
-                .lisun-leads-wrap .button:hover { background: #135e96; border-color: #135e96; }
-                .lisun-leads-wrap .button-secondary { background: #f6f7f7; color: #2271b1; border-color: #2271b1; }
-                .lisun-leads-wrap .button-secondary:hover { background: #f0f6fc; }
-                .lisun-leads-wrap .button-small { padding: 4px 10px; font-size: 12px; }
-                .lisun-leads-wrap .button-danger { background: #d63638; border-color: #d63638; }
-                .lisun-leads-wrap .button-danger:hover { background: #b32d2e; border-color: #b32d2e; }
-                .lisun-leads-wrap .button-link {
-                    background: none; border: none; color: #2271b1;
-                    padding: 4px 0; font-size: 12px; cursor: pointer;
-                    text-decoration: underline; font-family: inherit;
-                }
-                .lisun-leads-wrap .button-link:hover { color: #135e96; }
-
-                /* ── Advanced filters ── */
-                .lisun-leads-wrap .advanced-filters {
-                    display: none;
-                    width: 100%;
-                    margin-top: 12px;
-                    padding-top: 12px;
-                    border-top: 1px solid #f0f0f1;
-                    flex-wrap: wrap;
-                    gap: 16px;
-                    align-items: flex-end;
-                }
-                .lisun-leads-wrap .advanced-filters.open { display: flex; }
-                .lisun-leads-wrap .filter-group { display: flex; flex-direction: column; gap: 4px; }
-                .lisun-leads-wrap .filter-group label { font-size: 11px; color: #646970; font-weight: 500; }
-
-                /* ── Active filter tags ── */
-                .lisun-leads-wrap .active-filters {
-                    display: flex;
-                    flex-wrap: wrap;
-                    gap: 6px;
-                    align-items: center;
-                    margin-bottom: 12px;
-                }
-                .lisun-leads-wrap .active-filters.hidden { display: none; }
-                .lisun-leads-wrap .filter-tag {
-                    display: inline-flex;
-                    align-items: center;
-                    gap: 4px;
-                    padding: 3px 10px;
-                    background: #f0f6fc;
-                    border: 1px solid #c5d9ed;
-                    border-radius: 12px;
-                    font-size: 12px;
-                    color: #2271b1;
-                }
-                .lisun-leads-wrap .filter-tag .remove {
-                    cursor: pointer;
-                    color: #2271b1;
-                    font-weight: 700;
-                    line-height: 1;
-                    text-decoration: none;
-                }
-                .lisun-leads-wrap .filter-tag .remove:hover { color: #d63638; }
-                .lisun-leads-wrap .clear-all { font-size: 12px; color: #d63638; cursor: pointer; }
-                .lisun-leads-wrap .clear-all:hover { text-decoration: underline; }
-
-                /* ── Table ── */
-                .lisun-leads-wrap .wp-list-table {
-                    width: 100%; border-collapse: collapse;
-                    background: #fff; border: 1px solid #c3c4c7;
-                    box-shadow: 0 1px 1px rgba(0,0,0,.04);
-                }
-                .lisun-leads-wrap .wp-list-table thead th {
-                    text-align: left; padding: 10px 12px; font-weight: 600;
-                    color: #1d2327; border-bottom: 1px solid #c3c4c7;
-                    background: #fff; font-size: 13px; white-space: nowrap;
-                }
-                .lisun-leads-wrap .wp-list-table thead th.sortable { cursor: pointer; }
-                .lisun-leads-wrap .wp-list-table thead th.sortable:hover { color: #2271b1; }
-                .lisun-leads-wrap .wp-list-table thead th .sort-icon {
-                    display: inline-block; width: 0; height: 0;
-                    margin-left: 4px; vertical-align: middle;
-                    border-left: 4px solid transparent; border-right: 4px solid transparent;
-                    border-bottom: 5px solid #646970;
-                }
-                .lisun-leads-wrap .wp-list-table tbody td {
-                    padding: 10px 12px; border-bottom: 1px solid #f0f0f1;
-                    vertical-align: middle; font-size: 13px; color: #3c434a;
-                }
-                .lisun-leads-wrap .wp-list-table tbody tr:hover { background: #f6f7f7; }
-                .lisun-leads-wrap .wp-list-table tbody tr:last-child td { border-bottom: none; }
-                .lisun-leads-wrap .wp-list-table .check-column { width: 32px; padding: 10px 0 10px 12px !important; text-align: center; }
-                .lisun-leads-wrap .wp-list-table .check-column input { margin: 0; }
-                .lisun-leads-wrap .col-date { white-space: nowrap; }
-
-                /* ── Name link ── */
-                .lisun-leads-wrap .name-link { color: #2271b1; text-decoration: none; font-weight: 500; }
-                .lisun-leads-wrap .name-link:hover { text-decoration: underline; color: #135e96; }
-
-                /* ── Badges ── */
-                .lisun-leads-wrap .badge {
-                    display: inline-flex; align-items: center; gap: 4px;
-                    padding: 2px 8px; border-radius: 12px;
-                    font-size: 11px; font-weight: 500; line-height: 1.5;
-                    white-space: nowrap;
-                }
-                .lisun-leads-wrap .badge-presale { background: #edfaef; color: #00a32a; }
-                .lisun-leads-wrap .badge-aftersale { background: #f0f6fc; color: #2271b1; }
-                .lisun-leads-wrap .badge-chat { background: #fcf9e8; color: #996b00; }
-                .lisun-leads-wrap .badge-form { background: #f0f0f1; color: #646970; }
-
-                /* ── Send status ── */
-                .lisun-leads-wrap .send-status {
-                    display: inline-flex; align-items: center; gap: 4px;
-                    font-size: 12px; white-space: nowrap;
-                }
-                .lisun-leads-wrap .send-status.sent { color: #00a32a; }
-                .lisun-leads-wrap .send-status.retry { color: #d63638; }
-                .lisun-leads-wrap .send-status .dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
-                .lisun-leads-wrap .send-status.sent .dot { background: #00a32a; }
-                .lisun-leads-wrap .send-status.retry .dot { background: #d63638; }
-
-                /* ── Correction count ── */
-                .lisun-leads-wrap .corr-count {
-                    display: inline-block; min-width: 20px; text-align: center;
-                    padding: 1px 6px; border-radius: 10px;
-                    font-size: 11px; font-weight: 600;
-                }
-                .lisun-leads-wrap .corr-zero { color: #646970; background: #f0f0f1; }
-                .lisun-leads-wrap .corr-active { color: #d63638; background: #fcf0f1; }
-
-                .lisun-leads-wrap .empty { color: #c3c4c7; font-style: italic; }
-
-                /* ── Row actions (hover) ── */
-                .lisun-leads-wrap .row-actions {
-                    display: none;
-                    font-size: 12px;
-                    color: #646970;
-                }
-                .lisun-leads-wrap tbody tr:hover .row-actions { display: inline; }
-                .lisun-leads-wrap .row-actions a { color: #2271b1; text-decoration: none; margin-left: 6px; }
-                .lisun-leads-wrap .row-actions a:hover { text-decoration: underline; }
-                .lisun-leads-wrap .row-actions .sep { color: #dcdcde; margin: 0 2px; }
-
-                /* ── Tablenav ── */
-                .lisun-leads-wrap .tablenav {
-                    display: flex; justify-content: space-between; align-items: center;
-                    margin-top: 12px; font-size: 12px; color: #646970;
-                    flex-wrap: wrap; gap: 8px;
-                }
-                .lisun-leads-wrap .tablenav .displaying-num { font-style: italic; }
-                .lisun-leads-wrap .tablenav .pagination {
-                    display: flex; align-items: center; gap: 4px;
-                }
-                .lisun-leads-wrap .tablenav .pagination a,
-                .lisun-leads-wrap .tablenav .pagination span {
-                    display: inline-block; padding: 4px 8px;
-                    border: 1px solid #c3c4c7; border-radius: 3px;
-                    text-decoration: none; color: #2271b1;
-                    font-size: 12px; background: #fff;
-                }
-                .lisun-leads-wrap .tablenav .pagination a:hover { background: #f0f6fc; }
-                .lisun-leads-wrap .tablenav .pagination span.current {
-                    background: #2271b1; color: #fff; border-color: #2271b1;
-                }
-                .lisun-leads-wrap .tablenav .pagination .dots {
-                    border: none; background: transparent; color: #646970;
-                }
-
-                .lisun-leads-wrap .bulk-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
-                .lisun-leads-wrap .bulk-actions select {
-                    padding: 4px 8px; border: 1px solid #8c8f94;
-                    border-radius: 3px; font-size: 13px; background: #fff;
-                }
-
-                @media (max-width: 782px) {
-                    .lisun-leads-wrap .page-header { flex-direction: column; align-items: flex-start; }
-                    .lisun-leads-wrap .search-row { flex-direction: column; align-items: stretch; }
-                    .lisun-leads-wrap .search-input-wrap { flex: 1 1 auto; }
-                    .lisun-leads-wrap .checkbox-group { justify-content: flex-start; }
-                    .lisun-leads-wrap .wp-list-table { display: block; overflow-x: auto; }
+                @media (max-width:782px) {
+                    .lisun-leads-wrap table.leads .column-name, .lisun-leads-wrap table.leads .column-country { width:auto; max-width:none; }
+                    .lisun-leads-wrap .col-date { max-width:none; }
+                    .lisun-leads-wrap .lead-actions { justify-content:flex-end; }
+                    .lisun-leads-wrap .search-row select { max-width:none; }
                 }
             </style>
 
             <!-- ── Page Header ── -->
             <div class="page-header">
                 <h1>客户线索</h1>
-                <a href="<?php echo esc_url($export_url); ?>" class="button button-secondary button-small">
+                <a href="<?php echo esc_url($export_url); ?>" class="button button-secondary">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-right:4px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                     导出 CSV
                 </a>
@@ -455,68 +246,51 @@ class LISUN_Online_Chat_Leads {
                     <div class="search-row">
                         <div class="search-input-wrap">
                             <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
-                            <input type="search" name="s" value="<?php echo esc_attr($search_query); ?>" placeholder="搜索姓名、公司、邮箱、电话...">
+                            <input type="search" name="s" value="<?php echo esc_attr($search_query); ?>" aria-label="搜索客户" placeholder="搜索姓名、公司、邮箱、电话...">
                         </div>
 
-                        <div class="checkbox-group">
-                            <span class="group-label">对话类型:</span>
-                            <input type="hidden" name="consult_type" id="consult_type_input" value="<?php echo esc_attr($consult_filter); ?>">
-                            <label><input type="checkbox" class="type-cb" value="pre_sale" <?php if (empty($consult_filter) || $consult_filter === 'pre_sale') echo 'checked'; ?>> 售前</label>
-                            <label><input type="checkbox" class="type-cb" value="after_sale" <?php if (empty($consult_filter) || $consult_filter === 'after_sale') echo 'checked'; ?>> 售后</label>
-                        </div>
-
-                        <div class="checkbox-group">
-                            <span class="group-label">来源:</span>
-                            <input type="hidden" name="source" id="source_input" value="<?php echo esc_attr($source_filter); ?>">
-                            <label><input type="checkbox" class="source-cb" value="chat" <?php if (empty($source_filter) || $source_filter === 'chat') echo 'checked'; ?>> Chat</label>
-                            <label><input type="checkbox" class="source-cb" value="form" <?php if (empty($source_filter) || $source_filter === 'form') echo 'checked'; ?>> Form</label>
-                        </div>
-
-                        <select name="country" class="filter-select">
+                        <select name="consult_type" aria-label="对话类型">
+                            <option value="">全部类型</option>
+                            <option value="pre_sale" <?php selected($consult_filter, 'pre_sale'); ?>>售前</option>
+                            <option value="after_sale" <?php selected($consult_filter, 'after_sale'); ?>>售后</option>
+                        </select>
+                        <select name="source" aria-label="对话来源">
+                            <option value="">全部来源</option>
+                            <option value="chat" <?php selected($source_filter, 'chat'); ?>>在线聊天</option>
+                            <option value="form" <?php selected($source_filter, 'form'); ?>>表单</option>
+                        </select>
+                        <select name="country" aria-label="国家或地区">
                             <option value="">所有国家/地区</option>
                             <?php foreach ($countries as $c): ?>
                                 <option value="<?php echo esc_attr($c); ?>" <?php selected($country_filter, $c); ?>><?php echo esc_html($c); ?></option>
                             <?php endforeach; ?>
                         </select>
 
-                        <select name="send_status" class="filter-select">
-                            <option value="">发送状态</option>
-                            <option value="sent" <?php selected($send_status, 'sent'); ?>>已发</option>
-                            <option value="retry" <?php selected($send_status, 'retry'); ?>>重发</option>
-                            <option value="unsent" <?php selected($send_status, 'unsent'); ?>>未发</option>
+                        <select name="send_status" aria-label="内部通知状态">
+                            <option value="">全部通知状态</option>
+                            <option value="sent" <?php selected($send_status, 'sent'); ?>>已发送</option>
+                            <option value="retry" <?php selected($send_status, 'retry'); ?>>待重发</option>
+                            <option value="unsent" <?php selected($send_status, 'unsent'); ?>>未发送</option>
                         </select>
 
-                        <div class="date-range">
-                            <input type="date" name="date_from" value="<?php echo esc_attr($date_from); ?>">
-                            <span>至</span>
-                            <input type="date" name="date_to" value="<?php echo esc_attr($date_to); ?>">
-                        </div>
-
-                        <button type="submit" class="button button-small">筛选</button>
-                        <button type="button" class="button-link" onclick="document.getElementById('lisunAdvancedFilters').classList.toggle('open'); this.textContent = this.textContent.includes('▼') ? '高级筛选 ▲' : '高级筛选 ▼';">高级筛选 ▼</button>
+                        <button type="button" class="button-link" aria-controls="lisunAdvancedFilters" aria-expanded="false"
+                            onclick="this.setAttribute('aria-expanded', document.getElementById('lisunAdvancedFilters').classList.toggle('open'))">高级筛选</button>
+                        <button type="submit" class="button button-primary">筛选</button>
                     </div>
-
-                    <!-- Advanced Filters -->
                     <div class="advanced-filters" id="lisunAdvancedFilters">
-                        <div class="filter-group">
-                            <label>修正次数</label>
-                            <select name="correction_count" class="filter-select">
+                        <label>开始日期 <input type="date" name="date_from" value="<?php echo esc_attr($date_from); ?>"></label>
+                        <label>结束日期 <input type="date" name="date_to" value="<?php echo esc_attr($date_to); ?>"></label>
+                        <label>修正次数
+                            <select name="correction_count">
                                 <option value="">全部</option>
-                                <option value="0">0 次</option>
-                                <option value="1">≥ 1 次</option>
-                                <option value="2">≥ 2 次</option>
+                                <option value="0" <?php selected($correction, '0'); ?>>0 次</option>
+                                <option value="1" <?php selected($correction, '1'); ?>>≥ 1 次</option>
+                                <option value="2" <?php selected($correction, '2'); ?>>≥ 2 次</option>
                             </select>
-                        </div>
-                        <div class="filter-group">
-                            <label>排序方式</label>
-                            <select name="orderby" class="filter-select">
-                                <option value="">日期 ↓ 最新</option>
-                                <option value="date">日期 ↓ 最新</option>
-                                <option value="date_asc">日期 ↑ 最早</option>
-                                <option value="name">姓名 A-Z</option>
-                                <option value="corrections">修正次数 ↓</option>
-                            </select>
-                        </div>
+                        </label>
+                        <?php foreach (['orderby', 'order'] as $key): ?>
+                            <input type="hidden" name="<?php echo esc_attr($key); ?>" value="<?php echo esc_attr(sanitize_text_field($_GET[$key] ?? '')); ?>">
+                        <?php endforeach; ?>
                     </div>
                 </form>
             </div>
@@ -543,84 +317,9 @@ class LISUN_Online_Chat_Leads {
             <!-- ── Bulk Actions + Table ── -->
             <form method="get" id="lisun-leads-form">
                 <input type="hidden" name="page" value="lisun-online-chat-leads">
-                <?php
-                // Preserve filters inside the table form
-                if ($consult_filter): ?>
-                    <input type="hidden" name="consult_type" value="<?php echo esc_attr($consult_filter); ?>">
-                <?php endif; ?>
-                <?php if ($source_filter): ?>
-                    <input type="hidden" name="source" value="<?php echo esc_attr($source_filter); ?>">
-                <?php endif; ?>
-                <?php if ($date_from): ?>
-                    <input type="hidden" name="date_from" value="<?php echo esc_attr($date_from); ?>">
-                <?php endif; ?>
-                <?php if ($date_to): ?>
-                    <input type="hidden" name="date_to" value="<?php echo esc_attr($date_to); ?>">
-                <?php endif; ?>
-                <?php if ($country_filter): ?>
-                    <input type="hidden" name="country" value="<?php echo esc_attr($country_filter); ?>">
-                <?php endif; ?>
-                <?php if ($send_status): ?>
-                    <input type="hidden" name="send_status" value="<?php echo esc_attr($send_status); ?>">
-                <?php endif; ?>
-                <div class="bulk-actions">
-                    <select name="bulk_action" id="bulk-action-top">
-                        <option value="">批量操作</option>
-                        <option value="delete">删除</option>
-                    </select>
-                    <button type="button" class="button button-small button-danger" onclick="lisunBulkAction()">应用</button>
-                </div>
+                <?php echo self::filter_hidden_inputs(); ?>
                 <?php $leads_table->display(); ?>
             </form>
-
-            <script>
-            (function() {
-                // ── Type checkboxes → sync hidden input ──
-                var typeInput = document.getElementById('consult_type_input');
-                var typeCbs = document.querySelectorAll('.lisun-leads-wrap .type-cb');
-                function syncType() {
-                    var checked = document.querySelectorAll('.lisun-leads-wrap .type-cb:checked');
-                    if (checked.length === 1) {
-                        typeInput.value = checked[0].value;
-                    } else {
-                        typeInput.value = '';
-                    }
-                }
-                typeCbs.forEach(function(cb) {
-                    cb.addEventListener('change', function() {
-                        // If checking one, uncheck the other
-                        if (this.checked) {
-                            typeCbs.forEach(function(other) {
-                                if (other !== cb) other.checked = false;
-                            });
-                        }
-                        syncType();
-                    });
-                });
-
-                // ── Source checkboxes → sync hidden input ──
-                var sourceInput = document.getElementById('source_input');
-                var sourceCbs = document.querySelectorAll('.lisun-leads-wrap .source-cb');
-                function syncSource() {
-                    var checked = document.querySelectorAll('.lisun-leads-wrap .source-cb:checked');
-                    if (checked.length === 1) {
-                        sourceInput.value = checked[0].value;
-                    } else {
-                        sourceInput.value = '';
-                    }
-                }
-                sourceCbs.forEach(function(cb) {
-                    cb.addEventListener('change', function() {
-                        if (this.checked) {
-                            sourceCbs.forEach(function(other) {
-                                if (other !== cb) other.checked = false;
-                            });
-                        }
-                        syncSource();
-                    });
-                });
-            })();
-            </script>
         </div>
         <?php
     }
@@ -1221,14 +920,15 @@ class LISUN_Online_Leads_Table extends WP_List_Table {
     public function get_columns() {
         return [
             'cb'               => '<input type="checkbox" />',
-            'date'             => '日期',
-            'type'             => '对话类型',
-            'source'           => '对话来源',
-            'name'             => '姓名',
-            'company'          => '公司',
+            'name'             => '客户信息',
             'country'          => '国家/地区',
-            'send_status'      => '发送状态',
-            'correction_count' => '修正',
+            'type'             => '类型',
+            'source'           => '来源',
+            'messages'         => '消息数',
+            'send_status'      => '内部通知',
+            'correction_count' => '修正次数',
+            'date'             => '创建时间',
+            'lead_actions'     => '操作',
         ];
     }
 
@@ -1236,6 +936,7 @@ class LISUN_Online_Leads_Table extends WP_List_Table {
         return [
             'date'  => ['session_created', false],
             'name'  => ['name', false],
+            'correction_count' => ['correction_count', true],
         ];
     }
 
@@ -1246,20 +947,13 @@ class LISUN_Online_Leads_Table extends WP_List_Table {
 
             case 'type':
                 $type = $item['consultation_type'] ?? '';
-                if ($type === 'pre_sale')  return '<span class="badge badge-presale">&#x1F6D2; 售前</span>';
-                if ($type === 'after_sale') return '<span class="badge badge-aftersale">&#x1F527; 售后</span>';
-                return '<span class="empty">&mdash;</span>';
+                return ['pre_sale' => '售前', 'after_sale' => '售后'][$type] ?? '—';
 
             case 'source':
-                $is_chat = $item['is_chat'] ?? false;
-                if ($is_chat) {
-                    return '<span class="badge badge-chat">&#x1F4AC; Chat</span>';
-                }
-                return '<span class="badge badge-form">&#x1F4DD; Form</span>';
+                return !empty($item['is_chat']) ? '在线聊天' : '表单';
 
-            case 'company':
-                $co = $item['company'] ?? '';
-                return $co ? esc_html($co) : '<span class="empty">&mdash;</span>';
+            case 'messages':
+                return (string) (int) ($item['msg_count'] ?? 0);
 
             case 'country':
                 $country = $item['country'] ?? '';
@@ -1268,15 +962,13 @@ class LISUN_Online_Leads_Table extends WP_List_Table {
             case 'send_status':
                 $sent  = $item['email_sent'] ?? false;
                 $count = (int) ($item['email_msg_count'] ?? 0);
-                if ($sent && $count > 0) {
-                    return '<span class="send-status sent"><span class="dot"></span> 已发 (' . $count . ' 条消息)</span>';
+                if ($sent) {
+                    $hint = $count > 0 ? ' title="上次通知记录了 ' . $count . ' 条消息"' : '';
+                    return '<span class="send-status sent"' . $hint . '>已发送</span>';
                 }
-                if ($count > 0) {
-                    return '<span class="send-status retry"><span class="dot"></span> 重发</span>';
-                }
-                $live = (int) ($item['msg_count'] ?? 0);
-                $unsent_label = '<span class="dot"></span> 未发' . ($live > 0 ? ' · 已有 ' . $live . ' 条消息' : '');
-                return '<a href="#" class="lisun-resend-email send-status retry" data-sid="' . esc_attr($item['session_id']) . '" title="发送邮件通知">' . $unsent_label . '</a>';
+                return $count > 0
+                    ? '<span class="send-status retry">待重发</span>'
+                    : '<span class="send-status">未发送</span>';
 
             case 'correction_count':
                 $n = (int) ($item['correction_count'] ?? 0);
@@ -1290,28 +982,40 @@ class LISUN_Online_Leads_Table extends WP_List_Table {
         }
     }
 
-    /**
-     * Name column — link to detail view + row actions.
-     */
     public function column_name($item) {
-        $view_url   = admin_url('admin.php?page=lisun-online-chat-leads&action=view&sid=' . urlencode($item['session_id']));
-        $delete_url = wp_nonce_url(
-            admin_url('admin.php?page=lisun-online-chat-leads&action=delete&sid=' . urlencode($item['session_id'])),
-            'lisun_delete_lead_' . $item['session_id']
-        );
-        $name = $item['name'] ?: '未知';
+        $view = admin_url('admin.php?page=lisun-online-chat-leads&action=view&sid=' . urlencode($item['session_id']));
+        $name = $item['name'] ?: ($item['email'] ?: ($item['phone'] ?: '未留姓名'));
+        $company = empty($item['company']) ? '' : '<span class="lead-company">' . esc_html($item['company']) . '</span>';
+        return '<strong><a href="' . esc_url($view) . '">' . esc_html($name) . '</a></strong>' . $company;
+    }
 
-        $out  = '<strong><a href="' . esc_url($view_url) . '" class="name-link">' . esc_html($name) . '</a></strong>';
-        $out .= '<span class="row-actions">';
-        $out .= '<a href="' . esc_url($view_url) . '">查看</a>';
-        $out .= '<span class="sep">|</span>';
-        $out .= '<a href="#" class="lisun-resend-email" data-sid="' . esc_attr($item['session_id']) . '" data-type="internal">重发通知</a>';
-        $out .= '<span class="sep">|</span>';
-        $out .= '<a href="#" class="lisun-resend-email" data-sid="' . esc_attr($item['session_id']) . '" data-type="customer">重发客户</a>';
-        $out .= '<span class="sep">|</span>';
-        $out .= '<a href="' . esc_url($delete_url) . '" style="color:#d63638;" onclick="return confirm(\'确定删除此线索？\');">删除</a>';
-        $out .= '</span>';
-        return $out;
+    public function column_lead_actions($item) {
+        $sid = $item['session_id'];
+        $view = admin_url('admin.php?page=lisun-online-chat-leads&action=view&sid=' . urlencode($sid));
+        $delete = wp_nonce_url(
+            admin_url('admin.php?page=lisun-online-chat-leads&action=delete&sid=' . urlencode($sid)),
+            'lisun_delete_lead_' . $sid
+        );
+        $label = empty($item['email_sent']) && empty($item['email_msg_count']) ? '发送内部通知' : '重发内部通知';
+        $out = '<div class="lead-actions"><a href="' . esc_url($view) . '">查看</a>';
+        $out .= '<details><summary>更多</summary><div class="lead-menu">';
+        $out .= '<button type="button" class="lisun-resend-email" data-sid="' . esc_attr($sid) . '" data-type="internal">' . $label . '</button>';
+        if (!empty($item['email'])) {
+            $out .= '<button type="button" class="lisun-resend-email" data-sid="' . esc_attr($sid) . '" data-type="customer">重发客户摘要</button>';
+        }
+        $out .= '<a href="' . esc_url($delete) . '" class="delete" onclick="return confirm(\'确定删除此线索？此操作不可撤销。\');">删除线索</a>';
+        return $out . '</div></details></div>';
+    }
+
+    protected function extra_tablenav($which) {
+        if ($which !== 'top') return;
+        ?>
+        <select name="bulk_action" aria-label="批量操作">
+            <option value="">批量操作</option>
+            <option value="delete">删除</option>
+        </select>
+        <button type="button" class="button" onclick="lisunBulkAction()">应用</button>
+        <?php
     }
 
     public function column_cb($item) {
@@ -1331,6 +1035,7 @@ class LISUN_Online_Leads_Table extends WP_List_Table {
             'date_to'      => sanitize_text_field($_GET['date_to'] ?? ''),
             'country'      => sanitize_text_field($_GET['country'] ?? ''),
             'send_status'  => sanitize_text_field($_GET['send_status'] ?? ''),
+            'correction_count' => sanitize_text_field($_GET['correction_count'] ?? ''),
         ];
 
         // Handle sorting (including advanced filter mappings)
@@ -1374,45 +1079,49 @@ class LISUN_Online_Leads_Table extends WP_List_Table {
         ?>
         <script>
         (function() {
-            // ── AJAX Resend ──
-            var links = document.querySelectorAll('.lisun-resend-email');
-            for (var i = 0; i < links.length; i++) {
-                links[i].addEventListener('click', function(e) {
-                    e.preventDefault();
-                    var sid = this.getAttribute('data-sid');
-                    var type = this.getAttribute('data-type') || 'internal';
-                    var label = type === 'customer' ? '客户邮件' : '通知邮件';
-                    if (!confirm('确定要重新发送' + label + '吗？')) return;
-                    var el = this;
-                    var originalHTML = el.innerHTML;
-                    el.textContent = '发送中...';
-                    if (el.style) el.style.pointerEvents = 'none';
-                    var formData = new FormData();
-                    formData.append('action', 'lisun_resend_email');
-                    formData.append('_ajax_nonce', '<?php echo $nonce; ?>');
-                    formData.append('sid', sid);
-                    formData.append('type', type);
-                    fetch(ajaxurl, { method: 'POST', credentials: 'same-origin', body: formData })
-                        .then(function(r) { return r.json(); })
-                        .then(function(data) {
-                            if (data.success) {
-                                el.innerHTML = '<span class="dot" style="width:6px;height:6px;border-radius:50%;display:inline-block;background:#00a32a;"></span> 已发';
-                                el.className = 'send-status sent';
-                                el.removeAttribute('href');
-                                if (el.style) el.style.pointerEvents = 'auto';
-                            } else {
-                                alert('发送失败：' + (data.data || '未知错误'));
-                                el.innerHTML = originalHTML;
-                                if (el.style) el.style.pointerEvents = 'auto';
-                            }
-                        })
-                        .catch(function(err) {
-                            alert('请求失败：' + err.message);
-                            el.innerHTML = originalHTML;
-                            if (el.style) el.style.pointerEvents = 'auto';
-                        });
+            const form = document.getElementById('lisun-leads-form');
+            document.addEventListener('click', event => {
+                form.querySelectorAll('details[open]').forEach(menu => {
+                    if (!menu.contains(event.target)) menu.open = false;
                 });
-            }
+            });
+            form.addEventListener('keydown', event => {
+                const menu = event.target.closest('details[open]');
+                if (event.key === 'Escape' && menu) {
+                    menu.open = false;
+                    menu.querySelector('summary').focus();
+                }
+            });
+            form.querySelectorAll('.lisun-resend-email').forEach(button => {
+                button.addEventListener('click', async () => {
+                    const label = button.textContent;
+                    const row = button.closest('tr');
+                    const customer = row.querySelector('.column-name a').textContent;
+                    if (!confirm('确定为「' + customer + '」' + label + '吗？')) return;
+                    button.disabled = true;
+                    button.textContent = '发送中…';
+                    const body = new FormData();
+                    body.append('action', 'lisun_resend_email');
+                    body.append('_ajax_nonce', '<?php echo $nonce; ?>');
+                    body.append('sid', button.dataset.sid);
+                    body.append('type', button.dataset.type);
+                    try {
+                        const response = await fetch(ajaxurl, { method: 'POST', body });
+                        const result = await response.json();
+                        if (!result.success) {
+                            alert(result.data || '发送失败');
+                            return;
+                        }
+                        alert(result.data || '发送成功');
+                        location.reload();
+                    } catch {
+                        alert('无法确认发送结果，请刷新核实后再操作。');
+                    } finally {
+                        button.textContent = label;
+                        button.disabled = false;
+                    }
+                });
+            });
         })();
 
         // ── Bulk Action ──

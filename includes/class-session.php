@@ -752,8 +752,9 @@ class LISUN_Online_Chat_Session {
 
         // Search filter
         if (!empty($search)) {
-            $where[]  = '(p.name LIKE %s OR p.company LIKE %s OR p.email LIKE %s)';
+            $where[]  = '(p.name LIKE %s OR p.company LIKE %s OR p.email LIKE %s OR p.phone LIKE %s)';
             $like     = '%' . $wpdb->esc_like($search) . '%';
+            $params[] = $like;
             $params[] = $like;
             $params[] = $like;
             $params[] = $like;
@@ -779,12 +780,20 @@ class LISUN_Online_Chat_Session {
         // Send status filter
         if (!empty($send_status)) {
             if ($send_status === 'sent') {
-                $where[] = 'p.email_sent = 1 AND p.email_msg_count > 0';
+                $where[] = 'p.email_sent = 1';
             } elseif ($send_status === 'retry') {
                 $where[] = '(p.email_sent = 0 OR p.email_sent IS NULL) AND p.email_msg_count > 0';
             } elseif ($send_status === 'unsent') {
                 $where[] = '(p.email_sent = 0 OR p.email_sent IS NULL) AND (p.email_msg_count = 0 OR p.email_msg_count IS NULL)';
             }
+        }
+
+        // Apply before pagination so the total and the displayed rows agree.
+        $correction = $filters['correction_count'] ?? '';
+        if (in_array($correction, ['0', '1', '2'], true)) {
+            $operator = $correction === '0' ? '=' : '>=';
+            $where[] = "(SELECT COUNT(*) FROM {$t_corrections} c WHERE c.session_id = s.id) {$operator} %d";
+            $params[] = (int) $correction;
         }
 
         $where_sql = '';
@@ -817,7 +826,7 @@ class LISUN_Online_Chat_Session {
             p.email,
             p.company,
             p.phone,
-            COALESCE(p.country, p.geo_country) AS country,
+            COALESCE(NULLIF(p.country, ''), p.geo_country) AS country,
             p.product_interest,
             p.application,
             p.consultation_type,
