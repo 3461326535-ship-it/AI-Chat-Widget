@@ -43,21 +43,23 @@ class LISUN_Online_Chat_WPForms {
         $form_id = $form_data['id'] ?? 0;
 
         if ($form_id == self::get_business_form_id()) {
-            self::handle_9600_submit($fields, $entry, $form_data);
+            self::handle_9600_submit($fields, $entry, $form_data, $entry_id);
         } elseif ($form_id == self::FLOATING_FORM_ID) {
-            self::handle_19670_submit($fields, $entry, $form_data);
+            self::handle_19670_submit($fields, $entry, $form_data, $entry_id);
         }
     }
 
     /**
      * Form 9600: Business inquiry → save profile → redirect to thank-you page.
      */
-    private static function handle_9600_submit($fields, $entry, $form_data) {
+    private static function handle_9600_submit($fields, $entry, $form_data, $entry_id) {
         $sid     = LISUN_Online_Chat_Session::get_or_create_session_id();
         $profile = self::extract_profile_from_fields($fields);
         $profile['application'] = self::build_message_from_entry($fields, $entry);
 
         self::merge_and_save_profile($sid, $profile);
+        LISUN_Online_Chat_Session::capture_tracking_data($sid);
+        LISUN_Lead_Attribution::record($sid, 'wpforms', $fields, $entry_id, $form_data);
 
         // Store session ID for the redirect JS to pick up
         add_filter('wpforms_ajax_submit_redirect', function($url) use ($sid) {
@@ -70,7 +72,7 @@ class LISUN_Online_Chat_WPForms {
     /**
      * Form 19670: Floating lead capture → save profile with consultation type.
      */
-    private static function handle_19670_submit($fields, $entry, $form_data) {
+    private static function handle_19670_submit($fields, $entry, $form_data, $entry_id) {
         $sid     = LISUN_Online_Chat_Session::get_or_create_session_id();
         $profile = self::extract_profile_from_fields($fields);
 
@@ -81,6 +83,8 @@ class LISUN_Online_Chat_WPForms {
         }
 
         self::merge_and_save_profile($sid, $profile);
+        LISUN_Online_Chat_Session::capture_tracking_data($sid);
+        LISUN_Lead_Attribution::record($sid, 'wpforms', $fields, $entry_id, $form_data);
 
         // Signal the frontend that lead form has been submitted
         // The JS will detect this and auto-open the chat widget

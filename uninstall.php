@@ -79,6 +79,7 @@ $options = [
     'lisun_online_system_prompt',
     'lisun_online_system_prompt_presale',
     'lisun_online_system_prompt_aftersale',
+    'lisun_online_tracking_policy',
     'lisun_online_embed_enabled',
     'lisun_online_embed_exclude_pages',
     'lisun_online_chat_max_query_len',

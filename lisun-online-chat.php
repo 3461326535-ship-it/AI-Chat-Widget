@@ -87,6 +87,7 @@ if (file_exists($lisun_vendor_autoload)) {
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-validator.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-llm.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-vector-codec.php';
+require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-attribution.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-session.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-bridge.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-settings.php';
@@ -146,6 +147,7 @@ function lisun_online_chat_activate() {
         application TEXT DEFAULT NULL,
         lead_status VARCHAR(20) DEFAULT 'new',
         abandoned_at DATETIME DEFAULT NULL,
+        lead_attribution MEDIUMTEXT DEFAULT NULL,
         site_host VARCHAR(100) DEFAULT NULL,
         email_sent TINYINT(1) DEFAULT 0,
         email_sent_at DATETIME DEFAULT NULL,
@@ -466,7 +468,7 @@ add_action('admin_init', 'lisun_online_chat_ensure_columns');
 
 function lisun_online_chat_ensure_columns() {
     // Only run once per hour — these are one-off migrations, not per-request checks
-    if (get_transient('lisun_online_columns_verified')) return;
+    if (get_transient('lisun_online_columns_verified_attribution')) return;
 
     global $wpdb;
     $suppress = $wpdb->suppress_errors(true);
@@ -496,6 +498,9 @@ function lisun_online_chat_ensure_columns() {
         }
         // 客户从哪个站进来（www / ru / de …）。gtranslate 是虚拟子域，
         // 服务端的 home_url() 永远是 www，只有 HTTP_HOST 反映真实子域。
+        if (!in_array('lead_attribution', $cols2)) {
+            $wpdb->query("ALTER TABLE {$table2} ADD COLUMN lead_attribution MEDIUMTEXT DEFAULT NULL");
+        }
         if (!in_array('site_host', $cols2)) {
             $wpdb->query("ALTER TABLE {$table2} ADD COLUMN site_host VARCHAR(100) DEFAULT NULL AFTER landing_url");
         }
@@ -579,7 +584,7 @@ function lisun_online_chat_ensure_columns() {
     }
 
     $wpdb->suppress_errors($suppress);
-    set_transient('lisun_online_columns_verified', '1', HOUR_IN_SECONDS);
+    set_transient('lisun_online_columns_verified_attribution', '1', HOUR_IN_SECONDS);
 }
 
 function lisun_online_chat_ensure_tables() {

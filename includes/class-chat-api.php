@@ -354,9 +354,14 @@ class LISUN_Online_Chat_API {
         }
 
         // Extract profile info from message
+        $had_contact = !empty($profile['email']) || !empty($profile['phone']);
         $extract = LISUN_Online_Chat_Session::extract_profile_info($query, $profile);
         if ($extract['updated']) {
             LISUN_Online_Chat_Session::save_profile($sid, $profile);
+        }
+
+        if (!$had_contact && (!empty($profile['email']) || !empty($profile['phone']))) {
+            LISUN_Lead_Attribution::record($sid, 'chat');
         }
 
         // Save user message
@@ -621,6 +626,8 @@ class LISUN_Online_Chat_API {
             $profile['wasAbandoned'] = true;
         }
         LISUN_Online_Chat_Session::save_profile($sid, $profile);
+
+        LISUN_Lead_Attribution::record($sid, 'widget');
 
         // For pre-sale enquiries with a form message, /chat will generate the
         // FIRST assistant reply using RAG and the customer's actual request.

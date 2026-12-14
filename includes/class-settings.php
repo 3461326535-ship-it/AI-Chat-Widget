@@ -56,6 +56,11 @@ class LISUN_Online_Chat_Settings {
     }
 
     public static function register_settings() {
+        register_setting('lisun_online_chat_options', LISUN_Lead_Attribution::OPTION, [
+            'type' => 'array',
+            'sanitize_callback' => [LISUN_Lead_Attribution::class, 'sanitize_policy'],
+            'default' => LISUN_Lead_Attribution::DEFAULTS,
+        ]);
         // Handle unchecked checkboxes: set all provider _enabled to '0' before POST overwrites
         if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['option_page']) && $_POST['option_page'] === 'lisun_online_chat_options') {
             $providers = ['deepseek', 'openai', 'anthropic', 'gemini', 'grok', 'doubao'];
@@ -747,8 +752,74 @@ class LISUN_Online_Chat_Settings {
         <?php
     }
 
+    private static function render_tracking_policy() {
+        $config = LISUN_Lead_Attribution::policy();
+        $field = LISUN_Lead_Attribution::OPTION;
+        ?>
+        <div class="card" id="lisun-policy">
+            <h3 class="card-title">归因与授权管理</h3>
+            <p class="card-subtitle">只影响本插件新增的营销归因和访问轨迹，不影响聊天、提交表单或已有线索。</p>
+            <label for="lisun-policy-mode">授权模式　</label>
+            <select id="lisun-policy-mode" name="<?php echo esc_attr($field); ?>[mode]">
+                <?php foreach (['zaraz' => 'Cloudflare Zaraz（默认）', 'wp' => 'WordPress Consent API', 'manual' => '独立模式', 'off' => '完全关闭'] as $value => $label): ?>
+                    <option value="<?php echo esc_attr($value); ?>" <?php selected($config['mode'], $value); ?>><?php echo esc_html($label); ?></option>
+                <?php endforeach; ?>
+            </select>
+            <div data-policy="zaraz">
+                <p>使用 Zaraz 的地区和访客选择。未取得授权时不采集对应数据。若同时启用 WordPress Consent API，也会检查其授权。</p>
+                <details><summary style="cursor:pointer">高级设置 · Zaraz 用途 ID 和 Cookie 名称</summary>
+                    <?php foreach (['ads_id' => '广告用途 ID', 'analytics_id' => '分析用途 ID', 'cookie' => '授权 Cookie 名'] as $key => $label): ?>
+                        <p><label><?php echo esc_html($label); ?>　
+                            <input type="text" required pattern="[A-Za-z0-9_\x2D]{1,80}" maxlength="80"
+                                name="<?php echo esc_attr($field . '[' . $key . ']'); ?>" value="<?php echo esc_attr($config[$key]); ?>">
+                        </label></p>
+                    <?php endforeach; ?>
+                    <p>两个用途 ID 必须不同。请保持与 Cloudflare 配置一致。</p>
+                </details>
+            </div>
+            <div data-policy="wp">
+                <p>分别读取 marketing 和 statistics。缺少 WordPress Consent API 时不采集。</p>
+            </div>
+            <div data-policy="manual">
+                <p><strong>此模式不读取访客授权。</strong>请仅在已确认允许采集的环境使用。勾选后对该站所有访客生效。</p>
+                <?php foreach (['ads' => '广告归因（点击 ID、UTM、留联记录）', 'analytics' => '访问分析（页面轨迹、IP、地理位置）'] as $key => $label): ?>
+                    <p><label><input type="checkbox" name="<?php echo esc_attr($field . '[' . $key . ']'); ?>" value="1" <?php checked($config[$key]); ?>> <?php echo esc_html($label); ?></label></p>
+                <?php endforeach; ?>
+            </div>
+            <div data-policy="off"><p>停止新增归因和访问轨迹。访客再次打开加载本插件脚本的页面时，清除两个追踪 Cookie。保留已有记录。</p></div>
+            <p class="description">保存后请清理站点页面缓存。此设置不控制 WPForms 和其他插件自身的采集。</p>
+        </div>
+        <script>
+        (function () {
+            const root = document.getElementById('lisun-policy');
+            const mode = root.querySelector('select');
+            const ids = root.querySelectorAll('input[type=text]');
+            function update() {
+                root.querySelectorAll('[data-policy]').forEach(panel => {
+                    panel.hidden = panel.dataset.policy !== mode.value;
+                });
+                ids.forEach(input => {
+                    input.required = mode.value === 'zaraz';
+                    if (!input.dataset.rule) input.dataset.rule = input.pattern;
+                    if (input.required) input.pattern = input.dataset.rule;
+                    else input.removeAttribute('pattern');
+                });
+                ids[1].setCustomValidity(mode.value === 'zaraz' && ids[0].value === ids[1].value ? '两个用途 ID 必须不同' : '');
+            }
+            ids.forEach(input => {
+                input.addEventListener('input', update);
+                input.addEventListener('invalid', () => root.querySelector('details').open = true);
+            });
+            mode.addEventListener('change', update);
+            update();
+        })();
+        </script>
+        <?php
+    }
+
     private static function render_tab_forms() {
         $form_id = LISUN_Lead_Form::get_configured_form_id();
+        self::render_tracking_policy();
         ?>
         <div class="card">
             <h3 class="card-title" style="margin-bottom:8px">WPForms 替代表单</h3>
