@@ -491,13 +491,7 @@ class LISUN_Online_Chat_Leads {
 
         $profile = LISUN_Online_Chat_Session::get_profile($sid);
 
-        // Lazy backfill: if IP address exists but geo_country is missing,
-        // re-run capture to try Cloudflare/ipapi.co (no API key needed).
-        if ($profile && !empty($profile['ipAddress']) && empty($profile['geoCountry'])) {
-            LISUN_Online_Chat_Session::capture_tracking_data($sid);
-            $profile = LISUN_Online_Chat_Session::get_profile($sid);
-        }
-
+        // Viewing a lead must never sample the administrator's IP or campaign cookies.
         $messages = LISUN_Online_Chat_Session::get_messages($sid);
 
         // Handle status update
@@ -1147,7 +1141,7 @@ class LISUN_Online_Leads_Table extends WP_List_Table {
                     . esc_html($label) . '</span>';
 
             case 'journey':
-                $stats = self::journey_stats($item['page_visits'] ?? '');
+                $stats = LISUN_Online_Chat_Leads::journey_stats($item['page_visits'] ?? '');
                 if ($stats['pages'] <= 0) {
                     return '<span class="empty">&mdash;</span>';
                 }
