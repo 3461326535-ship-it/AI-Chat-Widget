@@ -1018,7 +1018,8 @@ class LISUN_Online_Chat_Session {
         // Check if we already have geo — skip only that part
         $has_geo = $profile && !empty($profile['geoCountry']);
 
-        if (!LISUN_Lead_Attribution::enabled()) return;
+        $analytics = LISUN_Lead_Attribution::enabled('uzbE');
+        if (!$analytics && !LISUN_Lead_Attribution::enabled()) return;
         $touches = LISUN_Lead_Attribution::touches();
         $landing = $touches['last'] ?? null;
         $visits = LISUN_Lead_Attribution::visits();
@@ -1062,7 +1063,8 @@ class LISUN_Online_Chat_Session {
         ];
 
         // Geo lookup (skip if already captured — cached per IP)
-        if (!$has_geo) {
+        if (!$analytics) unset($tracking['ipAddress'], $tracking['userAgent']);
+        if ($analytics && !$has_geo) {
             // 1. Cloudflare header — instant, free, no API key needed
             if (!empty($_SERVER['HTTP_CF_IPCOUNTRY'])) {
                 $cc = strtoupper(trim($_SERVER['HTTP_CF_IPCOUNTRY']));

@@ -3,7 +3,9 @@ const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:a
 const script = fs.readFileSync(__dirname + '/../includes/class-embed.php','utf8').split("<<<'JS'\n")[1].split('\nJS;')[0];
 const jar = {};
 let now = Date.now();
+const events = {};
 const document = {
+    addEventListener(name, fn) { events[name] = fn; },
     get cookie() { return Object.entries(jar).map(([k,v]) => k+'='+v).join('; '); },
     set cookie(value) {
         const [k,v] = value.split(';')[0].split('=');
@@ -15,7 +17,7 @@ function hit(path,ref='',allow=true) {
     document.title = 'Product';
     document.referrer = ref;
     now += 10000;
-    vm.runInNewContext(script,{document,window:{wp_has_consent:()=>allow},location:new URL('https://test.example'+path),URL,URLSearchParams,Date:{now:()=>now}});
+    vm.runInNewContext(script,{document,window:{zaraz:{consent:{APIReady:true,getAll:()=>({Encx:allow,uzbE:allow})}}},location:new URL('https://test.example'+path),URL,URLSearchParams,Date:{now:()=>now}});
     return JSON.parse(decodeURIComponent(jar.lisun_landing || '%7B%7D'));
 }
 const first = hit('/item?gclid=one&gbraid=two&utm_term=LED&utm_content=blue&private=secret','https://google.com/').first;
@@ -44,3 +46,32 @@ assert.deepEqual(state.first.ids,{msclkid:'test'});
 hit('/refuse','',false);
 assert.equal(Object.keys(jar).length,0);
 console.log('journey tests passed');
+
+// Same document, asynchronous CMP, separate choices and withdrawal.
+let choices = {};
+const consent = {APIReady:false, getAll:()=>choices};
+vm.runInNewContext(script,{document,window:{zaraz:{consent}},
+    location:new URL('https://test.example/page?gclid=same-page'),URL,URLSearchParams,Date:{now:()=>now}});
+assert.deepEqual(jar,{});
+consent.APIReady = true;
+events.zarazConsentAPIReady();
+assert.deepEqual(jar,{});
+choices.uzbE = true;
+events.zarazConsentChoicesUpdated();
+assert.ok(jar.lisun_visits && !jar.lisun_landing);
+now += 10000;
+choices.Encx = true;
+events.zarazConsentChoicesUpdated();
+assert.equal(JSON.parse(decodeURIComponent(jar.lisun_landing)).first.ids.gclid,'same-page');
+assert.equal(JSON.parse(decodeURIComponent(jar.lisun_visits)).length,1);
+const previous = jar.lisun_landing;
+now += 10000;
+events.zarazConsentChoicesUpdated();
+assert.equal(jar.lisun_landing, previous);
+choices.uzbE = false;
+events.zarazConsentChoicesUpdated();
+assert.ok(jar.lisun_landing && !jar.lisun_visits);
+choices.Encx = false;
+events.zarazConsentChoicesUpdated();
+assert.deepEqual(jar,{});
+console.log('Zaraz consent tests passed');

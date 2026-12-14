@@ -4,9 +4,13 @@ class LISUN_Lead_Attribution {
     const IDS = ['gclid','gbraid','wbraid','yclid','msclkid'];
     const UTM = ['utm_source','utm_medium','utm_campaign','utm_term','utm_content'];
 
-    public static function enabled() {
-        $allowed = !function_exists('wp_has_consent') || wp_has_consent('marketing');
-        return $allowed && apply_filters('lisun_lead_attribution_enabled', true);
+    // Recheck on submission, including WPForms fields populated by other plugins.
+    public static function enabled($purpose = 'Encx') {
+        if (!apply_filters('lisun_lead_attribution_enabled', true)) return false;
+        $key = apply_filters('lisun_zaraz_consent_cookie', 'cf_consent');
+        $choices = self::cookie($key);
+        if (($choices[$purpose] ?? null) !== true) return false;
+        return !function_exists('wp_has_consent') || wp_has_consent($purpose === 'Encx' ? 'marketing' : 'statistics');
     }
 
     private static function cookie($name) {
@@ -42,10 +46,12 @@ class LISUN_Lead_Attribution {
     }
 
     public static function visits() {
+        if (!self::enabled('uzbE')) return [];
         return array_values(array_filter(array_map([self::class, 'visit'], array_slice(self::cookie('lisun_visits'), -20))));
     }
 
     public static function touches() {
+        if (!self::enabled()) return [];
         $raw = self::cookie('lisun_landing');
         if (isset($raw['url'])) $raw = ['last' => $raw]; // Previous widget version.
         $out = [];
@@ -94,7 +100,9 @@ class LISUN_Lead_Attribution {
         if (!self::enabled()) return;
         $touches = self::touches();
         $visits = self::visits();
-        $page = end($visits) ?: [];
+        $page = self::visit(self::cookie('lisun_landing')['page'] ?? null);
+        $last = end($visits);
+        if (!$page || ($last && $last['url'] === $page['url'])) $page = $last ?: [];
         $snapshot = [
             'lead' => wp_generate_uuid4(), 'via' => $via, 'time' => time(),
             'page' => $page, 'touches' => $touches,

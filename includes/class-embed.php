@@ -13,7 +13,7 @@ class LISUN_Online_Chat_Embed {
         if (self::is_excluded()) return;
 
         // Also cover pages with standalone WPForms when the chat widget is disabled.
-        if ((get_option('lisun_online_embed_enabled', '1') === '1' || self::has_shortcode() || function_exists('wpforms')) && LISUN_Lead_Attribution::enabled()) {
+        if ((get_option('lisun_online_embed_enabled', '1') === '1' || self::has_shortcode() || function_exists('wpforms')) && apply_filters('lisun_lead_attribution_enabled', true)) {
             wp_register_script('lisun-journey', false, [], null, true);
             wp_enqueue_script('lisun-journey');
             wp_add_inline_script('lisun-journey', self::tracking_js());
@@ -107,7 +107,7 @@ class LISUN_Online_Chat_Embed {
     private static function tracking_js() {
         return <<<'JS'
 (function () {
-    const now = Date.now(), ttl = 30 * 86400000;
+    const ttl = 30 * 86400000;
     const secure = location.protocol === 'https:' ? ';Secure' : '';
     function read(name, fallback) {
         try {
@@ -121,58 +121,82 @@ class LISUN_Online_Chat_Embed {
         document.cookie = name + '=' + encoded + ';path=/;SameSite=Lax;max-age=' + days * 86400 + secure;
         return true;
     }
-    if (typeof window.wp_has_consent === 'function' && !window.wp_has_consent('marketing')) {
-        ['lisun_landing','lisun_visits'].forEach(k => write(k, {}, 0));
-        return;
-    }
-    const params = new URLSearchParams(location.search);
-    const url = (location.origin + location.pathname).slice(0, 500);
-    let ref = '';
-    try {
-        const from = new URL(document.referrer);
-        if (from.origin !== location.origin) ref = (from.origin + from.pathname).slice(0, 200);
-    } catch (_) {}
-    const ids = {}, utm = {};
-    for (const k of ['gclid','gbraid','wbraid','yclid','msclkid']) {
-        const v = params.get(k);
-        if (v && /^[a-zA-Z0-9_.~-]{1,512}$/.test(v)) ids[k] = v;
-    }
-    for (const k of ['utm_source','utm_medium','utm_campaign','utm_term','utm_content']) {
-        if (params.get(k)) utm[k] = params.get(k).slice(0, 150);
-    }
-    const hit = {url, referrer:ref, ts:now, utm, ids};
-    const old = read('lisun_landing', {}) || {};
-    if (typeof old.url === 'string' && old.ts && !old.last) old.last = {url:old.url.split(/[?#]/)[0], ts:old.ts, utm:old.utm || {}, referrer:old.referrer || ""};
-    const fresh = v => v && typeof v.url === 'string' && v.ts > now - ttl && v.ts <= now;
-    if (old.last === 'first') old.last = old.first;
-    if (old.paid === 'first') old.paid = old.first;
-    if (old.paid === 'last') old.paid = old.last;
-    const first = fresh(old.first) ? old.first : hit;
-    const entry = !document.referrer || ref || Object.keys(ids).length || Object.keys(utm).length;
-    const last = entry || !fresh(old.last) ? hit : old.last;
-    const paid = Object.keys(ids).length || /^(cpc|ppc|paid|paid_search|paid_social|display)$/i.test(utm.utm_medium || '')
-        ? hit : (fresh(old.paid) ? old.paid : null);
-    // Equal touches share one copy, keeping the request headers bounded.
-    const state = {first, last:last.ts === first.ts ? 'first' : last,
-        paid:paid && (paid.ts === first.ts ? 'first' : paid.ts === last.ts ? 'last' : paid)};
-    if (!write('lisun_landing', state, 30)) {
-        for (const v of [first,last,paid].filter(Boolean)) {
-            v.url = v.url.slice(0,140);
-            v.referrer = '';
-            for (const key of Object.keys(v.utm || {})) v.utm[key] = String(v.utm[key]).slice(0,30);
+    function captureAds(now, url, fresh) {
+        const params = new URLSearchParams(location.search);
+        let ref = '';
+        try {
+            const from = new URL(document.referrer);
+            if (from.origin !== location.origin) ref = (from.origin + from.pathname).slice(0, 200);
+        } catch (_) {}
+        const ids = {}, utm = {};
+        for (const k of ['gclid','gbraid','wbraid','yclid','msclkid']) {
+            const v = params.get(k);
+            if (v && /^[a-zA-Z0-9_.~-]{1,512}$/.test(v)) ids[k] = v;
         }
+        for (const k of ['utm_source','utm_medium','utm_campaign','utm_term','utm_content']) {
+            if (params.get(k)) utm[k] = params.get(k).slice(0, 150);
+        }
+        const hit = {url, referrer:ref, ts:now, utm, ids};
+        const old = read('lisun_landing', {}) || {};
+        if (typeof old.url === 'string' && old.ts && !old.last) old.last = {url:old.url.split(/[?#]/)[0], ts:old.ts, utm:old.utm || {}, referrer:old.referrer || ""};
+        if (old.last === 'first') old.last = old.first;
+        if (old.paid === 'first') old.paid = old.first;
+        if (old.paid === 'last') old.paid = old.last;
+        const first = fresh(old.first) ? old.first : hit;
+        const entry = !document.referrer || ref || Object.keys(ids).length || Object.keys(utm).length;
+        const last = entry || !fresh(old.last) ? hit : old.last;
+        const paid = Object.keys(ids).length || /^(cpc|ppc|paid|paid_search|paid_social|display)$/i.test(utm.utm_medium || '')
+            ? hit : (fresh(old.paid) ? old.paid : null);
+        // Equal touches share one copy, keeping the request headers bounded.
+        const state = {page:{url, ts:now}, first, last:last.ts === first.ts ? 'first' : last,
+            paid:paid && (paid.ts === first.ts ? 'first' : paid.ts === last.ts ? 'last' : paid)};
         if (!write('lisun_landing', state, 30)) {
-            // Avoid stale attribution when even shortened URLs do not fit.
-            write('lisun_landing', {}, 0);
+            for (const v of [first,last,paid].filter(Boolean)) {
+                v.url = v.url.slice(0,140);
+                v.referrer = '';
+                for (const key of Object.keys(v.utm || {})) v.utm[key] = String(v.utm[key]).slice(0,30);
+            }
+            if (!write('lisun_landing', state, 30)) {
+                // Avoid stale attribution when even shortened URLs do not fit.
+                write('lisun_landing', {}, 0);
+            }
         }
     }
-    const raw = read('lisun_visits', []);
-    const visits = Array.isArray(raw) ? raw.filter(fresh).slice(-19) : [];
-    const prev = visits[visits.length-1];
-    if (!prev || prev.url !== url || now - prev.ts > 3000) {
-        visits.push({url, ts:now, title:document.title.slice(0,100)});
+    function captureVisits(now, url, fresh) {
+        const raw = read('lisun_visits', []);
+        const visits = Array.isArray(raw) ? raw.filter(fresh).slice(-19) : [];
+        const prev = visits[visits.length-1];
+        if (!prev || prev.url !== url || now - prev.ts > 3000) {
+            visits.push({url, ts:now, title:document.title.slice(0,100)});
+        }
+        while (visits.length && !write('lisun_visits', visits, 30)) visits.shift();
     }
-    while (visits.length && !write('lisun_visits', visits, 30)) visits.shift();
+
+    // Never infer geography or grant consent here. Zaraz owns regional defaults.
+    let ads = false, analytics = false;
+    function syncConsent() {
+        const api = window.zaraz && window.zaraz.consent;
+        if (!api || !api.APIReady) return;
+        const choices = api.getAll() || {};
+        const wpAllows = key => typeof window.wp_has_consent !== 'function' || window.wp_has_consent(key);
+        const nextAds = choices.Encx === true && wpAllows('marketing');
+        const nextAnalytics = choices.uzbE === true && wpAllows('statistics');
+        if (!nextAds) write('lisun_landing', {}, 0);
+        if (!nextAnalytics) write('lisun_visits', [], 0);
+        if ((nextAds && !ads) || (nextAnalytics && !analytics)) {
+            const now = Date.now();
+            const url = (location.origin + location.pathname).slice(0, 500);
+            const fresh = v => v && typeof v.url === 'string' && v.ts > now - ttl && v.ts <= now;
+            if (nextAds && !ads) captureAds(now, url, fresh);
+            if (nextAnalytics && !analytics) captureVisits(now, url, fresh);
+        }
+        ads = nextAds;
+        analytics = nextAnalytics;
+    }
+    document.addEventListener('zarazConsentAPIReady', syncConsent);
+    document.addEventListener('zarazConsentChoicesUpdated', syncConsent);
+    document.addEventListener('wp_listen_for_consent_change', syncConsent);
+    syncConsent();
 })();
 JS;
     }
