@@ -444,11 +444,50 @@ class LISUN_Online_Chat_After_Sale {
     }
 
     /**
+     * Short acknowledgements ("ok", "thanks", "ok i get it"): no manual lookup,
+     * otherwise the last keywords (e.g. "get") match unrelated sections and
+     * show nonsense references in the admin card.
+     */
+    public static function is_acknowledgement($query) {
+        $q = mb_strtolower(trim((string) $query));
+        $q = trim(preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', $q));
+        if ($q === '') return true;
+        $acks = ['ok','okay','ok thanks','thanks','thank you','got it','i get it','i got it','i see',
+            'no','yes','sure','bye','good','great','alright','fine','no problem','noted',
+            'understood','gotcha','cool','nice','thank you very much','ok got it',
+            '好了','好的','谢谢','谢谢你','明白了','知道了','懂了','行','好','嗯','没有','没问题'];
+        if (in_array($q, $acks, true)) return true;
+        $words = preg_split('/\s+/', $q);
+        if (count($words) > 4) return false;
+        $ack_words = ['ok','okay','thanks','thank','you','got','it','i','get','see','no','yes','sure',
+            'bye','good','great','alright','fine','noted','understood','gotcha','cool','nice'];
+        foreach ($words as $w) { if (!in_array($w, $ack_words, true)) return false; }
+        return true;
+    }
+
+    /** Last non-ack user message before the current one (for a follow-up lookup). */
+    private static function previous_user_query(array $history, $current = '') {
+        $ex = trim((string) $current);
+        for ($i = count($history) - 1; $i >= 0; $i--) {
+            if (($history[$i]['role'] ?? '') !== 'user') continue;
+            $c = trim((string) ($history[$i]['content'] ?? ''));
+            if ($c === '' || self::is_acknowledgement($c)) continue;
+            if ($ex !== '' && $c === $ex) continue;   // the current message is already in the history tail
+            if (preg_match('/^PILS[A-Z0-9-]+$/i', $c)) continue;
+            return $c;
+        }
+        return '';
+    }
+
+    /**
      * Manual excerpts (restricted to the verified order's products) for the LLM.
      *
+     * @param array $history recent conversation — used as a fallback search query
+     *                       when the user's follow-up ("staying low and steady")
+     *                       has no keywords on its own.
      * @return array{context:string,sources:array}
      */
-    public static function manual_context($profile, $query) {
+    public static function manual_context($profile, $query, $history = []) {
         $state = is_array($profile) ? ($profile['piData'] ?? null) : null;
         if (empty($state['verified'])) return ['context' => '', 'sources' => []];
         $items = $state['order']['items'] ?? [];
@@ -460,6 +499,7 @@ class LISUN_Online_Chat_After_Sale {
         if (!$codes) return ['context' => '', 'sources' => []];
 
         if (!class_exists('LISUN_Online_Chat_Manual_Index')) return ['context' => '', 'sources' => []];
+        if (self::is_acknowledgement($query)) return ['context' => '', 'sources' => []];
 
         $chosen = $state['selected_product_code'] ?? '';
         $search_codes = in_array($chosen, $codes, true) ? [$chosen] : self::focus_codes($query, $items);
@@ -467,6 +507,13 @@ class LISUN_Online_Chat_After_Sale {
         if (count($search_codes) !== 1) return ['context' => '', 'sources' => []];
 
         $chunks = LISUN_Online_Chat_Manual_Index::search($query, $search_codes, 5);
+        if (!$chunks && !empty($history)) {
+            // Keyword-less follow-up — search together with the previous real question.
+            $prev = self::previous_user_query($history, $query);
+            if ($prev !== '') {
+                $chunks = LISUN_Online_Chat_Manual_Index::search($prev . ' ' . $query, $search_codes, 5);
+            }
+        }
         if (!$chunks) {
             // No keyword hit: give the model the manual's outline so it can ask
             // a targeted question instead of guessing.

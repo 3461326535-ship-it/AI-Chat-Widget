@@ -78,6 +78,21 @@
 - 模型回答（有 PI 之后）的 `response` 也按空行切成多条 `text`。
 - 落库的 `response` 仍是拼好的完整文本；`messages` 只用于显示。
 
+## 参考资料（2026-12-15 修）
+
+在后台线索详情里，助理消息下的「参考资料」由 `LISUN_Online_Chat_Email::filter_referenced_sources()`
+按“型号 code 是否出现在回答正文”来筛。自然口吻的售后回答并不重复 ZRS-3H → 5 条说明书来源被全过滤。
+现在 `categoryName === 'Manual'` 的来源直接保留（它们就是实际喂给模型的上下文）；
+其它产品来源仍按 code-in-text 过滤。
+
+另外两处：
+
+- `After_Sale::is_acknowledgement()` 识别 “ok / ok i get it / thanks / 好的 …”，
+  这类闲聊不检索说明书，不会再把 “get” 命中成 Back Side 之类无关章节。
+- 当前追问没有关键词（“staying low and steady”）时，`manual_context()` 会用
+  `previous_user_query()` 取上一轮真正的问题（跳过当前这条）再搜一次，拿到原来的 5 条
+  温度相关说明书片段，而不是空 sources。
+
 ## 设置
 
 后台「对话策略」标签页 →「ERP 售后验证」卡片：ERP 地址 / 账号 / 密码。

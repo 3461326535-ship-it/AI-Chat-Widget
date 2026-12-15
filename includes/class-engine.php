@@ -402,7 +402,7 @@ class LISUN_Online_Chat_Engine {
         // After-sales manual excerpts — only from manuals of products on the
         // verified order (see LISUN_Online_Chat_After_Sale::manual_context).
         if ($as_verified) {
-            $as_manual = LISUN_Online_Chat_After_Sale::manual_context($profile, $query);
+            $as_manual = LISUN_Online_Chat_After_Sale::manual_context($profile, $query, $history);
             if (!empty($as_manual['context'])) {
                 $context = $as_manual['context'] . $context;
             }

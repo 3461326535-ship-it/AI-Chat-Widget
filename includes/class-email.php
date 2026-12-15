@@ -933,6 +933,11 @@ PROMPT;
 
         $filtered = [];
         foreach ($sources as $src) {
+            // After-sales manual excerpts are the context the answer was built
+            // from; we deliberately tell the model NOT to quote section numbers
+            // or repeat the model code. The code-in-text heuristic below would
+            // therefore hide the real references. Keep manual sources as-is.
+            if (($src['categoryName'] ?? '') === 'Manual') { $filtered[] = $src; continue; }
             $matched  = false;
             $has_code = false;
 
