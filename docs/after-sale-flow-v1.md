@@ -141,6 +141,27 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
   已接入 `send_lead_notification()` 和 `send_customer_recap()`。真发 QQ 测试成功。
 - 探针：`tools/probe-admin-detail.php`、`tools/probe-email-inline.php`。
 
+## 2026-12-15 晚（PR #8 review 修复，5 条）
+
+- **P1 内嵌图路径校验**：`url_to_local_path()` 加 `realpath` 限制必须在 uploads 内（拒绝
+  `/uploads/lisun-chat/../../../wp-config.php`）；`prepare_inline_images($html,$session_id)` 只嵌
+  uploads/lisun-chat 下的**真实 image**（扩展名白名单 + wp_check_filetype + getimagesize + ≤10MB）
+  且属于**本会话上传白名单**（`Chat_API::is_session_upload`）或助手自己的 `pi_help_images` 两张图；
+  不满足就保留原 remote `<img>`。探针：traversal / 非本会话图片均拒绝。
+- **P2 附件透传**：`After_Sale::handle($sid,$query,$profile,$consult_type,$history,$images,$documents)`；
+  handle_chat 把 sanitized `$images` + `$documents` 传进来。`self::$attachments` 供
+  `flow_describe→llm_json(...,$images)` + planner 的 document 摘录文本，`engine_answer→
+  Engine::generate_response(..., $images, $documents, ...)` 使用。
+- **P2 history 隔离**：`After_Sale::history_for_order($history,$pi)` 在已验证的普通路径和
+  save_verified 后（换 PI 那轮）调用：从本 PI 的 verification marker 切；找不到 marker 就 `[]`。
+- **P1 迁移缓存**：transient key `lisun_online_columns_verified_attribution` → `..._v3`（让旧
+  install 重新跑 ADD COLUMN）；并把 `lisun_online_chat_ensure_columns` 挂到 `init` 优先级 1
+  （不只 admin_init），保证 chat 写 bubbles 前 schema 已升级。
+- **P2 guide → new**：先把 `flow` 重置为 describe 并 persist，再调 `flow_describe()`；
+  planner 返回 ready=false 时下一句仍在 describe 澄清，而不是拿旧 last_answer 判。
+- `tests/reg_after_sale_flow.php` 新增 12 条断言（附件透传/new 重置/PI history 隔离）；探针
+  `tools/probe-migration-key.php`；`tools/probe-email-inline.php` 加 traversal/ownership 断言。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。

@@ -167,7 +167,7 @@ class LISUN_Online_Chat_Email {
         // Build HTML (summary via LLM)
         $summary = self::generate_summary($fields, $messages);
         $html = self::build_email_html($session_id, $fields, $messages, $summary, $p);
-        list($html, $inline_images) = self::prepare_inline_images($html);
+        list($html, $inline_images) = self::prepare_inline_images($html, $session_id);
 
         // Use PHPMailer directly for reliable delivery and error reporting
         // Ensure WordPress-bundled PHPMailer is loaded (lazy-loaded by wp_mail())
@@ -280,7 +280,7 @@ class LISUN_Online_Chat_Email {
 
         // Build HTML from template
         $html = self::build_customer_recap_html($session_id, $profile, $messages);
-        list($html, $inline_images) = self::prepare_inline_images($html);
+        list($html, $inline_images) = self::prepare_inline_images($html, $session_id);
 
         $name = $profile['name'] ?? $customer_email;
         $subject = 'Your Conversation Recap — LISUN GROUP';
@@ -1102,7 +1102,7 @@ PROMPT;
      *
      * @return array{0:string,1:array<int,array{path:string,cid:string,name:string,mime:string}>}
      */
-    private static function prepare_inline_images($html) {
+    private static function prepare_inline_images($html, $session_id = '') {
         $embeds = [];
         $seen = [];
         if (stripos($html, '<img') === false) return [$html, $embeds];
@@ -1113,6 +1113,7 @@ PROMPT;
             if (stripos($url, 'http') !== 0) return $tag;
             $local = self::url_to_local_path($url);
             if (!$local || !is_readable($local)) return $tag;
+            if (!self::is_valid_inline_image($url, $local, $session_id)) return $tag;
             if (!isset($seen[$url])) {
                 $cid = 'lisun-img-' . substr(md5($url), 0, 16) . '@lisungroup.com';
                 $seen[$url] = $cid;
@@ -1230,23 +1231,56 @@ PROMPT;
      */
     private static function url_to_local_path($url) {
         $upload_dir = wp_upload_dir();
-        $base_url = $upload_dir['baseurl'];
-        $base_dir = $upload_dir['basedir'];
+        $base_url = trailingslashit($upload_dir['baseurl']);
+        $base_dir = trailingslashit($upload_dir['basedir']);
+        $url = preg_replace('/[?#].*$/', '', (string) $url);
+        $candidate = null;
 
         // Strip the base URL to get relative path
         if (strpos($url, $base_url) === 0) {
-            $rel_path = substr($url, strlen($base_url));
-            $rel_path = ltrim($rel_path, '/');
-            return $base_dir . '/' . $rel_path;
-        }
-
-        // Try wp-content/uploads pattern (some URLs may use different format)
-        if (preg_match('#/wp-content/uploads/(.+)$#', $url, $m)) {
+            $rel_path = ltrim(substr($url, strlen($base_url)), '/');
+            $candidate = $base_dir . $rel_path;
+        } elseif (preg_match('#/wp-content/uploads/(.+)$#', $url, $m)) {
+            // Try wp-content/uploads pattern (some URLs may use different format)
             $wp_content = defined('WP_CONTENT_DIR') ? WP_CONTENT_DIR : ABSPATH . 'wp-content';
-            return $wp_content . '/uploads/' . $m[1];
+            $candidate = $wp_content . '/uploads/' . $m[1];
         }
+        if ($candidate === null) return null;
 
-        return null;
+        // Canonicalise and require the real file to stay inside uploads.
+        // Without this, /uploads/lisun-chat/../../../wp-config.php would escape.
+        $real = realpath($candidate);
+        $base_real = realpath($base_dir);
+        if ($real === false || $base_real === false) return null;
+        if ($real !== $base_real && strpos($real, $base_real . DIRECTORY_SEPARATOR) !== 0) return null;
+        return $real;
+    }
+
+    /** Is this a real, safely-contained image that belongs to this conversation? */
+    private static function is_valid_inline_image($url, $local, $session_id) {
+        $upload = wp_upload_dir();
+        $chat_base = realpath(rtrim($upload['basedir'], '/\\') . '/lisun-chat');
+        $real = realpath($local);
+        if ($chat_base === false || $real === false) return false;
+        if (strpos($real, $chat_base . DIRECTORY_SEPARATOR) !== 0) return false;
+
+        $ext = strtolower(pathinfo($real, PATHINFO_EXTENSION));
+        if (!in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp'], true)) return false;
+        $ft = wp_check_filetype($real);
+        if (empty($ft['type']) || strpos($ft['type'], 'image/') !== 0) return false;
+        if (!@getimagesize($real)) return false;
+        if (filesize($real) > 10 * 1024 * 1024) return false;
+
+        // Ownership: uploaded by this session, or the assistant's own PI-location pictures.
+        if ($session_id !== '' && class_exists('LISUN_Online_Chat_API')
+            && method_exists('LISUN_Online_Chat_API', 'is_session_upload')
+            && LISUN_Online_Chat_API::is_session_upload($session_id, $url)) return true;
+        if (class_exists('LISUN_Online_Chat_After_Sale')) {
+            foreach (LISUN_Online_Chat_After_Sale::pi_help_images() as $h) {
+                if ($h === $url) return true;
+            }
+        }
+        return false;
     }
 
     /**

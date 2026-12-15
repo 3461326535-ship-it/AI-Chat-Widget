@@ -31,10 +31,16 @@ class LISUN_Online_Chat_Manual_Index {
     static function outline($codes, $limit) { return []; }
 }
 class LISUN_Online_Chat_LLM_Failover {
+    public static $lastImages = [], $lastUser = '';
     public function has_providers() { return true; }
     public function generate($system, $messages, $images = []) {
-        $u = strtolower((string) ($messages[0]['content'] ?? ''));
+        self::$lastImages = $images;
+        self::$lastUser = (string) ($messages[0]['content'] ?? '');
+        $u = strtolower(self::$lastUser);
         if (strpos($system, '"ready"') !== false) {
+            if (strpos($u, 'vague') !== false) {
+                return ['response' => json_encode(['ready' => false, 'question' => 'What exactly is happening?'])];
+            }
             if (strpos($u, 'clear case') !== false) {
                 return ['response' => json_encode(['ready' => true, 'need_confirm' => false,
                     'symptoms' => ['It does not start'], 'goal' => 'get it running'])];
@@ -50,6 +56,7 @@ class LISUN_Online_Chat_LLM_Failover {
             return ['response' => json_encode(['decision' => 'confirm'])];
         }
         if (strpos($system, 'classify it') !== false) {
+            if (strpos($u, 'new problem') !== false) return ['response' => json_encode(['outcome' => 'new'])];
             if (strpos($u, 'solved') !== false) return ['response' => json_encode(['outcome' => 'solved'])];
             return ['response' => json_encode(['outcome' => 'still'])];
         }
@@ -57,9 +64,11 @@ class LISUN_Online_Chat_LLM_Failover {
     }
 }
 class LISUN_Online_Chat_Engine {
-    public static $n = 0;
+    public static $n = 0, $lastImages = [], $lastDocs = [];
     public static function generate_response($q, $h, $ctx, $type = '', $images = [], $docs = [], $profile = [], $stage = null) {
         self::$n++;
+        self::$lastImages = $images;
+        self::$lastDocs = $docs;
         return ['response' => 'Step ' . self::$n . ': check the power switch.', 'sources' => [['nameEn' => 'Manual: test', 'categoryName' => 'Manual']]];
     }
 }
@@ -160,3 +169,38 @@ verify_step(stripos($r['response'], "What's going on") === false, 'multi-device 
 $r = turn('2');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'device chosen → pending form text goes to planner');
 verify_step(stripos($r['response'], 'is that right') !== false && stripos($r['response'], "What's it doing?") === false, 'pending form text → confirmation, not ask-it-again');
+
+// Review: attachments are threaded to the planner + answer engine.
+$wpdb->row = null; $profile = ['application' => 'CLEAR CASE: it will not start'];
+$lookup = $one;
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+$imgs = ['https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_test.png'];
+$docs = [['filename' => 'diag.txt', 'mime' => 'text/plain', 'text' => 'ERROR E42 heater open']];
+$r = $as::handle('test', 'PILS333333', $profile, 'after_sale', [], $imgs, $docs);
+verify_step(LISUN_Online_Chat_LLM_Failover::$lastImages === $imgs, 'uploaded images reach the after-sale planner');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'ERROR E42') !== false, 'document text reaches the planner');
+verify_step(LISUN_Online_Chat_Engine::$lastImages === $imgs && LISUN_Online_Chat_Engine::$lastDocs === $docs, 'attachments reach the after-sale answer engine');
+
+// Review: flow_guide 'new' resets+persists describe before the planner runs.
+$profile = [];
+$r = turn('new problem vague');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'describe', 'guide → new problem → persisted describe stage');
+verify_step(strpos($r['response'], 'What exactly is happening?') !== false, 'new problem planner question returned');
+$r = turn('It does not start');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'next answer continues in describe (not old guide)');
+
+// Review: replacing the PI isolates the old order's history from planner/engine.
+$lookup = $one; $wpdb->row = null; $profile = ['application' => 'It does not start'];
+$oldhist = [
+    ['role' => 'assistant', 'content' => 'Thanks — I found your order for PI PILS111111. old item'],
+    ['role' => 'user', 'content' => 'OLD ORDER SYMPTOM sparking'],
+    ['role' => 'assistant', 'content' => 'Step 99: old order guidance'],
+    ['role' => 'user', 'content' => 'PILS333333'],
+];
+$r = $as::handle('test', 'PILS333333', $profile, 'after_sale', $oldhist);
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'OLD ORDER SYMPTOM') === false, 'previous order history is not sent to the planner after PI change');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'Step 99') === false, 'previous guidance is not sent after PI change');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'replacement PI flows with the new form description');

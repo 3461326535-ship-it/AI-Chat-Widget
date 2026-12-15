@@ -248,6 +248,11 @@ class LISUN_Online_Chat_API {
         return is_array($list) && isset($list[$url]);
     }
 
+    /** Public wrapper for the per-session upload whitelist (email inline validation). */
+    public static function is_session_upload($sid, $url) {
+        return self::is_remembered_upload($sid, $url);
+    }
+
     /* ── POST /chat ── */
 
     /**
@@ -412,7 +417,7 @@ class LISUN_Online_Chat_API {
         // troubleshooting. This runs before the LLM; when it returns a response
         // the engine is never called (no RAG, no manual, no warranty guess).
         if ($consult_type === 'after_sale' && class_exists('LISUN_Online_Chat_After_Sale')) {
-            $as_reply = LISUN_Online_Chat_After_Sale::handle($sid, $query, $profile, $consult_type, $history);
+            $as_reply = LISUN_Online_Chat_After_Sale::handle($sid, $query, $profile, $consult_type, $history, $images, $documents);
             if (is_array($as_reply)) {
                 $reply_messages = $as_reply['messages'] ?? LISUN_Online_Chat_After_Sale::text_to_messages($as_reply['response']);
                 // Persist the bubbles too, so the emails show the same separated

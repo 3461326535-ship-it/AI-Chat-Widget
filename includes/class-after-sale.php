@@ -17,6 +17,9 @@ class LISUN_Online_Chat_After_Sale {
     const VERIFICATION_TTL = 86400; // 24 hours, independent of message activity.
     const TABLE = 'lisun_pi_checks';
 
+    /** Attachments for the current handle() turn (images = URLs, documents = arrays). */
+    private static $attachments = ['images' => [], 'documents' => []];
+
     /** Generic words in product names that must not drive device matching. */
     const NAME_STOPWORDS = [
         'test', 'tester', 'testing', 'apparatus', 'machine', 'equipment', 'device',
@@ -129,13 +132,19 @@ class LISUN_Online_Chat_After_Sale {
      * @param array  $history
      * @return array|null
      */
-    public static function handle($sid, $query, &$profile, $consult_type = '', $history = []) {
+    public static function handle($sid, $query, &$profile, $consult_type = '', $history = [], $images = [], $documents = []) {
         if ($consult_type !== 'after_sale') return null;
+
+        self::$attachments = [
+            'images'    => is_array($images) ? array_values($images) : [],
+            'documents' => is_array($documents) ? array_values($documents) : [],
+        ];
 
         global $wpdb;
         unset($profile['piData']);
         $state = self::get_state($sid);
         $verified = $state !== null && !empty($state['verified']);
+        if ($verified) $history = self::history_for_order($history, $state['pi_number']);
 
         $pi = self::extract_pi($query, !$verified);
         if ($pi !== '' && (!$verified || strcasecmp($state['pi_number'], $pi) !== 0)) {
@@ -161,6 +170,9 @@ class LISUN_Online_Chat_After_Sale {
             $state = self::save_verified($sid, $res);
             if (!$state) return self::reply(self::unavailable_text());
             $profile['piData'] = $state;
+            // A replacement PI starts a new order — never let the planner/engine
+            // see symptoms or advice from the previous order.
+            $history = self::history_for_order($history, $state['pi_number']);
 
             // The pre-chat form often already describes the problem. In that
             // case use it straight away (planner → confirm / answer) instead of
@@ -319,6 +331,17 @@ class LISUN_Online_Chat_After_Sale {
         return $state;
     }
 
+    /** Drop history from a previous order: start at this PI's verification marker. */
+    private static function history_for_order(array $history, $pi_number) {
+        $marker = self::verification_marker($pi_number);
+        foreach (array_reverse($history, true) as $index => $turn) {
+            if (($turn['role'] ?? '') === 'assistant' && strpos((string) ($turn['content'] ?? ''), $marker) === 0) {
+                return array_slice($history, $index);
+            }
+        }
+        return [];
+    }
+
     private static function selected_device(array $state) {
         $sel = $state['selected_product_code'] ?? '';
         foreach (($state['order']['items'] ?? []) as $it) {
@@ -328,21 +351,35 @@ class LISUN_Online_Chat_After_Sale {
     }
 
     /** Call the failover LLM and return the raw text reply ('' on failure). */
-    private static function llm_text($system, $user) {
+    private static function llm_text($system, $user, $images = []) {
         if (!class_exists('LISUN_Online_Chat_LLM_Failover')) return '';
         try {
             $llm = new LISUN_Online_Chat_LLM_Failover();
             if (!$llm->has_providers()) return '';
-            $out = $llm->generate($system, [['role' => 'user', 'content' => $user]]);
+            $out = $llm->generate($system, [['role' => 'user', 'content' => $user]], $images);
         } catch (\Throwable $e) {
             return '';
         }
         return trim((string) ($out['response'] ?? ''));
     }
 
+    /** Extracted text of this turn's uploaded documents, for the planner prompt. */
+    private static function planner_documents_text($max_chars = 3000) {
+        if (empty(self::$attachments['documents'])) return '';
+        $parts = [];
+        foreach (self::$attachments['documents'] as $doc) {
+            if (!is_array($doc)) continue;
+            $text = trim((string) ($doc['text'] ?? ''));
+            if ($text === '') continue;
+            $parts[] = '[Document: ' . ($doc['filename'] ?? 'document') . ']' . "\n" . mb_substr($text, 0, 2000);
+        }
+        if (!$parts) return '';
+        return "\n\nAttached document text:\n" . mb_substr(implode("\n\n", $parts), 0, $max_chars);
+    }
+
     /** Call the failover LLM and parse a JSON reply, or null on failure. */
-    private static function llm_json($system, $user) {
-        $txt = self::llm_text($system, $user);
+    private static function llm_json($system, $user, $images = []) {
+        $txt = self::llm_text($system, $user, $images);
         if ($txt === '') return null;
         $txt = preg_replace('/^```(?:json)?\s*|\s*```\s*$/m', '', $txt);
         $j = json_decode($txt, true);
@@ -375,7 +412,9 @@ class LISUN_Online_Chat_After_Sale {
              . "When need_confirm=true: confirmation = a SHORT natural message restating the device/symptom/goal and asking whether you understood correctly. Keep it brief; don't repeat the PI or warranty details. "
              . "Do NOT give advice or next steps. Write in the customer's language. Do not invent anything. "
              . "If not ready, ask a short question in 'question'.\n";
-        $j = self::llm_json($sys, "Conversation:\n" . self::planner_history($history) . "\n\nCustomer's latest message: {$query}");
+        $j = self::llm_json($sys, "Conversation:\n" . self::planner_history($history)
+            . "\n\nCustomer's latest message: {$query}" . self::planner_documents_text(),
+            self::$attachments['images']);
 
         if (!$j) {  // planner unavailable — still ask for confirmation in simple words
             $j = ['ready' => true, 'need_confirm' => true, 'symptoms' => [$query], 'goal' => '',
@@ -492,7 +531,7 @@ class LISUN_Online_Chat_After_Sale {
         $res = LISUN_Online_Chat_Engine::generate_response(
             $query, $history,
             LISUN_Online_Chat_Session::build_profile_context($profile),
-            'after_sale', [], [], $profile
+            'after_sale', self::$attachments['images'], self::$attachments['documents'], $profile
         );
         $text = (string) ($res['response'] ?? '');
         if ($text === '' || strpos($text, '[[HANDOFF]]') !== false) {
@@ -531,6 +570,11 @@ class LISUN_Online_Chat_After_Sale {
         }
 
         if ($outcome === 'new') {
+            // New problem: clear the old guide state first (also persisted) so a
+            // ready=false planner reply continues in describe, not guide.
+            $state['flow'] = ['stage' => 'describe'];
+            self::persist_state($sid, $state);
+            $profile['piData'] = $state;
             return self::flow_describe($sid, $query, $state, $profile, $history);
         }
 

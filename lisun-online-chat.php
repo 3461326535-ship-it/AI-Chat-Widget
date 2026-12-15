@@ -467,6 +467,9 @@ function lisun_online_chat_cron_schedules($schedules) {
 add_action('admin_init', 'lisun_online_chat_ensure_tables');
 add_action('admin_init', 'lisun_online_chat_ensure_columns');
 add_action('admin_init', 'lisun_online_chat_ensure_after_sale_schema');
+// New columns (bubbles, customer_email_*) are written unconditionally by chat
+// requests — migrate on front-end/REST too, not only after an admin visit.
+add_action('init', 'lisun_online_chat_ensure_columns', 1);
 
 function lisun_online_chat_ensure_after_sale_schema() {
     if (get_transient('lisun_online_after_sale_schema_ok')) return;
@@ -478,7 +481,10 @@ function lisun_online_chat_ensure_after_sale_schema() {
 
 function lisun_online_chat_ensure_columns() {
     // Only run once per hour — these are one-off migrations, not per-request checks
-    if (get_transient('lisun_online_columns_verified_attribution')) return;
+    // v3: adding `bubbles` (+ customer_email_* columns) must invalidate the old
+    // revision's marker; otherwise an existing install skips the ALTER TABLE
+    // while add_message() starts writing bubbles unconditionally.
+    if (get_transient('lisun_online_columns_verified_v3')) return;
 
     global $wpdb;
     $suppress = $wpdb->suppress_errors(true);
@@ -625,7 +631,7 @@ function lisun_online_chat_ensure_columns() {
     }
 
     $wpdb->suppress_errors($suppress);
-    set_transient('lisun_online_columns_verified_attribution', '1', HOUR_IN_SECONDS);
+    set_transient('lisun_online_columns_verified_v3', '1', HOUR_IN_SECONDS);
 }
 
 function lisun_online_chat_ensure_tables() {

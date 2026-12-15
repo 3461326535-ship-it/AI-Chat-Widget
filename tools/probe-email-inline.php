@@ -17,6 +17,14 @@ check('one inline embed with existing file', count($embeds) === 1 && is_file($em
 echo '  embed: ' . json_encode($embeds) . "\n";
 check('mime image/png', ($embeds[0]['mime'] ?? '') === 'image/png');
 
+// Security (review P1): traversal and non-owned images must NOT be embedded.
+$bad = '<div><img src="https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/../../../wp-config.php"></div>';
+list($bout, $bemb) = $m->invoke(null, $bad, '');
+check('path traversal URL is not embedded', strpos($bout, 'cid:') === false && count($bemb) === 0);
+$other = '<div><img src="https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_6b1932a6c8918.png"></div>';
+list($oout, $oemb) = $m->invoke(null, $other, '');
+check('image not owned by this session is not embedded', strpos($oout, 'cid:') === false && count($oemb) === 0);
+
 // Real send: internal lead notification for the screenshot session (QQ recipient only).
 $sid = '723a056c-e0dc-40d3-9e53-149ac1be66a5';
 $profile = LISUN_Online_Chat_Session::get_profile($sid);
