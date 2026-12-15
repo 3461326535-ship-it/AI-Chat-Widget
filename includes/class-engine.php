@@ -424,7 +424,8 @@ class LISUN_Online_Chat_Engine {
         $img_matches = [];
         // What identified the product, so the reply can say why it believes it.
         $img_evidence = '';
-        if (!empty($images)) {
+        // Keep the image for the vision provider; global matches are not order-scoped.
+        if (!$as_verified && !empty($images)) {
             $img_embed_result = LISUN_Online_Chat_Image_Embedding::match_user_image($images[0], 3);
             $img_matches = $img_embed_result['matches'] ?? [];
 

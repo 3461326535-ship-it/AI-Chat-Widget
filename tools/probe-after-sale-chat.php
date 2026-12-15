@@ -41,7 +41,7 @@ try {
 
     echo "\n[3] 验证后问故障（走 LLM + 说明书）\n";
     $t0 = microtime(true);
-    $r3 = chat('The glow wire tester temperature cannot reach the setpoint. What should I check?');
+    $r3 = chat('ZRS-3H: The glow wire tester temperature cannot reach the setpoint. What should I check?');
     printf("   (%.1fs) → %s\n", microtime(true) - $t0, str_replace("\n", ' | ', mb_substr($r3['response'] ?? '', 0, 900)));
     check('有回答', !empty($r3['response']));
     check('source 不是 fallback', ($r3['source'] ?? '') !== 'fallback', $r3['source'] ?? '');

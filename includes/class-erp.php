@@ -20,7 +20,7 @@
 class LISUN_Online_Chat_ERP {
 
     const COOKIE_TRANSIENT  = 'lisun_online_erp_cookie';
-    const PI_CACHE_PREFIX   = 'lisun_online_erp_pi_';
+    const PI_CACHE_PREFIX   = 'lisun_online_erp_pi_v2_';
     const COOKIE_TTL        = 1200;   // ERP session cookie, seconds
     const PI_CACHE_TTL      = 600;    // lookup result cache, seconds
     const WARRANTY_MONTHS   = 24;
@@ -102,8 +102,8 @@ class LISUN_Online_Chat_ERP {
             'p'           => 1,
         ]);
         if (is_wp_error($items_raw)) return self::error('unavailable', $items_raw->get_error_message());
-        $items_env = self::decode_envelope($items_raw);
-        $items = self::extract_items($items_env['root'] ?? null);
+        $items = self::decode_items($items_raw);
+        if ($items === null) return self::error('unexpected_response', 'invalid ERP order items');
 
         $ship_date = self::date_str($root['shipDateStr'] ?? ($root['shipDate'] ?? ''));
         $shipment_qty = isset($root['shipmentQuantity']) ? (float) $root['shipmentQuantity'] : 0.0;
@@ -196,6 +196,32 @@ class LISUN_Online_Chat_ERP {
         if (json_last_error() !== JSON_ERROR_NONE || !is_array($j)) return null;
         if (!array_key_exists('root', $j)) return null;
         return $j;
+    }
+
+    /** A valid empty list and an unreadable order are different outcomes. */
+    public static function decode_items($text) {
+        if (!is_string($text)) return null;
+        $json = preg_replace('/^\{\s*root\s*:/', '{"root":', trim($text), 1);
+        $envelope = json_decode($json);
+        if (!is_array($envelope->root ?? null)) return null;
+        $rows = json_decode($json, true)['root'];
+        foreach ($rows as $row) {
+            if (!is_array($row)) return null;
+            $has_code = false;
+            foreach ($row as $col) {
+                if (!is_string($col['columnName'] ?? null)) return null;
+                $key = $col['columnName'];
+                if (!in_array($key, self::ITEM_COLUMNS, true)) continue;
+                $values = $col['columnValues'] ?? null;
+                if (!is_array($values)) return null;
+                foreach ($values as $value) {
+                    if ($value !== null && !is_scalar($value)) return null;
+                }
+                if ($key === 'code') $has_code = trim((string) ($values[0] ?? '')) !== '';
+            }
+            if (!$has_code) return null;
+        }
+        return self::extract_items($rows);
     }
 
     /**

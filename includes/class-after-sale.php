@@ -14,6 +14,7 @@
 
 class LISUN_Online_Chat_After_Sale {
 
+    const VERIFICATION_TTL = 86400; // 24 hours, independent of message activity.
     const TABLE = 'lisun_pi_checks';
 
     public static function table() {
@@ -56,7 +57,11 @@ class LISUN_Online_Chat_After_Sale {
         ), ARRAY_A);
         if (!$row) return null;
         $data = json_decode((string) $row['data'], true);
-        if (!is_array($data)) return null;
+        if (!is_array($data) || empty($data['order']['items'])) return null;
+        // checked_at is UTC, unlike the WordPress-local verified_at display field.
+        $checked = !empty($data['checked_at']) ? strtotime($data['checked_at'] . ' UTC') : false;
+        if (!$checked || $checked > time() || time() - $checked >= self::VERIFICATION_TTL) return null;
+        $data['warranty'] = LISUN_Online_Chat_ERP::warranty_for($data['order']);
         $data['verified'] = 1;
         $data['pi_number'] = $row['pi_number'];
         $data['order_id'] = $row['order_id'];
@@ -75,7 +80,7 @@ class LISUN_Online_Chat_After_Sale {
             'checked_at' => $res['checked_at'] ?? gmdate('Y-m-d H:i:s'),
         ];
         $now = current_time('mysql');
-        $wpdb->replace(self::table(), [
+        $saved = $wpdb->replace(self::table(), [
             'session_id'  => $sid,
             'pi_number'   => $state['pi_number'],
             'order_id'    => $state['order_id'],
@@ -83,7 +88,7 @@ class LISUN_Online_Chat_After_Sale {
             'verified_at' => $now,
             'updated_at'  => $now,
         ], ['%s', '%s', '%s', '%s', '%s', '%s']);
-        return $state;
+        return $saved ? $state : null;
     }
 
     public static function is_verified($profile) {
@@ -109,11 +114,17 @@ class LISUN_Online_Chat_After_Sale {
     public static function handle($sid, $query, &$profile, $consult_type = '', $history = []) {
         if ($consult_type !== 'after_sale') return null;
 
+        global $wpdb;
+        unset($profile['piData']);
         $state = self::get_state($sid);
         $verified = $state !== null && !empty($state['verified']);
 
         $pi = self::extract_pi($query, !$verified);
         if ($pi !== '' && (!$verified || strcasecmp($state['pi_number'], $pi) !== 0)) {
+            // Once a replacement PI is requested, never silently resume the old one.
+            if ($verified && $wpdb->delete(self::table(), ['session_id' => $sid]) === false) {
+                return self::reply(self::unavailable_text());
+            }
             $res = LISUN_Online_Chat_ERP::lookup_pi($pi);
             if (empty($res['ok'])) {
                 $err = $res['error'] ?? 'unavailable';
@@ -125,7 +136,12 @@ class LISUN_Online_Chat_After_Sale {
             if (empty($res['found'])) {
                 return self::reply(self::not_found_text($pi));
             }
+            if (empty($res['order']['items'])) {
+                return self::reply('The order was found but has no listed products. Please confirm the PI or contact our service team.');
+            }
+            $res['warranty'] = LISUN_Online_Chat_ERP::warranty_for($res['order']);
             $state = self::save_verified($sid, $res);
+            if (!$state) return self::reply(self::unavailable_text());
             $profile['piData'] = $state;
             return self::reply(self::verified_text($state), self::order_sources($state));
         }
@@ -136,6 +152,24 @@ class LISUN_Online_Chat_After_Sale {
             return self::reply(self::ask_pi_text());
         }
 
+        $items = $state['order']['items'];
+        $focus = self::focus_codes($query, $items);
+        if (!$focus && preg_match('/^\s*(?:#|no\.?\s*)?\d{1,2}[.)]?\s*$/i', $query)) {
+            return self::reply('That number is not on the product list. Please confirm the model or list number.');
+        }
+        if (count($focus) > 1) {
+            return self::reply('Please select one product at a time by its number on the order list.');
+        }
+        if ($focus && ($state['selected_product_code'] ?? '') !== $focus[0]) {
+            $state['selected_product_code'] = $focus[0];
+            $saved = $wpdb->update(self::table(), [
+                'data' => wp_json_encode($state), 'updated_at' => current_time('mysql'),
+            ], ['session_id' => $sid, 'pi_number' => $state['pi_number']]);
+            if (!$saved) return self::reply(self::unavailable_text());
+        }
+        if (count($items) > 1 && empty($state['selected_product_code'])) {
+            return self::reply('Which product do you need help with? Please send its model or list number.');
+        }
         $profile['piData'] = $state;   // engine manual_context() reads this
         return null;
     }
@@ -200,6 +234,9 @@ class LISUN_Online_Chat_After_Sale {
             }
             return "Warranty: the 24-month warranty period runs until {$until} (estimated from the contract date {$base}; the shipment date is not recorded).";
         }
+        if ($state === 'expired' && ($w['basis'] ?? '') === 'contract_date_estimate') {
+            return "The estimated 24-month warranty end date was {$until}, based on the contract date {$base}. The shipment date is missing, so our service team needs to confirm coverage.";
+        }
         if ($state === 'expired') {
             return "Warranty: the 24-month warranty period ended on {$until}.";
         }
@@ -217,6 +254,9 @@ class LISUN_Online_Chat_After_Sale {
         if ($state === 'active') {
             return '24-month warranty — active until ' . $until
                  . (($w['basis'] ?? '') === 'ship_date' ? " (shipment date {$base})." : " (estimated from contract date {$base}; shipment date not recorded).");
+        }
+        if (($w['basis'] ?? '') === 'contract_date_estimate' && $state === 'expired') {
+            return self::warranty_text($w) . ' Do not state that coverage has expired.';
         }
         if ($state === 'expired') return '24-month warranty — expired on ' . $until . '.';
         if ($state === 'not_started') return '24-month warranty — not started (order has not shipped yet).';
@@ -256,7 +296,8 @@ class LISUN_Online_Chat_After_Sale {
     public static function extract_pi($text, $scan_generic = true) {
         $up = strtoupper((string) $text);
         if (preg_match('/\b(PILS[A-Z0-9-]{3,30})\b/', $up, $m)) return $m[1];
-        if (preg_match('/\bPI\b\s*(?:NUMBER|NO\.?|#)?\s*[:#：-]?\s*([A-Z0-9][A-Z0-9-]{4,30})\b/', $up, $m)) return $m[1];
+        if (preg_match('/\bPI\b\s*(?:NUMBER|NO\.?|#)?\s*[:#：-]?\s*(?:IS\s+)?([A-Z0-9][A-Z0-9-]{4,30})\b/', $up, $m)
+            && preg_match('/\d/', $m[1])) return $m[1];
         if (!$scan_generic) return '';
         if (preg_match_all('/\b[A-Z0-9][A-Z0-9-]{4,30}\b/', $up, $mm)) {
             foreach ($mm[0] as $cand) {
@@ -276,13 +317,14 @@ class LISUN_Online_Chat_After_Sale {
      */
     public static function focus_codes($query, array $items) {
         $q = strtoupper((string) $query);
-        $qn = preg_replace('/[^A-Z0-9]/', '', $q);
+
         $hits = [];
         foreach ($items as $it) {
             $code = strtoupper((string) $it['code']);
             if ($code === '') continue;
             $cn = preg_replace('/[^A-Z0-9]/', '', $code);
-            if (strpos($q, $code) !== false || ($cn !== '' && strpos($qn, $cn) !== false)) {
+            // Match whole models, allowing punctuation differences without matching a shorter prefix.
+            if ($cn !== '' && preg_match('/(?<![A-Z0-9])' . implode('[ ._\\/-]*', str_split($cn)) . '(?![A-Z0-9])/', $q)) {
                 $hits[] = $it['code'];
             }
         }
@@ -322,8 +364,10 @@ class LISUN_Online_Chat_After_Sale {
 
         if (!class_exists('LISUN_Online_Chat_Manual_Index')) return ['context' => '', 'sources' => []];
 
-        $focus = self::focus_codes($query, $items);
-        $search_codes = $focus ?: $codes;
+        $chosen = $state['selected_product_code'] ?? '';
+        $search_codes = in_array($chosen, $codes, true) ? [$chosen] : self::focus_codes($query, $items);
+        if (!$search_codes && count($codes) === 1) $search_codes = $codes;
+        if (count($search_codes) !== 1) return ['context' => '', 'sources' => []];
 
         $chunks = LISUN_Online_Chat_Manual_Index::search($query, $search_codes, 5);
         if (!$chunks) {
@@ -371,6 +415,9 @@ class LISUN_Online_Chat_After_Sale {
         foreach ($items as $i => $it) {
             $lines[] = ($i + 1) . '. ' . $it['code'] . ' — ' . $it['name']
                      . ' (qty ' . self::fmt_qty($it['quantity'] ?? 0) . ')';
+        }
+        if (!empty($state['selected_product_code'])) {
+            $lines[] = 'Selected product: ' . $state['selected_product_code'] . '. Only use this model for this turn, even if earlier messages mention other devices.';
         }
         $lines[] = 'Warranty: ' . self::warranty_desc($state['warranty'] ?? []);
         $lines[] = '';

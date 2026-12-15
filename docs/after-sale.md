@@ -11,10 +11,12 @@
    - `saleOrderItems_selectByOrderId` → 商品明细（只取 code / name_en / quantity / shipment_quantity / unit；
      价格、成本、利润等一律丢弃，不入库、不传给模型）
 4. 验证成功：把订单产品列出来，问客户是哪一个；状态存 `wp_lisun_pi_checks`（按 session 一行）。
-5. 后续每轮：`After_Sale::handle()` 返回 null，并给 `$profile['piData']` 挂上验证状态。
+5. 多产品订单先选择型号或列表编号。选择保存在现有验证记录的 JSON 字段 selected_product_code，无需迁移表结构。追问继续使用该设备，可重新选择。未选择时先澄清。售后图片直接传给视觉模型，不执行全站产品图片匹配。
+6. 验证从 ERP 查询时间起 24 小时有效，超时需重新提供 PI。切换 PI 时先清除旧验证，查无订单、接口异常或无产品均不会放行。保修状态按当前日期重新计算，合同日估算不能作为已过保的结论。
+7. 后续每轮：`After_Sale::handle()` 返回 null，并给 `$profile['piData']` 挂上验证状态。
    `generate_response()` 里售后 + 已验证时：
    - 跳过售前 RAG（目录、案例、标准）；
-   - 用 `LISUN_Online_Chat_Manual_Index::search()` 只从**该订单产品对应说明书**里取片段；
+   - 用 `LISUN_Online_Chat_Manual_Index::search()` 只从**该订单选定设备对应说明书**里取片段；
    - 追加 `prompt_block()`（已验证 PI / 产品 / 保修 / 只能按说明书回答的规则）。
    - **口吻（2026-12-15 用户反馈）**：像真人售后工程师说话，不要报「第 9.2.1 节」「According to section…」；
      章节号/手册/摘录只是内部检索依据，不出现给客户。先给最可能的一步，最多再补 1-2 条，
@@ -70,3 +72,5 @@
 - ERP 状态名是中文（如「采购中」），目前不发给客户，仅用于内部判断。
 - 发货日期字段目前样例订单为空；保修从发货日期起算的逻辑已实现，待有发货数据的订单验证。
 - 说明书图片（img）只保留 alt 文本，暂不展示原图。
+
+离线多轮测试：`php tests/reg_after_sale_session.php`，使用模拟 ERP 缓存、数据库、说明书索引及模型提供商。

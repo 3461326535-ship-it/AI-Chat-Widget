@@ -20,9 +20,7 @@ function chat2($msg) {
 
 try {
     chat2('PILS20260654');
-    // sleep so the next message is not merged with the PI message
-    sleep(9);
-    $r = chat2($argv[1] ?? 'The glow wire tester temperature cannot reach the setpoint. What should I check?');
+    $r = chat2($argv[1] ?? 'ZRS-3H: The glow wire tester temperature cannot reach the setpoint. What should I check?');
     echo "=== ANSWER ===\n" . ($r['response'] ?? '') . "\n=== END ===\n";
     echo "source=" . ($r['source'] ?? '') . " sources=" . count($r['sources'] ?? []) . "\n";
     foreach (($r['sources'] ?? []) as $s) echo " - " . ($s['nameEn'] ?? '') . "\n";

@@ -394,6 +394,18 @@ class LISUN_Online_Chat_API {
             }
         }
 
+        // Exclude previous orders from model history after a successful PI change.
+        // The database transcript stays intact for the support team.
+        if ($consult_type === 'after_sale' && !empty($profile['piData']['pi_number'])) {
+            $marker = 'Thank you — PI number ' . $profile['piData']['pi_number'] . ' has been verified';
+            foreach (array_reverse($history, true) as $index => $turn) {
+                if (($turn['role'] ?? '') === 'assistant' && strpos($turn['content'] ?? '', $marker) === 0) {
+                    $history = array_slice($history, $index);
+                    break;
+                }
+            }
+        }
+
         // Log attachments
         if (!empty($documents)) {
             $doc_names = array_map(function($d) { return $d['filename'] ?? 'unknown'; }, $documents);
@@ -425,7 +437,8 @@ class LISUN_Online_Chat_API {
                 break;
             }
         }
-        if ($last_user_msg && $last_user_time && (time() - $last_user_time) <= $buffer_ms / 1000) {
+        // A rapid follow-up can refer to a different device or PI.
+        if ($consult_type !== 'after_sale' && $last_user_msg && $last_user_time && (time() - $last_user_time) <= $buffer_ms / 1000) {
             $merged_query = $last_user_msg . "\n---\n" . $query;
             error_log('[lisun online chat] Rapid message merged: ' . mb_substr($last_user_msg, 0, 40) . ' + ' . mb_substr($query, 0, 40));
         }

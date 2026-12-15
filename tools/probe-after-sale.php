@@ -52,7 +52,7 @@ $state = $S::get_state($sid);
 check('状态已落库', is_array($state) && !empty($state['verified']) && $state['pi_number'] === $PI);
 
 echo "\n[5] 验证后放行到引擎（返回 null + 挂 piData）\n";
-$r3 = $S::handle($sid, 'How do I set the impact energy on the spring impact hammer?', $profile, 'after_sale');
+$r3 = $S::handle($sid, 'IK06: How do I set the impact energy on the spring impact hammer?', $profile, 'after_sale');
 check('不再拦截', $r3 === null);
 check('profile.piData 挂上', !empty($profile['piData']['verified']));
 
