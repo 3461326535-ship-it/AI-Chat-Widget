@@ -378,6 +378,22 @@ class LISUN_Online_Chat_API {
             $consult_type = $profile['consultationType'];
         }
 
+        // ── After-sales gate: PI must be verified against ERP before any
+        // troubleshooting. This runs before the LLM; when it returns a response
+        // the engine is never called (no RAG, no manual, no warranty guess).
+        if ($consult_type === 'after_sale' && class_exists('LISUN_Online_Chat_After_Sale')) {
+            $as_reply = LISUN_Online_Chat_After_Sale::handle($sid, $query, $profile, $consult_type, $history);
+            if (is_array($as_reply)) {
+                LISUN_Online_Chat_Session::add_message($sid, 'assistant', $as_reply['response'], $as_reply['sources'] ?? []);
+                LISUN_Online_Chat_Session::touch_session($sid);
+                return new WP_REST_Response([
+                    'response' => $as_reply['response'],
+                    'source'   => $as_reply['source'] ?? 'after_sale',
+                    'sources'  => $as_reply['sources'] ?? [],
+                ], 200);
+            }
+        }
+
         // Log attachments
         if (!empty($documents)) {
             $doc_names = array_map(function($d) { return $d['filename'] ?? 'unknown'; }, $documents);

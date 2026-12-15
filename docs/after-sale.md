@@ -1,0 +1,66 @@
+# 售后闭环（PI → ERP → 订单产品 → 说明书）
+
+## 流程
+
+1. 客户选择售后（`consultType = after_sale`）。
+2. **服务端硬门槛**：`LISUN_Online_Chat_After_Sale::handle()` 在 `handle_chat()` 调用 LLM 之前执行。
+   没有已验证的 PI 时只会回复「请提供 Warranty Card 上的 PI」，不调用引擎、不检索、不给排障/保修判断。
+3. 消息里识别到 PI（如 `PILS20260654`）→ `LISUN_Online_Chat_ERP::lookup_pi()`：
+   - `saleOrder_getOrderIdByOrderCode` → 订单 ID（未找到时 ERP 返回空 body，按未找到处理）
+   - `saleOrder_selectById` → 状态、合同日期、发货信息
+   - `saleOrderItems_selectByOrderId` → 商品明细（只取 code / name_en / quantity / shipment_quantity / unit；
+     价格、成本、利润等一律丢弃，不入库、不传给模型）
+4. 验证成功：把订单产品列出来，问客户是哪一个；状态存 `wp_lisun_pi_checks`（按 session 一行）。
+5. 后续每轮：`After_Sale::handle()` 返回 null，并给 `$profile['piData']` 挂上验证状态。
+   `generate_response()` 里售后 + 已验证时：
+   - 跳过售前 RAG（目录、案例、标准）；
+   - 用 `LISUN_Online_Chat_Manual_Index::search()` 只从**该订单产品对应说明书**里取片段；
+   - 追加 `prompt_block()`（已验证 PI / 产品 / 保修 / 只能按说明书回答的规则）。
+
+## 说明书索引
+
+表 `wp_lisun_manual_chunks`：按 `manual` 文章的 h1–h4 标题切 section，再按 1400 字符切块。
+
+- 数据源仍是 LISUN Manual 插件的 `manual` post_type，不复制/不改写说明书。
+- 型号 → 说明书：用 `post_tag` / `manual_model` 里的型号名匹配 ERP 商品 code。
+- 建索引：`php tools/index-manual-chunks.php`（demo1: 237 篇 → 7304 块，12 秒）。
+- `save_post_manual` 钩子会重建这一篇的索引。
+- 检索：`MATCH(section, content) AGAINST (... IN BOOLEAN MODE)`，无结果时 LIKE 兜底；
+  无命中给模型返回 h2/h3 章节大纲，让它追问而不是猜。
+
+## 24 个月保修
+
+`LISUN_Online_Chat_ERP::warranty_for()`：
+
+- 有发货日期：以发货日期起算 24 个月（`basis = ship_date`）。
+- 订单未发货（`shipped = false`）：`state = not_started`，保修期尚未开始。
+- 已标记发货但没记发货日期：暂以合同日期估算（`basis = contract_date_estimate`），回复中注明是估算。
+- 已过期：`state = expired`，给出截止日期。
+
+## 设置
+
+后台「对话」标签页新增 ERP 售后验证卡片：ERP 地址 / 账号 / 密码。
+
+选项：`lisun_online_erp_url`、`lisun_online_erp_user`、`lisun_online_erp_pass`。
+
+## 关键文件
+
+| 文件 | 作用 |
+|---|---|
+| `includes/class-erp.php` | ERP HTTP 登录（JSESSIONID）+ PI 查询 + 订单产品 + 保修计算 |
+| `includes/class-manual-index.php` | 说明书分块索引、型号→说明书映射、检索 |
+| `includes/class-after-sale.php` | 售后闸门、验证状态、确认文案、说明书上下文、prompt block |
+
+## 测试
+
+- `tests/reg_after_sale.php`（纯逻辑）：PI 提取、ERP 响应解析、白名单字段、24 月保修、
+  section 切分、chunk、查询词、focus codes。
+- `tools/probe-after-sale.php`（demo1）：闸门、真实 ERP 查询、无效 PI、验证状态、检索。
+- `tools/probe-after-sale-chat.php`：真实 `WP_REST_Request` → `handle_chat()` 全链路（LLM）。
+- `tools/probe-after-sale-prompt.php`：用 `pre_http_request` 拦截 LLM 调用，检查 system prompt。
+
+## 已知限制
+
+- ERP 状态名是中文（如「采购中」），目前不发给客户，仅用于内部判断。
+- 发货日期字段目前样例订单为空；保修从发货日期起算的逻辑已实现，待有发货数据的订单验证。
+- 说明书图片（img）只保留 alt 文本，暂不展示原图。

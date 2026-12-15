@@ -110,6 +110,12 @@ require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-document-parser.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-lead-form.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-stage-analyzer.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-rag-debug.php';
+require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-erp.php';
+require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-manual-index.php';
+require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-after-sale.php';
+
+// Manual plugin saves → refresh that manual's chunk index.
+add_action('save_post_manual', ['LISUN_Online_Chat_Manual_Index', 'on_save_manual'], 20, 2);
 
 /* ── Activation ── */
 register_activation_hook(__FILE__, 'lisun_online_chat_activate');
@@ -465,6 +471,15 @@ function lisun_online_chat_cron_schedules($schedules) {
 /* ── Ensure DB tables + columns exist (handles upgrades that don't re-trigger activation hook) ── */
 add_action('admin_init', 'lisun_online_chat_ensure_tables');
 add_action('admin_init', 'lisun_online_chat_ensure_columns');
+add_action('admin_init', 'lisun_online_chat_ensure_after_sale_schema');
+
+function lisun_online_chat_ensure_after_sale_schema() {
+    if (get_transient('lisun_online_after_sale_schema_ok')) return;
+    if (class_exists('LISUN_Online_Chat_After_Sale')) {
+        LISUN_Online_Chat_After_Sale::ensure_schema();
+        set_transient('lisun_online_after_sale_schema_ok', 1, DAY_IN_SECONDS);
+    }
+}
 
 function lisun_online_chat_ensure_columns() {
     // Only run once per hour — these are one-off migrations, not per-request checks

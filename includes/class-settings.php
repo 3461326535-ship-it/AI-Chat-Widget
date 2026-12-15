@@ -102,6 +102,14 @@ class LISUN_Online_Chat_Settings {
             'description' => '表单提交后 AI 第一句话。占位符: {name} 客户名、{agent_name} 客服姓名、{agent_title} 客服职位'
         ]);
 
+        // ERP 售后验证（内网 HTTP 接口）
+        add_settings_section('lisun_online_erp', 'ERP 售后验证', function() {
+            echo '<p class="description">售后对话会通过内网 ERP 的只读接口验证客户的 PI 号码，读取该订单的产品，再检索对应型号的说明书。密码仅保存在本站数据库，不会发给大模型。</p>';
+        }, 'lisun-online-chat');
+        self::add_field('lisun_online_erp_url', 'ERP 地址', 'erp', 'text', ['description' => '例如 http://lisungroup.3322.org:6060']);
+        self::add_field('lisun_online_erp_user', 'ERP 账号', 'erp', 'text');
+        self::add_field('lisun_online_erp_pass', 'ERP 密码', 'erp', 'password');
+
         // SMTP 服务器
         add_settings_section('lisun_online_smtp', 'SMTP 服务器 (可选)', function() {
             echo '<p class="description">配置外部 SMTP 服务器来发送线索通知邮件。留空则使用 WordPress 默认邮件服务。</p>';
@@ -658,6 +666,10 @@ class LISUN_Online_Chat_Settings {
         <div class="card">
             <h3 class="card-title" style="margin-bottom:12px">聊天行为</h3>
             <?php self::render_section_fields('lisun_online_behavior'); ?>
+        </div>
+        <div class="card">
+            <h3 class="card-title" style="margin-bottom:12px">ERP 售后验证</h3>
+            <?php self::render_section_fields('lisun_online_erp'); ?>
         </div>
         <?php
     }

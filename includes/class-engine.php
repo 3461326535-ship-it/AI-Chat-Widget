@@ -355,6 +355,13 @@ class LISUN_Online_Chat_Engine {
         // so treat it as "no query text" and let the image itself carry the turn.
         $is_image_placeholder = self::is_image_placeholder_query($query);
         $use_rag = !$is_profile && !$is_trivial && !$is_image_placeholder;
+
+        // After-sales with a verified PI: answers must come from the purchased
+        // product's manual, not from the presale catalogue / cases corpus.
+        $as_verified = ($consult_type === 'after_sale' && class_exists('LISUN_Online_Chat_After_Sale')
+            && LISUN_Online_Chat_After_Sale::is_verified($profile));
+        if ($as_verified) $use_rag = false;
+
         $sources = []; $context = '';
 
         // RAG: search knowledge base + products (skip for trivial/profile queries)
@@ -389,6 +396,18 @@ class LISUN_Online_Chat_Engine {
                     }
                     $context = "<context>\n" . implode("\n", $ctx_parts) . "\n</context>\n\n";
                 }
+            }
+        }
+
+        // After-sales manual excerpts — only from manuals of products on the
+        // verified order (see LISUN_Online_Chat_After_Sale::manual_context).
+        if ($as_verified) {
+            $as_manual = LISUN_Online_Chat_After_Sale::manual_context($profile, $query);
+            if (!empty($as_manual['context'])) {
+                $context = $as_manual['context'] . $context;
+            }
+            if (!empty($as_manual['sources'])) {
+                $sources = $as_manual['sources'];
             }
         }
 
@@ -516,6 +535,9 @@ class LISUN_Online_Chat_Engine {
 
         // Build system prompt (includes product context + profile context)
         $system_prompt = self::build_system_prompt($context, $profile_context, $is_profile, $consult_type);
+        if ($as_verified) {
+            $system_prompt .= "\n\n" . LISUN_Online_Chat_After_Sale::prompt_block($profile);
+        }
         // Inject stage-aware instruction (three-stage state machine + follow-up quota)
         if ($stage_result && is_array($stage_result) && !empty($stage_result['stage'])) {
             // One controller for question quantity, one source for question content.
