@@ -48,7 +48,8 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
    `pi-location-warranty.png`（和客户自己发的 [Image] 同一渲染）
 
 - `handle_lead()` 对 after_sale 用 greeting_messages() 存一条 assistant message（bubbles=4 条），
-  `/lead` 响应新增 `greeting` + `messages`；前端改用 `nvRes.greeting`（fallback 旧模板）。
+  `/lead` 响应新增 `greeting` + `messages`；前端用 `nvRes.messages` 逐条 push（4 个气泡），
+  没有 messages 时回退到 `nvRes.greeting` / 旧模板。
 - 图片已上传 demo1：`wp-content/uploads/lisun-chat/pi-location-{invoice,warranty}.png`。
 - JS 版本 `.21` → `.22`。
 - 无 `/lead` 的裸 `/chat` 首条仍走旧的 `intro_greeting_text()` 模板（兜底）。
