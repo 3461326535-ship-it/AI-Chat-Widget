@@ -144,6 +144,19 @@ $one = $AS::verified_text(['pi_number' => 'PILS1', 'order' => ['code' => 'PILS1'
 check('single item asks what it is doing', strpos($one, "What's going on with it?") !== false);
 check('single item says covered until', stripos($one, 'covered by the 24-month warranty until 2028-12-01') !== false);
 
+echo "\n[11] one API response → several bubbles (messages[])\n";
+$msgs = $AS::verified_messages($state);
+check('3 bubbles for verified reply', count($msgs) === 3, (string) count($msgs));
+check('first is status type', ($msgs[0]['type'] ?? '') === 'status');
+check('status says one moment', stripos($msgs[0]['content'] ?? '', 'moment') !== false);
+check('second is the order info', ($msgs[1]['type'] ?? '') === 'text' && strpos($msgs[1]['content'] ?? '', 'Glow-wire') !== false);
+check('third asks which one', stripos($msgs[2]['content'] ?? '', 'Which one') !== false);
+check('stored response skips the status bubble', strpos($AS::verified_text($state), 'One moment') === false);
+$t3 = $AS::text_to_messages("First paragraph is long enough to stand as its own chat bubble here.\n\nSecond paragraph is also long enough to be a separate bubble in the chat.\n\nThird paragraph is also long enough to be a separate chat bubble too.");
+check('text split on blank lines', count($t3) === 3 && ($t3[0]['type'] ?? '') === 'text', (string) count($t3));
+check('short leading piece glued to next', count($AS::text_to_messages("Hi\n\nThis is a longer paragraph with plenty of words so that it reads as a real sentence.")) === 1);
+check('single paragraph → one bubble', count($AS::text_to_messages('Just one line.')) === 1);
+
 echo "\n" . str_repeat('-', 60) . "\n";
 echo $fail === 0 ? "✅ 通过\n" : "❌ 失败 {$fail} 项\n";
 exit($fail === 0 ? 0 : 1);

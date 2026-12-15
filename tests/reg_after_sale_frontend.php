@@ -20,9 +20,15 @@ check('no `after_sale\"&&!Oe` gate condition', strpos($js, 'after_sale"&&!Oe') =
 check('canned "To proceed with after-sales support" branch is dead', strpos($js, 'L==="after_sale"&&!Oe') === false);
 check('script is still there (length)', strlen($js) > 100000, strlen($js) . ' bytes');
 
-echo "\n[2] cache-busting version for the chat script\n";
+echo "\n[2] API messages[] consumed, typed rendering\n";
+check('frontend reads ie.messages', strpos($js, 'Array.isArray(ie.messages)') !== false);
+check('falls back to xm(response)', strpos($js, 'Array.isArray(ie.messages)&&ie.messages.length?ie.messages:xm(ie.response)') !== false);
+check('bubbles carry a mtype', strpos($js, 'mtype:') !== false);
+check('status type has its own styling branch', strpos($js, 'c.mtype==="status"') !== false);
+
+echo "\n[3] cache-busting version for the chat script\n";
 $embed = file_get_contents($root . '/includes/class-embed.php');
-check('chat script version has .19 suffix', preg_match("/wp_enqueue_script\('lisun-online-chat'[^;]+\\\$js_ver\s*\.\s*'\.19'/", $embed) === 1);
+check('chat script version has .20 suffix', preg_match("/wp_enqueue_script\('lisun-online-chat'[^;]+\\\$js_ver\s*\.\s*'\.20'/", $embed) === 1);
 
 if (trim((string) shell_exec('node -v 2>NUL')) !== '') {
     echo "\n[3] node syntax check\n";

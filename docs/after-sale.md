@@ -54,6 +54,30 @@
 服务端硬门槛决定是问 PI 还是进入回答。验证的有效期在服务端（`wp_lisun_pi_checks`，24 小时），
 浏览器刷新不影响。为让 Cloudflare 取到新 JS，`class-embed.php` 把聊天脚本版本号加了 `.19`。
 
+## 一次响应 → 多个聊天气泡（messages[]，2026-12-15）
+
+`POST /wp-json/lisun/v1/chat` 的售后响应新增 `messages[]`，同一次请求、同一次模型调用：
+
+```json
+{
+  "response": "…(完整文本，用于落库/兼容旧前端)…",
+  "messages": [
+    {"type": "status", "content": "One moment — let me pull up your order."},
+    {"type": "text",   "content": "Thanks — I found your order for PI …"},
+    {"type": "text",   "content": "Which one are you having trouble with?"}
+  ],
+  "source": "after_sale",
+  "sources": []
+}
+```
+
+- 前端优先用 `messages[]`，按 `type` 逐条渲染（`status` 是灰色小字，`text` 普通气泡），条与条之间有延迟；
+  没有 `messages` 时回退到原来的 `xm(response)` 切分（售前不受影响）。
+- `verified_messages()`：状态提示 → 订单信息 → 追问设备。
+- 其它售后文案用空行分段（`text_to_messages()` 拆成多条）。
+- 模型回答（有 PI 之后）的 `response` 也按空行切成多条 `text`。
+- 落库的 `response` 仍是拼好的完整文本；`messages` 只用于显示。
+
 ## 设置
 
 后台「对话策略」标签页 →「ERP 售后验证」卡片：ERP 地址 / 账号 / 密码。

@@ -390,6 +390,8 @@ class LISUN_Online_Chat_API {
                     'response' => $as_reply['response'],
                     'source'   => $as_reply['source'] ?? 'after_sale',
                     'sources'  => $as_reply['sources'] ?? [],
+                    // One API response = several chat bubbles, rendered in order.
+                    'messages' => $as_reply['messages'] ?? LISUN_Online_Chat_After_Sale::text_to_messages($as_reply['response']),
                 ], 200);
             }
         }
@@ -491,11 +493,18 @@ class LISUN_Online_Chat_API {
         // Touch session
         LISUN_Online_Chat_Session::touch_session($sid);
 
-        return new WP_REST_Response([
+        $resp = [
             'response' => $result['response'],
             'source'   => $result['source'],
             'sources'  => $result['sources'],
-        ], 200);
+        ];
+        // After-sales: send the reply as several short bubbles in one response.
+        if ($consult_type === 'after_sale' && class_exists('LISUN_Online_Chat_After_Sale')) {
+            $resp['messages'] = !empty($result['messages']) && is_array($result['messages'])
+                ? $result['messages']
+                : LISUN_Online_Chat_After_Sale::text_to_messages($result['response']);
+        }
+        return new WP_REST_Response($resp, 200);
     }
 
     /* ── POST /lead ── */

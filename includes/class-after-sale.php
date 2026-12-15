@@ -152,7 +152,7 @@ class LISUN_Online_Chat_After_Sale {
             $state = self::save_verified($sid, $res);
             if (!$state) return self::reply(self::unavailable_text());
             $profile['piData'] = $state;
-            return self::reply(self::verified_text($state), self::order_sources($state));
+            return self::reply(self::verified_text($state), self::order_sources($state), self::verified_messages($state));
         }
 
         if (!$verified) {
@@ -187,23 +187,23 @@ class LISUN_Online_Chat_After_Sale {
         return null;
     }
 
-    private static function reply($text, $sources = []) {
-        return ['response' => $text, 'source' => 'after_sale', 'sources' => $sources];
+    private static function reply($text, $sources = [], $messages = null) {
+        if ($messages === null) $messages = self::text_to_messages($text);
+        return ['response' => $text, 'source' => 'after_sale', 'sources' => $sources, 'messages' => $messages];
     }
 
     /* ── messages ───────────────────────────────────────────── */
 
     public static function ask_pi_text() {
-        return "Could you send me the PI number from your Warranty Card? I'll pull up your order and see what's on it.";
+        return "Could you send me the PI number from your Warranty Card?\n\nIt starts with PILS — I'll use it to pull up your order.";
     }
 
     public static function not_found_text($pi) {
-        return "I couldn't find an order with that PI number ({$pi}). Could you check it again on your Warranty Card? "
-             . 'It usually starts with PILS.';
+        return "I couldn't find an order with that PI number ({$pi}).\n\nCould you check it again on your Warranty Card? It usually starts with PILS.";
     }
 
     public static function unavailable_text() {
-        return "Sorry, I can't reach our order system right now. Please try again in a few minutes — "
+        return "Sorry, I can't reach our order system right now.\n\nPlease try again in a few minutes — "
              . 'if it still doesn\'t work, email our service team at Sales@Lisungroup.com.';
     }
 
@@ -216,17 +216,22 @@ class LISUN_Online_Chat_After_Sale {
     }
 
     /**
-     * Confirmation after the PI was verified. Written as a person would talk:
-     * a short natural sentence instead of a numbered table dump.
+     * Confirmation after the PI was verified — one API response, several chat
+     * bubbles (like a real person: "one moment…" → the order info → "which one?").
+     *
+     * @return array<int,array{type:string,content:string}>
      */
-    public static function verified_text(array $state) {
+    public static function verified_messages(array $state) {
         $order = $state['order'] ?? [];
         $items = $order['items'] ?? [];
         $pi    = $state['pi_number'] ?? ($order['code'] ?? '');
         $n     = count($items);
 
+        $messages = [['type' => 'status', 'content' => 'One moment — let me pull up your order.']];
+
         if (!$n) {
-            return "I found the order, but there are no products listed on it. Could you double-check the PI number on your Warranty Card?";
+            $messages[] = ['type' => 'text', 'content' => "I found the order, but there are no products listed on it. Could you double-check the PI number on your Warranty Card?"];
+            return $messages;
         }
 
         $fmt = function ($it) { return $it['name'] . ' (' . $it['code'] . ')'; };
@@ -244,10 +249,51 @@ class LISUN_Online_Chat_After_Sale {
         }
 
         $reply .= ' ' . self::warranty_text($state['warranty'] ?? []);
-        $reply .= $n === 1
-            ? " What's going on with it?"
-            : ' Which one are you having trouble with?';
-        return $reply;
+
+        $messages[] = ['type' => 'text', 'content' => $reply];
+        $messages[] = ['type' => 'text', 'content' => $n === 1
+            ? "What's going on with it?"
+            : 'Which one are you having trouble with?'];
+        return $messages;
+    }
+
+    /** Plain-text form (stored as the assistant message / used for model history). */
+    public static function verified_text(array $state) {
+        $texts = [];
+        foreach (self::verified_messages($state) as $m) {
+            if (($m['type'] ?? 'text') !== 'status') $texts[] = $m['content'];
+        }
+        return implode("\n\n", $texts);
+    }
+
+    /**
+     * Split plain text into chat bubbles on blank lines.
+     * Very short parts (<60 chars) are glued to the following one so we don't
+     * emit stray one-liners.
+     *
+     * @return array<int,array{type:string,content:string}>
+     */
+    public static function text_to_messages($text) {
+        $text = trim((string) $text);
+        if ($text === '') return [];
+        $parts = preg_split('/\n[ \t]*\n+/', $text);
+        $parts = array_values(array_filter(array_map('trim', (array) $parts), 'strlen'));
+        if (count($parts) <= 1) return [['type' => 'text', 'content' => $text]];
+
+        $out = [];
+        $i = 0;
+        $count = count($parts);
+        while ($i < $count) {
+            $p = $parts[$i];
+            if (mb_strlen($p) < 60 && $i + 1 < $count) {
+                $out[] = $p . "\n" . $parts[$i + 1];
+                $i += 2;
+            } else {
+                $out[] = $p;
+                $i++;
+            }
+        }
+        return array_map(function ($p) { return ['type' => 'text', 'content' => $p]; }, $out);
     }
 
     public static function warranty_text(array $w) {

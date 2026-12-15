@@ -38,6 +38,12 @@ try {
     $r2 = chat('PILS20260654');
     echo '   → ' . mb_substr(str_replace("\n", ' | ', $r2['response'] ?? ''), 0, 500) . "\n";
     check('已验证并列出产品', stripos($r2['response'] ?? '', 'found your order') !== false && strpos($r2['response'] ?? '', 'ZRS-3H') !== false);
+    $m2 = $r2['messages'] ?? [];
+    check('一条响应带 3 个气泡 messages[]', count($m2) === 3, (string) count($m2));
+    check('气泡 1 是 status', ($m2[0]['type'] ?? '') === 'status');
+    check('气泡 2 是订单信息 text', ($m2[1]['type'] ?? '') === 'text' && strpos($m2[1]['content'] ?? '', 'Glow-wire') !== false);
+    check('气泡 3 追问设备', strpos($m2[2]['content'] ?? '', 'Which one') !== false);
+    echo '   bubbles: ' . implode(' | ', array_map(fn($m) => '[' . $m['type'] . '] ' . mb_substr($m['content'], 0, 70), $m2)) . "\n";
 
     echo "\n[3] 验证后问故障（走 LLM + 说明书）\n";
     $t0 = microtime(true);
