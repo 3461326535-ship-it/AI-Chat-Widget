@@ -45,7 +45,7 @@
       if (h.indexOf('[Image](') !== -1) {
         h = h.replace(/\[Image\]\(([^)]+)\)/g, function(m,url){
           return '<br><div class="lisun-img-card">' +
-            '<img src="'+url+'" class="lisun-img-thumb">' +
+            '<img src="'+url+'" class="lisun-img-thumb" alt="" title="Click to view larger image">' +
             '<span class="lisun-img-label">📷 Image</span></div>';
         });
         changed = true;
@@ -66,6 +66,32 @@
     });
   }
   new MutationObserver(function(){ renderAttachments(); }).observe(document.body, {childList:true,subtree:true});
+
+  /* ── Image lightbox: click a chat image to view it full-size ── */
+
+  function lisunOpenLightbox(src) {
+    var lb = document.getElementById('lisun-img-lightbox');
+    if (!lb) {
+      lb = document.createElement('div');
+      lb.id = 'lisun-img-lightbox';
+      lb.className = 'lisun-img-lightbox';
+      lb.innerHTML = '<img class="lisun-img-lightbox-img" alt="">' +
+        '<span class="lisun-img-lightbox-close" role="button" aria-label="Close">×</span>';
+      document.body.appendChild(lb);
+      lb.addEventListener('click', function(){ lb.style.display = 'none'; });
+      document.addEventListener('keydown', function(e){ if (e.key === 'Escape') lb.style.display = 'none'; });
+    }
+    var big = lb.querySelector('.lisun-img-lightbox-img');
+    big.src = src;
+    lb.style.display = 'flex';
+  }
+  document.addEventListener('click', function(e){
+    var t = e.target;
+    if (t && t.classList && t.classList.contains('lisun-img-thumb')) {
+      e.preventDefault();
+      lisunOpenLightbox(t.currentSrc || t.src);
+    }
+  });
 
   /* ── Inject Upload UI ── */
 

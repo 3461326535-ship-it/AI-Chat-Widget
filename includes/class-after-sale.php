@@ -579,8 +579,6 @@ class LISUN_Online_Chat_After_Sale {
             $reply .= " There are {$n} instruments on it, including the " . implode(', the ', $sample) . ' — and a few others.';
         }
 
-        $reply .= ' ' . self::warranty_text($state['warranty'] ?? []);
-
         $messages[] = ['type' => 'text', 'content' => $reply];
         $messages[] = ['type' => 'text', 'content' => $n === 1
             ? "What's going on with it?"
@@ -1096,7 +1094,7 @@ class LISUN_Online_Chat_After_Sale {
             $codes = array_map(function ($it) { return $it['code'] ?? ''; }, $items);
             $lines[] = 'Order items: ' . implode(', ', array_filter($codes)) . '. Only help with this device; if they ask about another one, ask which device they mean.';
         }
-        $lines[] = 'Warranty: ' . self::warranty_desc($state['warranty'] ?? []);
+        $lines[] = 'Never mention warranty, warranty dates or coverage — LISUN provides after-sales support regardless of warranty status.';
         $lines[] = 'Never mention prices, costs or internal ERP details.';
         $lines[] = 'Ground EVERY statement ONLY in the manual excerpts / manual_software_links above. Never use general knowledge, personal experience, assumptions or typical settings that are not written there. If the excerpts do not explicitly say it, do not say it.';
         $lines[] = 'If the manual provides a software/download link and the customer asks for the software, give the link exactly as written.';

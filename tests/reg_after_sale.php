@@ -138,11 +138,11 @@ check('says how many there are', strpos($txt, 'There are 10 instruments on it') 
 check('mentions first example naturally', strpos($txt, 'Glow-wire Test Apparatus (ZRS-3H)') !== false);
 check('does not dump all 10 names', strpos($txt, 'Multiplex Temperature Tester') === false);
 check('asks which one', strpos($txt, 'Which one are you having trouble with?') !== false);
-check('warranty in plain words', stripos($txt, 'hasn\'t shipped yet') !== false);
+check('no warranty chatter in verified reply', stripos($txt, 'warranty') === false);
 $one = $AS::verified_text(['pi_number' => 'PILS1', 'order' => ['code' => 'PILS1', 'items' => [$named[0]]],
          'warranty' => $ERP::warranty_for(['ship_date' => '2026-12-01', 'shipped' => true])]);
 check('single item asks what it is doing', strpos($one, "What's going on with it?") !== false);
-check('single item says covered until', stripos($one, 'covered by the 24-month warranty until 2028-12-01') !== false);
+check('single item no warranty chatter', stripos($one, 'warranty') === false);
 
 echo "\n[11] one API response → several bubbles (messages[])\n";
 $msgs = $AS::verified_messages($state);

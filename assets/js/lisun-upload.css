@@ -107,3 +107,8 @@
   border-top: 1px solid #f3f4f6;
   color: #6b7280 !important;
 }
+
+.lisun-img-thumb { cursor: zoom-in; }
+.lisun-img-lightbox { position: fixed; inset: 0; z-index: 2147483000; display: flex; align-items: center; justify-content: center; background: rgba(17,24,39,.82); padding: 24px; cursor: zoom-out; }
+.lisun-img-lightbox-img { max-width: 94vw; max-height: 92vh; width: auto; height: auto; object-fit: contain; border-radius: 8px; background: #fff; box-shadow: 0 12px 40px rgba(0,0,0,.45); }
+.lisun-img-lightbox-close { position: absolute; top: 12px; right: 18px; width: 34px; height: 34px; line-height: 30px; text-align: center; font-size: 26px; color: #fff; cursor: pointer; user-select: none; }

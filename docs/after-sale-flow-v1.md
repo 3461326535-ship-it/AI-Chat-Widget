@@ -85,6 +85,15 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
    - 新探针 `tools/probe-lms-software.php`；`tests/reg_after_sale_flow.php` 加 need_confirm=false 用例；
      `reg_after_sale_frontend` 加 consultType 断言。
 
+## 2026-12-15 晚（第二轮小改）
+
+- **图片点击看大图**：`lisun-upload.js` 加 lightbox（点 `.lisun-img-thumb` → `#lisun-img-lightbox`
+  全屏遮罩显示大图；点任意处 / Esc 关闭）；`lisun-upload.css` 加样式；upload 资源版本 `.11`→`.12`。
+- **不再提保修日期**：`verified_messages()` 删掉 `warranty_text()` 段；`prompt_block()` 删掉
+  `Warranty: ...` 行，改成 “Never mention warranty, warranty dates or coverage — LISUN provides
+  after-sales support regardless of warranty status.”（warranty 数据仍存在 state 里，只不展示）。
+  售后 AI 不处理 C 类，所以不需要给客户说在保/过保。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。

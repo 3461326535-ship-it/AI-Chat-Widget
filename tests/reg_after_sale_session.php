@@ -42,8 +42,8 @@ $valid = ['ok'=>true, 'found'=>true, 'order'=>[
 ]];
 $lookup = $valid;
 $reply = turn('PILS111111');
-verify_step(stripos($reply['response'], 'estimated') !== false, 'estimated end date in customer reply');
-verify_step(stripos($as::prompt_block($profile), 'estimated') !== false, 'estimated end date in prompt');
+verify_step(stripos($reply['response'], 'warranty') === false, 'no warranty date in customer reply');
+verify_step(stripos($as::prompt_block($profile), '24-month') === false && stripos($as::prompt_block($profile), 'Never mention warranty') !== false, 'prompt drops warranty dates and forbids warranty talk');
 verify_step(is_array(turn('Help')), 'ask which device');
 $sel = turn('2');
 verify_step(is_array($sel) && stripos($sel['response'], "What's it doing") !== false, 'choose second item → short ack + ask symptom');

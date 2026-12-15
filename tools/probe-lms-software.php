@@ -20,6 +20,7 @@ function chatlms($msg) {
 try {
     $r = chatlms('PILS20260067');
     check('PI verified', strpos($r['response'] ?? '', 'found your order') !== false);
+    check('no warranty date / warranty talk in verified reply', stripos($r['response'] ?? '', 'warranty') === false);
     $st = LISUN_Online_Chat_After_Sale::get_state($sid);
     check('single-item order auto-selected (describe)', ($st['flow']['stage'] ?? '') === 'describe' && ($st['selected_product_code'] ?? '') === 'LMS-6000', json_encode([$st['flow']['stage'] ?? null, $st['selected_product_code'] ?? null]));
 

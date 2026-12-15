@@ -31,8 +31,8 @@ class LISUN_Online_Chat_Embed {
         // .20: chat replies consume messages[] from the API (several bubbles, typed);
         // bump also busts the Cloudflare cache for the script.
         wp_enqueue_script('lisun-online-chat', $asset_base . 'lisun-chat.js', [], $js_ver . '.23', true);
-        wp_enqueue_script('lisun-online-upload', $asset_base . 'lisun-upload.js', [], LISUN_ONLINE_CHAT_VERSION . '.11', true);
-        wp_enqueue_style('lisun-online-upload', $asset_base . 'lisun-upload.css', [], LISUN_ONLINE_CHAT_VERSION . '.11');
+        wp_enqueue_script('lisun-online-upload', $asset_base . 'lisun-upload.js', [], LISUN_ONLINE_CHAT_VERSION . '.12', true);
+        wp_enqueue_style('lisun-online-upload', $asset_base . 'lisun-upload.css', [], LISUN_ONLINE_CHAT_VERSION . '.12');
 
         $default_logo = '/wp-content/plugins/' . $plugin_slug . '/assets/logo.png';
 
