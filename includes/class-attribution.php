@@ -139,8 +139,10 @@ class LISUN_Lead_Attribution {
         $page = self::visit(self::cookie('lisun_landing')['page'] ?? null);
         $last = end($visits);
         if (!$page || ($last && $last['url'] === $page['url'])) $page = $last ?: [];
+        // 线索 ID 是 profiles.lead_id 一列（见 class-session.php save_profile）。
+        // 归因快照不再自己生成第二个 lead UUID；旧快照里的 lead 由迁移抄到 lead_id。
         $snapshot = [
-            'lead' => wp_generate_uuid4(), 'via' => $via, 'time' => time(),
+            'via' => $via, 'time' => time(),
             'page' => $page, 'touches' => $touches,
         ];
         $entry_id = absint($entry_id);

@@ -507,6 +507,26 @@ function lisun_online_chat_ensure_columns() {
         if (!in_array('consultation_type', $cols2)) {
             $wpdb->query("ALTER TABLE {$table2} ADD COLUMN consultation_type VARCHAR(20) DEFAULT NULL AFTER email_msg_count");
         }
+        // 线索 ID：正式列（不是会话 ID）。之前只有 lead_attribution JSON 里的
+        // 'lead'，既不能搜，未同意归因时也不会生成。老数据从 JSON 回填，原来的
+        // lead 值保持不变；没有的快照则补一个 uuid，保证每个线索都有。
+        if (!in_array('lead_id', $cols2)) {
+            $wpdb->query("ALTER TABLE {$table2} ADD COLUMN lead_id VARCHAR(36) DEFAULT NULL AFTER session_id");
+        }
+        $lead_cols = $wpdb->get_col("SHOW COLUMNS FROM {$table2} LIKE 'lead_id'");
+        if ($lead_cols) {
+            $need_ids = $wpdb->get_results("SELECT session_id, lead_attribution FROM {$table2} WHERE lead_id IS NULL OR lead_id = ''");
+            foreach ((array) $need_ids as $nr) {
+                $attr = json_decode((string) $nr->lead_attribution, true);
+                $lid = (!empty($attr['lead']) && is_string($attr['lead'])) ? $attr['lead'] : wp_generate_uuid4();
+                $wpdb->update($table2, ['lead_id' => $lid], ['session_id' => $nr->session_id], ['%s'], ['%s']);
+            }
+            $lead_idx = $wpdb->get_results("SHOW INDEX FROM {$table2} WHERE Column_name = 'lead_id'");
+            if (empty($lead_idx)) {
+                $wpdb->query("ALTER TABLE {$table2} ADD UNIQUE KEY uniq_lead_id (lead_id)");
+            }
+            $cols2[] = 'lead_id';
+        }
         // Visitor tracking columns
         if (!in_array('landing_url', $cols2)) {
             $wpdb->query("ALTER TABLE {$table2} ADD COLUMN landing_url VARCHAR(1024) DEFAULT NULL AFTER consultation_type");

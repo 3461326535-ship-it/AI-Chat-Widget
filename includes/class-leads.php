@@ -274,7 +274,7 @@ class LISUN_Online_Chat_Leads {
                     <div class="search-row">
                         <div class="search-input-wrap">
                             <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
-                            <input type="search" name="s" value="<?php echo esc_attr($search_query); ?>" aria-label="搜索客户" placeholder="搜索姓名、公司、邮箱、电话...">
+                            <input type="search" name="s" value="<?php echo esc_attr($search_query); ?>" aria-label="搜索客户" placeholder="搜索姓名、公司、邮箱、电话、线索 ID...">
                         </div>
 
                         <select name="consult_type" aria-label="对话类型">

@@ -209,6 +209,18 @@ class LISUN_Online_Chat_Session {
     }
 
     /**
+     * A lead's own UUID (independent of the session id). Using a local fallback
+     * keeps save_profile() usable in the standalone unit tests (no WP loaded).
+     */
+    private static function new_lead_id() {
+        if (function_exists('wp_generate_uuid4')) return wp_generate_uuid4();
+        $b = random_bytes(16);
+        $b[6] = chr((ord($b[6]) & 0x0f) | 0x40);
+        $b[8] = chr((ord($b[8]) & 0x3f) | 0x80);
+        return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($b), 4));
+    }
+
+    /**
      * Save/update profile for a session.
      *
      * @param string $session_id
@@ -305,6 +317,15 @@ class LISUN_Online_Chat_Session {
             "SELECT COUNT(*) FROM {$wpdb->prefix}lisun_profiles WHERE session_id = %s",
             $session_id
         ));
+
+        // 线索 ID 是独立于 session_id 的正式字段，第一次建 profile 时生成；
+        // 部分调用方传的是不含 leadId 的旧数组，不能因此把已有的值清掉。
+        $lead_id = trim((string) ($profile['leadId'] ?? ''));
+        if ($existing) {
+            if ($lead_id !== '') $data['lead_id'] = $lead_id;
+        } else {
+            $data['lead_id'] = $lead_id !== '' ? $lead_id : self::new_lead_id();
+        }
 
         if ($existing) {
             // Build formats dynamically to match $data
@@ -767,8 +788,9 @@ class LISUN_Online_Chat_Session {
 
         // Search filter
         if (!empty($search)) {
-            $where[]  = '(p.name LIKE %s OR p.company LIKE %s OR p.email LIKE %s OR p.phone LIKE %s)';
+            $where[]  = '(p.name LIKE %s OR p.company LIKE %s OR p.email LIKE %s OR p.phone LIKE %s OR p.lead_id LIKE %s)';
             $like     = '%' . $wpdb->esc_like($search) . '%';
+            $params[] = $like;
             $params[] = $like;
             $params[] = $like;
             $params[] = $like;
@@ -849,6 +871,7 @@ class LISUN_Online_Chat_Session {
         $select = "SELECT
             s.id AS session_id,
             s.created_at AS session_created,
+            p.lead_id,
             p.name,
             p.email,
             p.company,
@@ -938,6 +961,7 @@ class LISUN_Online_Chat_Session {
             'quantity'        => $row['quantity'] ?? '',
             'application'      => $row['application'] ?? '',
             'consultationType' => $row['consultation_type'] ?? '',
+            'leadId'          => $row['lead_id'] ?? '',
             'leadStatus'      => $row['lead_status'] ?? 'new',
             'conversationStage'    => (int) ($row['conversation_stage'] ?? 0),
             'stageQuestionsAsked'  => (int) ($row['stage_questions_asked'] ?? 0),

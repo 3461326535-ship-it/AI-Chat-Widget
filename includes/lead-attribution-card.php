@@ -52,7 +52,8 @@ if (!empty($attr['form_ids']) && !$entries) $groups['表单字段'] = $attr['for
 foreach ($entries as $id => $entry) {
     $groups['WPForms #' . (int)$id] = ['表单 ID' => $entry['form'], '时间' => wp_date('Y-m-d H:i:s', $entry['time'])] + $entry['ids'];
 }
-$groups['技术信息'] = ['线索 ID' => $attr['lead'] ?? '', '会话 ID' => $sid, '留联 URL' => $attr['page']['url'] ?? '',
+$lead_id = (string) ($profile['leadId'] ?? ($attr['lead'] ?? ''));
+$groups['技术信息'] = ['线索 ID' => $lead_id, '会话 ID' => $sid, '留联 URL' => $attr['page']['url'] ?? '',
     'IP' => $profile['ipAddress'] ?? '', 'User Agent' => $profile['userAgent'] ?? ''];
 if (!$attr) {
     $groups['历史采集'] = ['URL' => $profile['landingUrl'] ?? '', 'Referrer' => $profile['referrer'] ?? '',
