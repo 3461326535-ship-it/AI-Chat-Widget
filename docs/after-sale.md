@@ -77,7 +77,9 @@
 }
 ```
 
-- 前端优先用 `messages[]`，按 `type` 逐条渲染（`status` 是灰色小字，`text` 普通气泡），条与条之间有延迟；
+- 前端优先用 `messages[]` 逐条渲染，条与条之间有延迟；`status` 也按**普通气泡**渲染
+  （2026-12-15 用户要求：`One moment — let me pull up your order.` 之后按正常气泡渲染就行，
+  不再用灰色小字斜体）；
   没有 `messages` 时回退到原来的 `xm(response)` 切分（售前不受影响）。
 - `verified_messages()`：状态提示 → 订单信息 → 追问设备。
 - 其它售后文案用空行分段（`text_to_messages()` 拆成多条）。

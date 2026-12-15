@@ -28,7 +28,8 @@ try {
     $m2 = LISUN_Online_Chat_Session::get_messages($sid);
     $gi = 0; foreach ($m2 as $m) if (strpos($m['content'], 'this is Jacky') !== false) $gi++;
     check('no duplicate intro on later messages', $gi === 1, (string) $gi);
-    $rm = new ReflectionMethod('LISUN_Online_Chat_Email', 'format_customer_transcript');
+    $rc = new ReflectionClass('LISUN_Online_Chat_Email');
+    $rm = $rc->getMethod('format_customer_transcript');
     $rm->setAccessible(true);
     $html = $rm->invoke(null, $m2);
     check('intro appears before the PI question in email', strpos($html, 'this is Jacky') !== false && strpos($html, 'this is Jacky') < strpos($html, 'PILS20260654'));

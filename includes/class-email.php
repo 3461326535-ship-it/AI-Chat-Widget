@@ -484,18 +484,7 @@ HTML;
                 $time_html = $bi === 0
                     ? '<div style="font-size:11px;color:#9ca3af;margin-bottom:4px;padding:0 4px;' . ($is_user ? 'text-align:right;' : '') . '">' . $time . '</div>'
                     : '';
-                $is_status = ($b['type'] ?? '') === 'status';
-
-                if ($is_status) {
-                    $html .= <<<BUBBLE
-    <div style="margin-bottom:{$mb};">
-      {$time_html}
-      <div style="font-size:12px;line-height:1.5;color:#9ca3af;font-style:italic;padding:0 6px;">
-        {$btext}
-      </div>
-    </div>
-BUBBLE;
-                } elseif ($is_user) {
+                if ($is_user) {
                     $html .= <<<BUBBLE
     <div style="margin-bottom:{$mb};display:flex;flex-direction:column;align-items:flex-end;">
       {$time_html}
@@ -1292,21 +1281,12 @@ PROMPT;
                 $content = nl2br($content);
                 $content = self::render_attachments_in_text($content);
                 $content = preg_replace('/\*\*(.+?)\*\*/', '<strong>$1</strong>', $content);
-                $is_status = ($b['type'] ?? '') === 'status';
                 $margin_one = ($is_last && $bi === $nb - 1) ? '0' : (($bi === $nb - 1) ? '16px' : '4px');
                 $src_one = ($bi === $nb - 1) ? $sources_html : '';
                 $label_html = $bi === 0
                     ? '<div style="font-size:10px;color:#94a3b8;margin-bottom:3px;padding:0 4px;">' . esc_html($label) . ' · ' . esc_html($time) . '</div>'
                     : '';
-                if ($is_status) {
-                    $html .= <<<BUBBLE
-<div style="margin-bottom:{$margin_one};display:flex;flex-direction:column;align-items:{$align};">
-  {$label_html}
-  <div style="font-size:12px;line-height:1.5;color:#94a3b8;font-style:italic;padding:0 6px;">{$content}</div>
-</div>
-BUBBLE;
-                } else {
-                    $html .= <<<BUBBLE
+                $html .= <<<BUBBLE
 <div style="margin-bottom:{$margin_one};display:flex;flex-direction:column;align-items:{$align};">
   {$label_html}
   <div style="max-width:80%;background:{$bubble_bg};color:{$text_color};padding:10px 14px;border-radius:{$radius};font-size:14px;line-height:1.5;{$border}">
@@ -1315,7 +1295,6 @@ BUBBLE;
   </div>
 </div>
 BUBBLE;
-                }
             }
         }
 

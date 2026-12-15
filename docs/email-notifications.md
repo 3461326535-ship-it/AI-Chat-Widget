@@ -32,7 +32,8 @@
   早退路径和正常路径、普通售后生成路径都传 bubbles。
 - 邮件 `format_customer_transcript()` / `format_transcript()` 优先按 bubbles 一条条渲染；
   旧消息没有 bubbles 时退回 `After_Sale::text_to_messages(content)`。
-  status 气泡渲染成小号灰色斜体；内部通知的 sources 附在最后一条气泡下。
+  status 也按普通气泡渲染（同日用户要求：`One moment — …` 之后按正常气泡渲染就行；
+  前端和两个邮件现在都不再有 status 特殊样式）。内部通知的 sources 附在最后一条气泡下。
 - 历史 b646 会话的 661 号消息已用 `verified_messages($state)` 回填 3 个 bubbles。
 
 ### 3. 客户邮件气泡太长（固定 460px 拉满）
