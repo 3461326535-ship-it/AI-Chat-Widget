@@ -745,10 +745,32 @@ class LISUN_Online_Chat_After_Sale {
                 'code'         => $it['code'],
                 'categoryName' => 'Order item',
                 'score'        => 1,
-                'url'          => '',
+                'url'          => self::product_url_for_code((string) ($it['code'] ?? '')),
             ];
         }
         return $out;
+    }
+
+    /** Product page permalink for a model code (products meta product-no). */
+    public static function product_url_for_code($code) {
+        static $cache = [];
+        if ($code === '') return '';
+        if (isset($cache[$code])) return $cache[$code];
+        $url = '';
+        if (function_exists('get_posts')) {
+            $ids = get_posts([
+                'post_type'   => 'products',
+                'post_status' => 'publish',
+                'numberposts' => 1,
+                'fields'      => 'ids',
+                'meta_key'    => 'product-no',
+                'meta_value'  => $code,
+                'no_found_rows' => true,
+            ]);
+            if (!empty($ids)) { $link = get_permalink((int) $ids[0]); if ($link) $url = (string) $link; }
+        }
+        $cache[$code] = $url;
+        return $url;
     }
 
     /* ── PI extraction from the customer message ────────────── */

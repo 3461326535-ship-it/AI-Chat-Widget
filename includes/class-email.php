@@ -167,6 +167,7 @@ class LISUN_Online_Chat_Email {
         // Build HTML (summary via LLM)
         $summary = self::generate_summary($fields, $messages);
         $html = self::build_email_html($session_id, $fields, $messages, $summary, $p);
+        list($html, $inline_images) = self::prepare_inline_images($html);
 
         // Use PHPMailer directly for reliable delivery and error reporting
         // Ensure WordPress-bundled PHPMailer is loaded (lazy-loaded by wp_mail())
@@ -196,10 +197,16 @@ class LISUN_Online_Chat_Email {
             $mail->isHTML(true);
             $mail->Subject = $subject;
             $mail->Body    = $html;
+            foreach ($inline_images as $inline) {
+                $mail->addEmbeddedImage($inline['path'], $inline['cid'], $inline['name'], 'base64', $inline['mime']);
+            }
 
-            // Attach user-uploaded files (images + documents)
+            // Attach user-uploaded files (images are inline via CID now; documents stay attached)
+            $inline_paths = [];
+            foreach ($inline_images as $inline) $inline_paths[$inline['path']] = true;
             $attachments = self::collect_attachments_from_messages($messages);
             foreach ($attachments as $file_path => $display_name) {
+                if (isset($inline_paths[$file_path])) continue;
                 if (file_exists($file_path) && is_readable($file_path)) {
                     $mail->addAttachment($file_path, $display_name);
                 }
@@ -273,6 +280,7 @@ class LISUN_Online_Chat_Email {
 
         // Build HTML from template
         $html = self::build_customer_recap_html($session_id, $profile, $messages);
+        list($html, $inline_images) = self::prepare_inline_images($html);
 
         $name = $profile['name'] ?? $customer_email;
         $subject = 'Your Conversation Recap — LISUN GROUP';
@@ -298,6 +306,9 @@ class LISUN_Online_Chat_Email {
             $mail->isHTML(true);
             $mail->Subject = $subject;
             $mail->Body    = $html;
+            foreach ($inline_images as $inline) {
+                $mail->addEmbeddedImage($inline['path'], $inline['cid'], $inline['name'], 'base64', $inline['mime']);
+            }
 
             // Set Reply-To to sales team so customer can reply
             $reply_to = get_option('lisun_online_email_recipient_to', get_option('admin_email'));
@@ -1083,6 +1094,37 @@ PROMPT;
             $content
         );
         return $content;
+    }
+
+    /**
+     * Convert remote <img src="http..."> tags to CID inline images for email and
+     * wrap each in a link to the original URL (clicking opens the full-size file).
+     *
+     * @return array{0:string,1:array<int,array{path:string,cid:string,name:string,mime:string}>}
+     */
+    private static function prepare_inline_images($html) {
+        $embeds = [];
+        $seen = [];
+        if (stripos($html, '<img') === false) return [$html, $embeds];
+        $html = preg_replace_callback('/<img\b[^>]*>/i', function ($m) use (&$embeds, &$seen) {
+            $tag = $m[0];
+            if (!preg_match('/\bsrc=(["\'])(.*?)\1/i', $tag, $sm)) return $tag;
+            $url = html_entity_decode($sm[2], ENT_QUOTES, 'UTF-8');
+            if (stripos($url, 'http') !== 0) return $tag;
+            $local = self::url_to_local_path($url);
+            if (!$local || !is_readable($local)) return $tag;
+            if (!isset($seen[$url])) {
+                $cid = 'lisun-img-' . substr(md5($url), 0, 16) . '@lisungroup.com';
+                $seen[$url] = $cid;
+                $ft = wp_check_filetype($local);
+                $embeds[] = ['path' => $local, 'cid' => $cid, 'name' => basename($local),
+                             'mime' => !empty($ft['type']) ? $ft['type'] : 'application/octet-stream'];
+            }
+            $cid = $seen[$url];
+            $new = preg_replace('/\bsrc=(["\'])(.*?)\1/i', 'src="cid:' . $cid . '"', $tag, 1);
+            return '<a href="' . esc_url($url) . '" target="_blank" rel="noopener" style="display:inline-block;">' . $new . '</a>';
+        }, $html);
+        return [$html, $embeds];
     }
 
     /**

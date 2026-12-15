@@ -125,6 +125,22 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
 - 验证：`tests/reg_after_sale_flow.php` 新增 4 组断言；`tools/probe-form-message.php`
   （/lead 写软件问题 → /chat PI → 直接答+link，无 what's going on；空表单→仍问）通过。
 
+## 2026-12-15 晚（第五轮：后台 + 邮件）
+
+- **后台 lead 详情按 bubbles 拆气泡**：`class-leads.php` 的 transcript（`ld-bubble`）按
+  `$msg['bubbles']` 逐条渲染（没有 bubbles 回退 content）；sources（参考资料）在气泡之后显示一次。
+- **后台链接**：正文里裸 URL 在**文本节点**上自动变 `<a>`（先 render [Image]，再对文字节点 linkify；
+  顺序错会把 markdown URL 塞进 img src，搞坏图片）。`Order item` source 的 url 改为产品页：
+  products meta `product-no`=code → get_permalink；旧消息 sources url 空时渲染 fallback 也去查。
+  （LMS-6000 → /products/integrating-sphere/portable-ccd-spectroradiometer.html）
+- **后台灯箱**：`.ld-bubble img` 点击 → `#ld-img-lightbox`（CSS+JS 都在 detail 页面）；
+  点任意处/Esc 关闭。headless 验证：11 bubbles、2 imgs、click → display:flex + src 正确。
+- **邮件内嵌图 CID**：`class-email.php` `prepare_inline_images($html)` 把
+  `<img src="https://.../uploads/...">` → `<a href="原URL" target="_blank"><img src="cid:lisun-img-...@lisungroup.com"></a>`
+  并在 PHPMailer 用 `addEmbeddedImage(...,'base64',mime)` 嵌入；不再把这些图重复 addAttachment（文档仍附件）。
+  已接入 `send_lead_notification()` 和 `send_customer_recap()`。真发 QQ 测试成功。
+- 探针：`tools/probe-admin-detail.php`、`tools/probe-email-inline.php`。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。
