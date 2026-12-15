@@ -29,13 +29,13 @@ check('status is rendered as a normal bubble (no special status style)', strpos(
 
 echo "\n[3] cache-busting version for the chat script\n";
 $embed = file_get_contents($root . '/includes/class-embed.php');
-check('chat script version has .23 suffix', preg_match("/wp_enqueue_script\('lisun-online-chat'[^;]+\\\$js_ver\s*\.\s*'\.23'/", $embed) === 1);
+check('chat script version has .24 suffix', preg_match("/wp_enqueue_script\('lisun-online-chat'[^;]+\\\$js_ver\s*\.\s*'\.24'/", $embed) === 1);
 
 $upload = file_get_contents($root . '/assets/js/lisun-upload.js');
 check('image lightbox exists (click thumb to enlarge)', strpos($upload, 'lisun-img-lightbox') !== false && strpos($upload, "classList.contains('lisun-img-thumb')") !== false);
 $css = file_get_contents($root . '/assets/js/lisun-upload.css');
 check('lightbox CSS present', strpos($css, '.lisun-img-lightbox {') !== false);
-check('upload asset version bumped to .12', strpos($embed, "LISUN_ONLINE_CHAT_VERSION . '.12'") !== false);
+check('upload asset version bumped to .13', strpos($embed, "LISUN_ONLINE_CHAT_VERSION . '.13'") !== false);
 
 if (trim((string) shell_exec('node -v 2>NUL')) !== '') {
     echo "\n[3] node syntax check\n";

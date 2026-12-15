@@ -94,6 +94,25 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
   after-sales support regardless of warranty status.”（warranty 数据仍存在 state 里，只不展示）。
   售后 AI 不处理 C 类，所以不需要给客户说在保/过保。
 
+## 2026-12-15 晚（第三轮）
+
+- **刷新后气泡合并 / 变少**：`Session::get_session_state()` 原来用 `get_recent_history($sid, 5)`
+  （只 5 条、没有 bubbles）。现在取 200 条内全部消息并带 `bubbles`；前端 restore 用
+  `recentMessages.flatMap(...)` 按 bubbles 拆回多条（没有 bubbles 的回退 content）。
+  headless 验证：带 session cookie + localStorage 后刷新 → 7 个 agent 气泡 + 3 个 user 气泡。
+- **点灯箱关小窗**：widget 的 `document.mousedown` 监听判定「点在 widget 外」→ 关闭。
+  lightbox 挂 body 被当成外面。现在 lightbox 在 capture 阶段对 `mousedown/pointerdown/touchstart`
+  `stopPropagation()`；click 也 capture 处理关闭。
+- **移动端没灯箱**：`#lisun-chat-root` 是 `z-index:2147483640` stacking context，面板
+  2147483646（相对 root）。之前 lightbox z-index 2147483000 被盖住 → 改 `2147483647`。
+  headless 440×956 模拟：elementFromPoint 在灯箱内、mousedown 后小窗仍开、关闭后小窗仍开。
+- **版本与缓存**：chat.js `.24`，upload `.13`。这次除 CF purge_everything 外，还必须清：
+  WP Rocket 页面缓存 (`wp-content/cache/wp-rocket/demo1.lisungroup.com`)、WP Rocket min
+  (`wp-content/cache/min/1/wp-content/plugins/lisun-online-chat`)、**nginx fastcgi_cache**
+  (`/www/server/fastcgi_cache/*` — 之前一直发 16:07 的旧 HTML，特征 last-modified 不变)。
+  `rocket_clean_domain()` / `rocket_clean_minify()` 也要调；清完 HTML 才引新 JS。
+  清完后 `/` HTML → chat.js `.24`、upload min `ver=1797323057`。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。

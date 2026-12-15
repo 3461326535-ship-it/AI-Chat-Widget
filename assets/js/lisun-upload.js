@@ -78,7 +78,13 @@
       lb.innerHTML = '<img class="lisun-img-lightbox-img" alt="">' +
         '<span class="lisun-img-lightbox-close" role="button" aria-label="Close">×</span>';
       document.body.appendChild(lb);
-      lb.addEventListener('click', function(){ lb.style.display = 'none'; });
+      // The chat widget closes itself on a document mousedown "outside" its panel.
+      // The lightbox lives on <body>, so stop those events in the capture phase —
+      // otherwise closing the picture also closes the chat window.
+      ['mousedown', 'pointerdown', 'touchstart'].forEach(function(evt){
+        lb.addEventListener(evt, function(e){ e.stopPropagation(); }, true);
+      });
+      lb.addEventListener('click', function(e){ e.stopPropagation(); e.preventDefault(); lb.style.display = 'none'; }, true);
       document.addEventListener('keydown', function(e){ if (e.key === 'Escape') lb.style.display = 'none'; });
     }
     var big = lb.querySelector('.lisun-img-lightbox-img');

@@ -532,7 +532,23 @@ class LISUN_Online_Chat_Session {
         global $wpdb;
 
         $profile = self::get_profile($session_id);
-        $recent = self::get_recent_history($session_id, 5);
+        // Restore must return the whole conversation, and each stored message's
+        // bubble split — otherwise a reload loses everything before the last 5
+        // messages and collapses multi-bubble answers into one blob.
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT role, content, bubbles, created_at FROM {$wpdb->prefix}lisun_messages
+             WHERE session_id = %s ORDER BY id ASC LIMIT 200",
+            $session_id
+        ), ARRAY_A) ?: [];
+        $recent = [];
+        foreach ($rows as $row) {
+            $item = ['role' => $row['role'], 'content' => $row['content'], 'created_at' => $row['created_at']];
+            if (!empty($row['bubbles'])) {
+                $b = json_decode($row['bubbles'], true);
+                if (is_array($b) && $b) $item['bubbles'] = $b;
+            }
+            $recent[] = $item;
+        }
         $unread = (int) $wpdb->get_var($wpdb->prepare(
             "SELECT COUNT(*) FROM {$wpdb->prefix}lisun_messages
              WHERE session_id = %s AND role = 'assistant' AND is_read = 0",
