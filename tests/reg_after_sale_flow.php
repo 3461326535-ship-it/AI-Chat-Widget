@@ -35,7 +35,11 @@ class LISUN_Online_Chat_LLM_Failover {
     public function generate($system, $messages, $images = []) {
         $u = strtolower((string) ($messages[0]['content'] ?? ''));
         if (strpos($system, '"ready"') !== false) {
-            return ['response' => json_encode(['ready' => true, 'symptoms' => ['It does not start'],
+            if (strpos($u, 'clear case') !== false) {
+                return ['response' => json_encode(['ready' => true, 'need_confirm' => false,
+                    'symptoms' => ['It does not start'], 'goal' => 'get it running'])];
+            }
+            return ['response' => json_encode(['ready' => true, 'need_confirm' => true, 'symptoms' => ['It does not start'],
                 'goal' => 'get it running', 'confirmation' => 'If I understand, it will not start — is that right?'])];
         }
         if (strpos($system, '"decision"') !== false) {
@@ -119,3 +123,15 @@ LISUN_Online_Chat_Manual_Index::$hits = [];
 $r = turn('yes');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff', 'no manual guidance → handoff after confirmation');
 verify_step(LISUN_Online_Chat_Email::$sent === 2, 'no-guidance handoff also emailed');
+
+// Clear request: planner says need_confirm=false → answer immediately, no confirmation question.
+$wpdb->row = null; $profile = [];
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+turn('PILS111111'); turn('2');
+$before = LISUN_Online_Chat_Engine::$n;
+$r = turn('CLEAR CASE: it will not start');
+verify_step(LISUN_Online_Chat_Engine::$n === $before + 1 && strpos($r['response'], 'Step') !== false, 'clear request → answer immediately (no confirmation)');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide' && (int) $as::get_state('test')['flow']['attempts'] === 1, 'clear → guide attempts=1');

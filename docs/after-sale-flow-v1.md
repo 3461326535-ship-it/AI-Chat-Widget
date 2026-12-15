@@ -65,6 +65,26 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
 - `tools/probe-aftersale-greeting.php` / `tools/probe-lead-greeting.php`：greeting 文案、2 图、4 bubbles、入库。
 - 全套 `tests/run.php` 28/28。
 
+## 2026-12-15 傍晚修复（LMS-6000 反馈）
+
+1. **售后 greeting 没变 / 没图 的真正原因**：前端提交表单调 `nv({...R,phone:_e})` 时 `R` 里没有
+   consultType → `/lead` 默认当 `pre_sale` → 走 pre_sale early-return（不存 greeting，响应
+   187B/压缩后 167B）；第一条 `/chat` 才带 consultType=after_sale（改了 profile），于是走了
+   `/chat` 的兜底 `intro_greeting_text()` 旧模板（截图那句 “...To get started...Thanks!”）。
+   **不是缓存**，也不是 `nv()` 会补字段（看过源码：原样 JSON.stringify）。
+   - fix：JS `nv({...R,consultType:L,phone:_e})`；JS `.22`→`.23`；CF 对整个 zone purge_everything
+     （之前只按 URL 清了 `/` 和 js，带 `?dfghjk=...` 的页面没清掉）。
+   - 验证：不带 consultType 的 /lead 模拟 → keys 仅 ok,response、0 条消息；带 after_sale →
+     greeting + messages（4 bubbles）入库。
+2. **清楚就不确认**：`flow_describe` planner 加 `need_confirm`；`need_confirm=false` →
+   直接 `answer_confirmed_issue()`（不再问）；只有不清楚才 `stage=confirm`。confirmation 要短。
+3. **手册软件链接**：`_lisun_manual_software` meta 不在正文里（31 篇有 URL；LMS-6000 是两条
+   myqnapcloud 链接）。新增 `Manual_Index::software_links()` 读 meta，`manual_context()` 附
+   `<manual_software_links>`；`prompt_block` 强调只用手册/链接、禁止模型经验，问软件必须给链接。
+   - LMS-6000 实测：直接答（没确认）→ 含 myqnap 链接 + portable/D 盘（手册 4.1 原文）。
+   - 新探针 `tools/probe-lms-software.php`；`tests/reg_after_sale_flow.php` 加 need_confirm=false 用例；
+     `reg_after_sale_frontend` 加 consultType 断言。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。

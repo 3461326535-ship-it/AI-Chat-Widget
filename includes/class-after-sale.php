@@ -301,15 +301,17 @@ class LISUN_Online_Chat_After_Sale {
         $sys = "You are the after-sales dialogue planner for LISUN. The customer's device is: {$dev}.\n"
              . "You must understand their problem before anyone answers. Read the conversation. "
              . "Return ONLY JSON (no markdown):\n"
-             . '{"ready": true|false, "symptoms": ["..."], "goal": "...", "confirmation": "...", "question": "..."}' . "\n"
-             . "ready=true when you have enough to restate their problem. confirmation = a natural message that restates the device, "
-             . "the symptom(s) and what they want, ending with a yes/no question asking whether you understood correctly. "
+             . '{"ready": true|false, "need_confirm": true|false, "symptoms": ["..."], "goal": "...", "confirmation": "...", "question": "..."}' . "\n"
+             . "ready=true when you have enough to restate their problem. "
+             . "need_confirm=true ONLY when the request is ambiguous, incomplete, or you might have misread something. "
+             . "If the request is already clear and specific (you can state the device + symptom/goal with no doubt), set need_confirm=false — do NOT ask for confirmation. "
+             . "When need_confirm=true: confirmation = a SHORT natural message restating the device/symptom/goal and asking whether you understood correctly. Keep it brief; don't repeat the PI or warranty details. "
              . "Do NOT give advice or next steps. Write in the customer's language. Do not invent anything. "
              . "If not ready, ask a short question in 'question'.\n";
         $j = self::llm_json($sys, "Conversation:\n" . self::planner_history($history) . "\n\nCustomer's latest message: {$query}");
 
         if (!$j) {  // planner unavailable — still ask for confirmation in simple words
-            $j = ['ready' => true, 'symptoms' => [$query], 'goal' => '',
+            $j = ['ready' => true, 'need_confirm' => true, 'symptoms' => [$query], 'goal' => '',
                   'confirmation' => "Just to make sure I've got this right — {$query}. Is that correct?"];
         }
 
@@ -323,6 +325,14 @@ class LISUN_Online_Chat_After_Sale {
         $symptoms = array_values(array_filter(array_map('trim', (array) ($j['symptoms'] ?? [$query])), 'strlen'));
         if (!$symptoms) $symptoms = [$query];
         $state['flow']['summary'] = ['symptoms' => $symptoms, 'goal' => trim((string) ($j['goal'] ?? ''))];
+        $profile['piData'] = $state;
+
+        // 用户 2026-12-15：「说清楚了不需要问，不清楚才确认」
+        $need_confirm = !isset($j['need_confirm']) ? true : !empty($j['need_confirm']);
+        if (!$need_confirm) {
+            return self::answer_confirmed_issue($sid, $state, $profile, $history);
+        }
+
         $confirm = trim((string) ($j['confirmation'] ?? ''));
         if ($confirm === '') $confirm = 'I understand: ' . implode('; ', $symptoms) . '. Is that right?';
         $state['flow']['confirmation'] = $confirm;
@@ -991,7 +1001,15 @@ class LISUN_Online_Chat_After_Sale {
                 'url'          => $ch['manual_url'],
             ];
         }
-        $ctx .= "</context>\n\n";
+        $ctx .= "</context>\n";
+        // Software links come from the manual's own software meta (shown on the
+        // manual page) — they belong to the manual and must be given verbatim.
+        $links = method_exists('LISUN_Online_Chat_Manual_Index', 'software_links')
+            ? LISUN_Online_Chat_Manual_Index::software_links($search_codes) : [];
+        if ($links) {
+            $ctx .= "\n<manual_software_links>\n" . implode("\n", $links) . "\n</manual_software_links>\n";
+        }
+        $ctx .= "\n";
         return ['context' => $ctx, 'sources' => $sources];
     }
 
@@ -1080,6 +1098,8 @@ class LISUN_Online_Chat_After_Sale {
         }
         $lines[] = 'Warranty: ' . self::warranty_desc($state['warranty'] ?? []);
         $lines[] = 'Never mention prices, costs or internal ERP details.';
+        $lines[] = 'Ground EVERY statement ONLY in the manual excerpts / manual_software_links above. Never use general knowledge, personal experience, assumptions or typical settings that are not written there. If the excerpts do not explicitly say it, do not say it.';
+        $lines[] = 'If the manual provides a software/download link and the customer asks for the software, give the link exactly as written.';
         $lines[] = 'If the manual excerpts above cannot answer the confirmed question (or there is no next step after what was already tried), reply with exactly [[HANDOFF]] and nothing else. Do not guess.';
         return implode("\n", $lines);
     }

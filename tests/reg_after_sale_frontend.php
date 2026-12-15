@@ -24,11 +24,12 @@ echo "\n[2] API messages[] consumed, typed rendering\n";
 check('frontend reads ie.messages', strpos($js, 'Array.isArray(ie.messages)') !== false);
 check('falls back to xm(response)', strpos($js, 'Array.isArray(ie.messages)&&ie.messages.length?ie.messages:xm(ie.response)') !== false);
 check('bubbles carry a mtype', strpos($js, 'mtype:') !== false);
+check('/lead submit sends consultType (else after-sale greeting never triggers)', strpos($js, 'consultType:L,phone:_e') !== false);
 check('status is rendered as a normal bubble (no special status style)', strpos($js, 'c.mtype==="status"') === false && strpos($js, 'className:"msg-bubble-agent px-3.5 py-2.5"') !== false);
 
 echo "\n[3] cache-busting version for the chat script\n";
 $embed = file_get_contents($root . '/includes/class-embed.php');
-check('chat script version has .22 suffix', preg_match("/wp_enqueue_script\('lisun-online-chat'[^;]+\\\$js_ver\s*\.\s*'\.22'/", $embed) === 1);
+check('chat script version has .23 suffix', preg_match("/wp_enqueue_script\('lisun-online-chat'[^;]+\\\$js_ver\s*\.\s*'\.23'/", $embed) === 1);
 
 if (trim((string) shell_exec('node -v 2>NUL')) !== '') {
     echo "\n[3] node syntax check\n";

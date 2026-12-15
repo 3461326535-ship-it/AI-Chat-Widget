@@ -289,6 +289,36 @@ class LISUN_Online_Chat_Manual_Index {
     }
 
     /**
+     * Software download links stored on the manual (meta `_lisun_manual_software`).
+     * The manual page renders these too, but they are NOT in post content, so the
+     * chunk index never saw them. Return one text line per link.
+     *
+     * @return string[]
+     */
+    public static function software_links(array $codes) {
+        $map = self::manual_map($codes);
+        if (!$map) return [];
+        $out = [];
+        foreach (array_keys($map) as $mid) {
+            $raw = get_post_meta((int) $mid, '_lisun_manual_software', true);
+            if (!$raw) continue;
+            $arr = is_string($raw) ? json_decode($raw, true) : $raw;
+            if (!is_array($arr)) continue;
+            foreach ($arr as $s) {
+                if (!is_array($s)) continue;
+                $name = trim((string) ($s['name'] ?? ''));
+                $url  = trim((string) ($s['url'] ?? ''));
+                $url2 = trim((string) ($s['url2'] ?? ''));
+                if ($url === '' && $url2 === '') continue;
+                $line = '- ' . ($name !== '' ? $name . ': ' : '') . $url;
+                if ($url2 !== '') $line .= ($url !== '' ? ' (mirror: ' : '') . $url2 . ($url !== '' ? ')' : '');
+                $out[] = $line;
+            }
+        }
+        return array_values(array_unique($out));
+    }
+
+    /**
      * Search manual chunks for the given product codes.
      *
      * @return array<int,array{manual_id:int,manual_title:string,manual_url:string,section:string,content:string,score:float,codes:string[]}>
