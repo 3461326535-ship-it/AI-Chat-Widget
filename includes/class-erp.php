@@ -19,7 +19,6 @@
 
 class LISUN_Online_Chat_ERP {
 
-    const DEFAULT_URL       = 'http://lisungroup.3322.org:6060';
     const COOKIE_TRANSIENT  = 'lisun_online_erp_cookie';
     const PI_CACHE_PREFIX   = 'lisun_online_erp_pi_';
     const COOKIE_TTL        = 1200;   // ERP session cookie, seconds
@@ -32,14 +31,14 @@ class LISUN_Online_Chat_ERP {
      */
     const ITEM_COLUMNS = ['code', 'name_en', 'quantity', 'shipment_quantity', 'unit'];
 
+    /** ERP base URL — configured in the admin settings page, never hard-coded. */
     public static function base_url() {
-        $url = trim((string) get_option('lisun_online_erp_url', self::DEFAULT_URL));
-        if ($url === '') $url = self::DEFAULT_URL;
-        return rtrim($url, '/');
+        return rtrim(trim((string) get_option('lisun_online_erp_url', '')), '/');
     }
 
     public static function is_configured() {
-        return trim((string) get_option('lisun_online_erp_user', '')) !== ''
+        return self::base_url() !== ''
+            && trim((string) get_option('lisun_online_erp_user', '')) !== ''
             && trim((string) get_option('lisun_online_erp_pass', '')) !== '';
     }
 
@@ -65,13 +64,13 @@ class LISUN_Online_Chat_ERP {
             return ['ok' => false, 'error' => 'invalid_format'];
         }
 
-        $cache_key = self::PI_CACHE_PREFIX . md5($pi);
-        $cached = get_transient($cache_key);
-        if (is_array($cached)) return $cached;
-
         if (!self::is_configured()) {
             return ['ok' => false, 'error' => 'not_configured'];
         }
+
+        $cache_key = self::PI_CACHE_PREFIX . md5($pi);
+        $cached = get_transient($cache_key);
+        if (is_array($cached)) return $cached;
 
         $id = self::request_text('saleOrder_getOrderIdByOrderCode', ['orderCode' => $pi]);
         if (is_wp_error($id)) return self::error('unavailable', $id->get_error_message());

@@ -42,9 +42,12 @@
 
 ## 设置
 
-后台「对话」标签页新增 ERP 售后验证卡片：ERP 地址 / 账号 / 密码。
+后台「对话策略」标签页 →「ERP 售后验证」卡片：ERP 地址 / 账号 / 密码。
 
 选项：`lisun_online_erp_url`、`lisun_online_erp_user`、`lisun_online_erp_pass`。
+
+**全部只从后台设置读取**，代码里没有默认地址或默认账号；三项任一为空即视为未配置
+（`lookup_pi()` 返回 `not_configured`，不会回退到写死的地址）。
 
 ## 关键文件
 

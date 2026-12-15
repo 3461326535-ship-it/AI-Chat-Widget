@@ -106,7 +106,7 @@ class LISUN_Online_Chat_Settings {
         add_settings_section('lisun_online_erp', 'ERP 售后验证', function() {
             echo '<p class="description">售后对话会通过内网 ERP 的只读接口验证客户的 PI 号码，读取该订单的产品，再检索对应型号的说明书。密码仅保存在本站数据库，不会发给大模型。</p>';
         }, 'lisun-online-chat');
-        self::add_field('lisun_online_erp_url', 'ERP 地址', 'erp', 'text', ['description' => '例如 http://lisungroup.3322.org:6060']);
+        self::add_field('lisun_online_erp_url', 'ERP 地址', 'erp', 'text', ['description' => '内网 ERP 的基础地址，例如 http://ERP服务器IP:端口（含 http://，不要带尾斜杠）']);
         self::add_field('lisun_online_erp_user', 'ERP 账号', 'erp', 'text');
         self::add_field('lisun_online_erp_pass', 'ERP 密码', 'erp', 'password');
 
