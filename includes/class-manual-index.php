@@ -54,6 +54,30 @@ class LISUN_Online_Chat_Manual_Index {
                 FULLTEXT KEY ft_search (section, content)
             ) ENGINE=InnoDB {$charset}"
         );
+        self::ensure_embedding_columns();
+    }
+
+    /** Vector columns for semantic recall (idempotent, existing installs). */
+    public static function ensure_embedding_columns() {
+        global $wpdb;
+        $t = self::table();
+        $cols = $wpdb->get_col("SHOW COLUMNS FROM {$t}");
+        if (!$cols) return;
+        if (!in_array('embedding', $cols, true)) {
+            $wpdb->query("ALTER TABLE {$t} ADD COLUMN embedding LONGTEXT NULL");
+        }
+        if (!in_array('embedding_bin', $cols, true)) {
+            $wpdb->query("ALTER TABLE {$t} ADD COLUMN embedding_bin LONGBLOB NULL");
+        }
+    }
+
+    /** @return array{total:int,embedded:int,remaining:int} */
+    public static function embedding_stats() {
+        global $wpdb;
+        $t = self::table();
+        $total = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$t}");
+        $done  = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$t} WHERE embedding_bin IS NOT NULL");
+        return ['total' => $total, 'embedded' => $done, 'remaining' => $total - $done];
     }
 
     /* ── index build ─────────────────────────────────────────── */
@@ -278,13 +302,14 @@ class LISUN_Online_Chat_Manual_Index {
 
         $in = implode(',', array_fill(0, count($ids), '%d'));
         $match = implode(' ', $terms);
+        $fetch = max(30, (int) $limit * 10);
         $sql = "SELECT id, manual_id, manual_title, manual_url, section, chunk_index, content,
                        MATCH(section, content) AGAINST (%s IN BOOLEAN MODE) AS rel
                   FROM {$t}
                  WHERE manual_id IN ({$in})
                    AND MATCH(section, content) AGAINST (%s IN BOOLEAN MODE)
                  ORDER BY rel DESC, id ASC LIMIT %d";
-        $params = array_merge([$match], $ids, [$match, (int) $limit]);
+        $params = array_merge([$match], $ids, [$match, $fetch]);
         $rows = $wpdb->get_results($wpdb->prepare($sql, ...$params), ARRAY_A);
 
         if (empty($rows)) {
@@ -300,7 +325,34 @@ class LISUN_Online_Chat_Manual_Index {
             $lsql = "SELECT id, manual_id, manual_title, manual_url, section, chunk_index, content, 0 AS rel
                        FROM {$t} WHERE manual_id IN ({$in}) AND (" . implode(' OR ', $ors) . ")
                       ORDER BY CHAR_LENGTH(content) ASC LIMIT %d";
-            $rows = $wpdb->get_results($wpdb->prepare($lsql, ...array_merge($ids, $lparams, [(int) $limit])), ARRAY_A);
+            $rows = $wpdb->get_results($wpdb->prepare($lsql, ...array_merge($ids, $lparams, [$fetch])), ARRAY_A);
+        }
+
+        // MySQL relevance favours long sections that repeat common words. Fetch a
+        // wider net (above) and re-rank by how many distinct query terms the chunk
+        // actually contains: the exact fault-table row then comes first (CD-626
+        // "The color density values are significantly low" matched all 6 terms but
+        // was #7 by raw rel). Ties keep the FULLTEXT order.
+        if (!empty($rows)) {
+            foreach ($rows as $i => $r) {
+                $hay = mb_strtolower($r['section'] . ' ' . $r['content']);
+                $cov = 0;
+                foreach ($terms as $term) {
+                    $tm = mb_strtolower($term);
+                    if (preg_match('/[^\x00-\x7F]/', $tm)) {
+                        if (mb_strpos($hay, $tm) !== false) $cov++;
+                    } elseif (preg_match('/\b' . preg_quote($tm, '/') . '/i', $hay)) {
+                        $cov++;
+                    }
+                }
+                $rows[$i]['_cov'] = $cov;
+            }
+            usort($rows, function ($a, $b) {
+                if ($a['_cov'] !== $b['_cov']) return $b['_cov'] <=> $a['_cov'];
+                if ((float) $a['rel'] !== (float) $b['rel']) return (float) $b['rel'] <=> (float) $a['rel'];
+                return (int) $a['id'] <=> (int) $b['id'];
+            });
+            $rows = array_slice($rows, 0, (int) $limit);
         }
 
         $out = [];
@@ -308,16 +360,72 @@ class LISUN_Online_Chat_Manual_Index {
             $mid = (int) $r['manual_id'];
             $rel = (float) ($r['rel'] ?? 0);
             $out[] = [
+                'id'           => (int) $r['id'],
                 'manual_id'    => $mid,
                 'manual_title' => $r['manual_title'],
                 'manual_url'   => $r['manual_url'],
                 'section'      => $r['section'],
                 'content'      => $r['content'],
                 'score'        => $rel > 0 ? min(1.0, 0.4 + $rel / 50) : 0.4,
+                'coverage'     => count($terms) ? round((int) ($r['_cov'] ?? 0) / count($terms), 3) : 0,
                 'codes'        => $map[$mid] ?? [],
             ];
         }
         return $out;
+    }
+
+    /** Query embedding (cached 6h by query text). */
+    private static function query_vector($query) {
+        $key = 'lisun_mq_emb_' . md5(mb_strtolower(trim((string) $query)));
+        $cached = get_transient($key);
+        if (is_array($cached) && $cached) return $cached;
+        if (!class_exists('LISUN_Online_Chat_Text_Embedding')) return [];
+        $v = LISUN_Online_Chat_Text_Embedding::get_text_embedding((string) $query);
+        if (!is_array($v) || !$v) return [];
+        set_transient($key, $v, 6 * HOUR_IN_SECONDS);
+        return $v;
+    }
+
+    /**
+     * Semantic recall over the manual chunks of these codes (cosine similarity).
+     * Same result shape as search(); `score` is the cosine similarity.
+     */
+    public static function search_semantic($query, array $codes, $limit = 5) {
+        global $wpdb;
+        $map = self::manual_map($codes);
+        if (!$map) return [];
+        if (self::embedding_stats()['embedded'] === 0) return [];
+        $qv = self::query_vector($query);
+        if (!$qv) return [];
+        $ids = array_map('intval', array_keys($map));
+        $in = implode(',', array_fill(0, count($ids), '%d'));
+        $t = self::table();
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT id, manual_id, manual_title, manual_url, section, chunk_index, content, embedding, embedding_bin
+               FROM {$t}
+              WHERE manual_id IN ({$in}) AND (embedding_bin IS NOT NULL OR embedding IS NOT NULL)",
+            ...$ids
+        ), ARRAY_A);
+        $out = [];
+        foreach ((array) $rows as $r) {
+            $v = LISUN_Online_Chat_Vector_Codec::decode_row($r, count($qv));
+            if (!$v) continue;
+            $score = (float) LISUN_Online_Chat_Image_Embedding::cosine_similarity($qv, $v);
+            if ($score < 0.25) continue;
+            $mid = (int) $r['manual_id'];
+            $out[] = [
+                'id'           => (int) $r['id'],
+                'manual_id'    => $mid,
+                'manual_title' => $r['manual_title'],
+                'manual_url'   => $r['manual_url'],
+                'section'      => $r['section'],
+                'content'      => $r['content'],
+                'score'        => round($score, 4),
+                'codes'        => $map[$mid] ?? [],
+            ];
+        }
+        usort($out, function ($a, $b) { return $b['score'] <=> $a['score']; });
+        return array_slice($out, 0, $limit);
     }
 
     /**

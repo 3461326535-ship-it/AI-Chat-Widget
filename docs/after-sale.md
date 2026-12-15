@@ -105,6 +105,37 @@
 - **说明书检索（manual_context）**：以前只用当前这句做 query，句子没有关键词就搜不到
   （模型能看到历史，却没拿到对应说明书片段）。所以加了上一轮问题做检索的兜底 query。
 
+## 语义混合召回（2026-12-15）
+
+客服不会按说明书原文说话（中文客户更甚：手册只有英文）。原来的 FULLTEXT 关键词 +
+中文→英文查询翻译 + 词覆盖率重排仍是 lexical，换个说法就召不回。
+
+- 向量：`wp_lisun_manual_chunks.embedding_bin`（float32 × 2048，约 8KB/块），用
+  `LISUN_Online_Chat_Text_Embedding::get_text_embedding()`（Doubao 多模态 embedding，
+  和知识块同一个）。建库：`php tools/embed-manual-chunks.php --batch=16`
+  （curl_multi 16 并发，7304 块约 15 分钟；`embedding_bin IS NULL` 断点续跑）。
+  重建说明书索引后新 chunk 没有向量 → 关键词照常能查；重跑脚本补齐。
+- query：`Manual_Index::search_semantic($query,$codes,5)` 直接 embed 原句 → 在选定设备
+  的手册块里算 cosine（≥0.25）。
+- **混合，不是纯语义**：`After_Sale::search_manual_chunks()` 同时拿 keyword top3
+  （中文会先翻译成英文再搜）与 semantic top5。keyword top1 的 coverage ≥0.6 → 直接信
+  keyword；否则 `fuse_chunks()` 用 keyword 排名加分 0.35/0.20/0.10 + cosine 融合取 top3。
+- 为什么：全量 embed 后实测「色密度值明显偏低什么情况」semantic top5 = 4.3.3 的设置
+  界面（0.492 / 0.475）、1322、1337、1338 — 正确故障行 1336 (0.381) 不在 top5；
+  而 keyword（翻译 + 词覆盖重排）把 1336 排第 1、coverage 6/6=1.0，所以这个场景信 keyword。
+  反过来「温度上不去 / 温度升不上去」→ 语义 top1 = 9.2.1（0.495 / 0.498）；
+  「加热不行」→ top3 里也有 9.2.1。语义补的就是这种 keyword 弱的改写。
+- 没有直接用售前 `wp_lisun_knowledge_chunks` 的向量：那张表没有说明书正文
+  （source_type 只有 product_parent 748 / cases_single 1289 / standards_single 347 /
+  product_child 5185（未 embed）/ manual_correction 1）；crawler 的 post_types 是
+  ['products','standards','cases']，不含 manual。所以复用的是同一套 embedding 函数
+  (`Text_Embedding::get_text_embedding`) 与 `Vector_Codec`；向量放在 manual_chunks
+  自己的表上，因为售后检索要先用订单选中的设备的 manual_id 圈定范围。
+- `search()` 本身也改了：FULLTEXT 取 30 候选 → 按 query 词覆盖率（term coverage）
+  重排 → top3（否则 MySQL rel 会把反复出现 "color density" 的 4.3.3 顶到前面，
+  真正的故障行只排第 7）；中文 query 无命中时 `translate_search_query()` 用 LLM
+  翻成英文再搜（transient 12h 缓存）。
+
 ## 设置
 
 后台「对话策略」标签页 →「ERP 售后验证」卡片：ERP 地址 / 账号 / 密码。

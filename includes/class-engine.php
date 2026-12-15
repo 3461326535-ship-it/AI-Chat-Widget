@@ -1255,7 +1255,9 @@ class LISUN_Online_Chat_Engine {
             // that untouched legacy default, use the new short default instead.
             if (empty($prompt) || strpos($prompt, 'Be patient and thorough') !== false) {
                 $prompt = lisun_online_chat_default_prompt_aftersale();
-                update_option('lisun_online_system_prompt_aftersale', $prompt);   // keep Settings in sync
+                if (function_exists('update_option')) {
+                    update_option('lisun_online_system_prompt_aftersale', $prompt);   // keep Settings in sync
+                }
             }
             return self::replace_agent_placeholders($prompt, 'after_sale');
         }

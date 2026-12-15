@@ -555,6 +555,75 @@ class LISUN_Online_Chat_After_Sale {
     }
 
     /**
+     * Manual search for one query: strip the known device name, then search.
+     * If nothing hits and the query is Chinese (the manuals are English-only),
+     * translate it to an English search query and retry.
+     */
+    private static function search_manual_chunks($query, array $codes, array $items) {
+        $q = self::strip_device_terms($query, $items, $codes);
+        $kw = LISUN_Online_Chat_Manual_Index::search($q, $codes, 3);
+        if (!$kw && preg_match('/\p{Han}/u', $q)) {
+            $en = self::translate_search_query($q);
+            if ($en !== '') $kw = LISUN_Online_Chat_Manual_Index::search($en, $codes, 3);
+        }
+        // Semantic recall on the original wording (works across Chinese/English
+        // and paraphrases that share no keywords with the manual).
+        $sem = method_exists('LISUN_Online_Chat_Manual_Index', 'search_semantic')
+            ? LISUN_Online_Chat_Manual_Index::search_semantic($q, $codes, 5) : [];
+        if (!$sem) return $kw;
+        if (!$kw) return array_slice($sem, 0, 3);
+        // If the keyword hit covers most of the query terms (after translation and
+        // coverage rerank), trust it: semantic alone ranked the CD-626 settings page
+        // (0.492) above the actual fault row (0.381, outside top 5). Semantic is
+        // for paraphrases whose keywords miss.
+        if ((float) ($kw[0]['coverage'] ?? 0) >= 0.6) return $kw;
+        return self::fuse_chunks($kw, $sem, 3);
+    }
+
+    /** Fusion: a small keyword-rank bonus + the semantic cosine similarity. */
+    private static function fuse_chunks(array $kw, array $sem, $limit = 3) {
+        $bonus = [0.35, 0.20, 0.10];
+        $pool = [];
+        foreach ($kw as $i => $c) {
+            $id = (int) ($c['id'] ?? 0);
+            if (!$id) continue;
+            $pool[$id] = $c;
+            $pool[$id]['_fuse'] = $bonus[$i] ?? 0.05;
+        }
+        foreach ($sem as $c) {
+            $id = (int) ($c['id'] ?? 0);
+            if (!$id) continue;
+            if (!isset($pool[$id])) $pool[$id] = $c;
+            $pool[$id]['_fuse'] = ($pool[$id]['_fuse'] ?? 0) + (float) $c['score'];
+        }
+        uasort($pool, function ($a, $b) { return $b['_fuse'] <=> $a['_fuse']; });
+        return array_slice(array_values($pool), 0, $limit);
+    }
+
+    /**
+     * Translate a Chinese query to an English manual-search query (cached 12h).
+     * Uses the same configured chat LLM failover; failures simply return ''.
+     */
+    public static function translate_search_query($query) {
+        $query = (string) $query;
+        if (!preg_match('/\p{Han}/u', $query)) return '';
+        $key = 'lisun_as_xtr_' . md5(mb_strtolower(trim($query)));
+        $hit = get_transient($key);
+        if (is_string($hit)) return $hit;
+        if (!class_exists('LISUN_Online_Chat_LLM_Failover')) return '';
+        $llm = new LISUN_Online_Chat_LLM_Failover();
+        if (!$llm->has_providers()) return '';
+        $system = 'Translate the after-sales customer message into English for searching an English equipment manual. Keep model numbers and technical terms. Output ONLY the English search query — no explanation, no quotes.';
+        $out = $llm->generate($system, [['role' => 'user', 'content' => $query]]);
+        $en = trim((string) ($out['response'] ?? ''));
+        $en = trim((string) strtok($en, "\n"));
+        $en = trim($en, " \"'“”‘’");
+        if ($en === '' || mb_strlen($en) > 300) return '';
+        set_transient($key, $en, 12 * HOUR_IN_SECONDS);
+        return $en;
+    }
+
+    /**
      * Manual excerpts (restricted to the verified order's products) for the LLM.
      *
      * @param array $history recent conversation — used as a fallback search query
@@ -582,17 +651,15 @@ class LISUN_Online_Chat_After_Sale {
         if (count($search_codes) !== 1) return ['context' => '', 'sources' => []];
 
         // Fewer excerpts = less material for the model to spill out. 3 still
-        // covers the top troubleshooting section for a normal symptom.
-        // The known device name is stripped from the query so it doesn't pollute
-        // the ranking (9.2.1 falls to #4 when "glow wire apparatus" is included).
-        $lookup_query = self::strip_device_terms($query, $items, $search_codes);
-        $chunks = LISUN_Online_Chat_Manual_Index::search($lookup_query, $search_codes, 3);
+        // covers the top troubleshooting section for a normal symptom. The known
+        // device name is stripped from the query, and CJK queries are translated
+        // to English before search (the manuals are English-only).
+        $chunks = self::search_manual_chunks($query, $search_codes, $items);
         if (!$chunks && !empty($history)) {
             // Keyword-less follow-up — search together with the previous real question.
             $prev = self::previous_user_query($history, $query);
             if ($prev !== '') {
-                $lookup_query = self::strip_device_terms($prev . ' ' . $query, $items, $search_codes);
-                $chunks = LISUN_Online_Chat_Manual_Index::search($lookup_query, $search_codes, 3);
+                $chunks = self::search_manual_chunks($prev . ' ' . $query, $search_codes, $items);
             }
         }
         if (!$chunks) {
