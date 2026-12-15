@@ -296,6 +296,24 @@ class LISUN_Online_Chat_API {
         return $out;
     }
 
+    /**
+     * The introduction greeting the widget shows client-side (same template the
+     * embed config passes to JS as presaleGreeting / aftersaleGreeting).
+     */
+    private static function intro_greeting_text($profile, $consult_type) {
+        if ($consult_type === 'after_sale') {
+            $template = get_option('lisun_online_aftersale_greeting', 'Hi {name}, this is {agent_name}, the {agent_title} here. To get started, could you please provide your PI number? You can find it on the Warranty Card. Thanks!');
+            $agent    = get_option('lisun_online_aftersale_agent_name', 'Jacky');
+            $title    = get_option('lisun_online_aftersale_agent_title', 'Service Support Engineer');
+        } else {
+            $template = get_option('lisun_online_presale_greeting', 'Good day {name}, this is {agent_name}, the {agent_title} here. What kind of test instruments are you looking for? Also, what specific products do you need to test?');
+            $agent    = get_option('lisun_online_presale_agent_name', 'Sam');
+            $title    = get_option('lisun_online_presale_agent_title', 'Sales Supervisor');
+        }
+        $name = trim((string) ($profile['name'] ?? ''));
+        return trim(str_replace(['{name}', '{agent_name}', '{agent_title}'], [$name, $agent, $title], $template));
+    }
+
     public static function handle_chat($request) {
         $sid    = LISUN_Online_Chat_Session::get_or_create_session_id('chat');
         LISUN_Online_Chat_Session::capture_tracking_data($sid);
@@ -362,6 +380,18 @@ class LISUN_Online_Chat_API {
 
         if (!$had_contact && (!empty($profile['email']) || !empty($profile['phone']))) {
             LISUN_Lead_Attribution::record($sid, 'chat');
+        }
+
+        // The widget shows the intro greeting client-side ("Hi …, this is Jacky…",
+        // ai:jacky_intro) right after the form/type choice; it was never stored so
+        // the email transcript lost its first message. On the very first message of
+        // a fresh after-sale session, save the same configured greeting.
+        $greet_type = $consult_type ?: (string) ($profile['consultationType'] ?? '');
+        if ($greet_type === 'after_sale' && LISUN_Online_Chat_Session::get_message_count($sid) === 0) {
+            $intro = self::intro_greeting_text($profile, 'after_sale');
+            if ($intro !== '') {
+                LISUN_Online_Chat_Session::add_message($sid, 'assistant', $intro);
+            }
         }
 
         // Save user message
