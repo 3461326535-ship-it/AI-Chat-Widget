@@ -397,7 +397,7 @@ class LISUN_Online_Chat_API {
         // Exclude previous orders from model history after a successful PI change.
         // The database transcript stays intact for the support team.
         if ($consult_type === 'after_sale' && !empty($profile['piData']['pi_number'])) {
-            $marker = 'Thank you — PI number ' . $profile['piData']['pi_number'] . ' has been verified';
+            $marker = LISUN_Online_Chat_After_Sale::verification_marker($profile['piData']['pi_number']);
             foreach (array_reverse($history, true) as $index => $turn) {
                 if (($turn['role'] ?? '') === 'assistant' && strpos($turn['content'] ?? '', $marker) === 0) {
                     $history = array_slice($history, $index);

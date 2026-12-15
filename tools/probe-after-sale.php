@@ -45,9 +45,9 @@ check('found = false', !empty($bad['ok']) && empty($bad['found']));
 
 echo "\n[4] 输入 PI → 验证并列出产品\n";
 $r2 = $S::handle($sid, 'PI ' . $PI, $profile, 'after_sale');
-check('验证成功文案', is_array($r2) && stripos($r2['response'], 'verified') !== false);
+check('验证成功文案', is_array($r2) && stripos($r2['response'], 'found your order') !== false);
 check('列出产品 ZRS-3H', is_array($r2) && strpos($r2['response'], 'ZRS-3H') !== false);
-check('询问哪个产品', is_array($r2) && stripos($r2['response'], 'Which of these products') !== false);
+check('询问哪个产品', is_array($r2) && stripos($r2['response'], 'Which one are you having trouble with') !== false);
 $state = $S::get_state($sid);
 check('状态已落库', is_array($state) && !empty($state['verified']) && $state['pi_number'] === $PI);
 

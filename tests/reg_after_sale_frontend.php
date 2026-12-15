@@ -1,0 +1,35 @@
+<?php
+/**
+ * 售后前端门槛已移除（2026-12-15）
+ *
+ * 以前 lisun-chat.js 在 after_sale 时用 React state（Oe）在本地拦 PI，
+ * 刷新页面后 state 丢了 → 已经验证过的客户还会被 canned 文案重复问 PI。
+ * 现在前端不再拦，一切由后端 class-after-sale.php 的硬门槛决定。
+ */
+$root = dirname(__DIR__);
+$js = file_get_contents($root . '/assets/js/lisun-chat.js');
+$fail = 0;
+function check($label, $ok, $detail = '') {
+    global $fail;
+    if (!$ok) $fail++;
+    printf("  %s %s%s\n", $ok ? '✅' : '❌', $label, $detail !== '' ? " — {$detail}" : '');
+}
+
+echo "[1] frontend after_sale gate removed\n";
+check('no `after_sale\"&&!Oe` gate condition', strpos($js, 'after_sale"&&!Oe') === false);
+check('canned "To proceed with after-sales support" branch is dead', strpos($js, 'L==="after_sale"&&!Oe') === false);
+check('script is still there (length)', strlen($js) > 100000, strlen($js) . ' bytes');
+
+echo "\n[2] cache-busting version for the chat script\n";
+$embed = file_get_contents($root . '/includes/class-embed.php');
+check('chat script version has .19 suffix', preg_match("/wp_enqueue_script\('lisun-online-chat'[^;]+\\\$js_ver\s*\.\s*'\.19'/", $embed) === 1);
+
+if (trim((string) shell_exec('node -v 2>NUL')) !== '') {
+    echo "\n[3] node syntax check\n";
+    exec('node --check ' . escapeshellarg($root . '/assets/js/lisun-chat.js') . ' 2>&1', $out, $rc);
+    check('lisun-chat.js parses', $rc === 0, implode(' | ', array_slice($out, 0, 2)));
+}
+
+echo "\n" . str_repeat('-', 60) . "\n";
+echo $fail === 0 ? "✅ 通过\n" : "❌ 失败 {$fail} 项\n";
+exit($fail === 0 ? 0 : 1);

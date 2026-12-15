@@ -106,6 +106,44 @@ check('first one', $AS::focus_codes('the first one', $items) === ['ZRS-3H']);
 check('no focus → all', $AS::focus_codes('it will not power on', $items) === []);
 check('unknown code → none', $AS::focus_codes('EMI-9KC', $items) === []);
 
+echo "\n[9] match by product name (customers don't type ERP codes)\n";
+$named = [
+    ['code' => 'ZRS-3H', 'name' => 'Glow-wire Test Apparatus'],
+    ['code' => 'ZY-3', 'name' => 'Needle Flame Test'],
+    ['code' => 'TTC-1', 'name' => 'Tracking Test Chamber'],
+    ['code' => 'SMT-335F7', 'name' => 'Test Finger Nail of IEC 60335-1 Figure 7'],
+    ['code' => 'SG61000-5', 'name' => 'Surge Generator'],
+    ['code' => 'ITUS-SP2K', 'name' => 'Isolation Transformer'],
+    ['code' => 'WB2673C', 'name' => 'AC Withstand Voltage Tester'],
+    ['code' => 'TMP-8', 'name' => 'Multiplex Temperature Tester'],
+    ['code' => 'IK04', 'name' => 'Spring Impact Hammer (IK04)'],
+    ['code' => 'IK06', 'name' => 'Spring Impact Hammer (IK06)'],
+];
+check('glow-wire tester (the screenshot case)', $AS::focus_codes('Glow-Wire Test Apparatus. What should I do if the temperature fails to reach the set value?', $named) === ['ZRS-3H']);
+check('needle flame tester', $AS::focus_codes('the needle flame tester is not lighting', $named) === ['ZY-3']);
+check('tracking chamber', $AS::focus_codes('tracking chamber problem', $named) === ['TTC-1']);
+check('surge generator', $AS::focus_codes('my surge generator trips', $named) === ['SG61000-5']);
+check('withstand voltage tester', $AS::focus_codes('AC withstand voltage tester fails', $named) === ['WB2673C']);
+$amb = $AS::focus_codes('the spring impact hammer is stuck', $named); sort($amb);
+check('ambiguous name → two codes', $amb === ['IK04', 'IK06'], implode(',', $amb));
+check('generic words do not select', $AS::focus_codes('it will not power on', $named) === []);
+
+echo "\n[10] verified message sounds human\n";
+$state = ['pi_number' => 'PILS20260654', 'order' => ['code' => 'PILS20260654', 'items' => $named],
+          'warranty' => $ERP::warranty_for(['ship_date' => '', 'shipped' => false])];
+$txt = $AS::verified_text($state);
+check('starts with the marker prefix', strpos($txt, $AS::verification_marker('PILS20260654')) === 0);
+check('no numbered product list', !preg_match('/(^|\n)\s*\d+\.\s/', $txt) && strpos($txt, '(qty 1)') === false);
+check('says how many there are', strpos($txt, 'There are 10 instruments on it') !== false);
+check('mentions first example naturally', strpos($txt, 'Glow-wire Test Apparatus (ZRS-3H)') !== false);
+check('does not dump all 10 names', strpos($txt, 'Multiplex Temperature Tester') === false);
+check('asks which one', strpos($txt, 'Which one are you having trouble with?') !== false);
+check('warranty in plain words', stripos($txt, 'hasn\'t shipped yet') !== false);
+$one = $AS::verified_text(['pi_number' => 'PILS1', 'order' => ['code' => 'PILS1', 'items' => [$named[0]]],
+         'warranty' => $ERP::warranty_for(['ship_date' => '2026-12-01', 'shipped' => true])]);
+check('single item asks what it is doing', strpos($one, "What's going on with it?") !== false);
+check('single item says covered until', stripos($one, 'covered by the 24-month warranty until 2028-12-01') !== false);
+
 echo "\n" . str_repeat('-', 60) . "\n";
 echo $fail === 0 ? "✅ 通过\n" : "❌ 失败 {$fail} 项\n";
 exit($fail === 0 ? 0 : 1);

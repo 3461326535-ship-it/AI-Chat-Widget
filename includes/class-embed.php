@@ -28,7 +28,8 @@ class LISUN_Online_Chat_Embed {
         $js_ver = LISUN_ONLINE_CHAT_VERSION;
         $asset_base = '/wp-content/plugins/' . $plugin_slug . '/assets/js/';
         wp_enqueue_style('lisun-online-chat', self::scoped_css_url(), [], $js_ver);
-        wp_enqueue_script('lisun-online-chat', $asset_base . 'lisun-chat.js', [], $js_ver, true);
+        // .19: frontend PI gate removed (backend does the gate); bump busts the CDN cache.
+        wp_enqueue_script('lisun-online-chat', $asset_base . 'lisun-chat.js', [], $js_ver . '.19', true);
         wp_enqueue_script('lisun-online-upload', $asset_base . 'lisun-upload.js', [], LISUN_ONLINE_CHAT_VERSION . '.11', true);
         wp_enqueue_style('lisun-online-upload', $asset_base . 'lisun-upload.css', [], LISUN_ONLINE_CHAT_VERSION . '.11');
 

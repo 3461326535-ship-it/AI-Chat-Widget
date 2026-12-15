@@ -10,7 +10,9 @@
    - `saleOrder_selectById` → 状态、合同日期、发货信息
    - `saleOrderItems_selectByOrderId` → 商品明细（只取 code / name_en / quantity / shipment_quantity / unit；
      价格、成本、利润等一律丢弃，不入库、不传给模型）
-4. 验证成功：把订单产品列出来，问客户是哪一个；状态存 `wp_lisun_pi_checks`（按 session 一行）。
+4. 验证成功：用自然口吻说「找到了你的订单，上面有 N 件仪器，包括 A、B、C…哪一件有问题？」（不列 10 项编号清单）。
+   客户直接用设备名（如 "glow-wire tester"）回答也能定位（`focus_codes` 会按产品名的特征词匹配）；
+   状态存 `wp_lisun_pi_checks`（按 session 一行）。
 5. 多产品订单先选择型号或列表编号。选择保存在现有验证记录的 JSON 字段 selected_product_code，无需迁移表结构。追问继续使用该设备，可重新选择。未选择时先澄清。售后图片直接传给视觉模型，不执行全站产品图片匹配。
 6. 验证从 ERP 查询时间起 24 小时有效，超时需重新提供 PI。切换 PI 时先清除旧验证，查无订单、接口异常或无产品均不会放行。保修状态按当前日期重新计算，合同日估算不能作为已过保的结论。
 7. 后续每轮：`After_Sale::handle()` 返回 null，并给 `$profile['piData']` 挂上验证状态。
@@ -41,6 +43,16 @@
 - 订单未发货（`shipped = false`）：`state = not_started`，保修期尚未开始。
 - 已标记发货但没记发货日期：暂以合同日期估算（`basis = contract_date_estimate`），回复中注明是估算。
 - 已过期：`state = expired`，给出截止日期。
+
+## 前端不再自己拦 PI（2026-12-15）
+
+`assets/js/lisun-chat.js` 里原来在 `after_sale` 时用 React state `Oe` 做了一次前端兜底：
+没检测到「PI …」模式就本地回一段「Thanks for your message. To proceed… need your PI number…」并不发请求。
+这个 state 刷新页面 / 关闭重开挂件就丢，而消息记录还在 → 已经验证过的客户会再次被 canned 文案问 PI。
+
+已把这段前端门槛废掉（条件改成 `false`）；所有消息都走后端，由 `class-after-sale.php` 的
+服务端硬门槛决定是问 PI 还是进入回答。验证的有效期在服务端（`wp_lisun_pi_checks`，24 小时），
+浏览器刷新不影响。为让 Cloudflare 取到新 JS，`class-embed.php` 把聊天脚本版本号加了 `.19`。
 
 ## 设置
 

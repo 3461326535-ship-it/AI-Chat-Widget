@@ -17,6 +17,15 @@ class LISUN_Online_Chat_After_Sale {
     const VERIFICATION_TTL = 86400; // 24 hours, independent of message activity.
     const TABLE = 'lisun_pi_checks';
 
+    /** Generic words in product names that must not drive device matching. */
+    const NAME_STOPWORDS = [
+        'test', 'tester', 'testing', 'apparatus', 'machine', 'equipment', 'device',
+        'instrument', 'unit', 'with', 'from', 'for', 'and', 'the', 'of',
+        'to', 'in', 'on', 'at', 'by', 'is', 'it', 'this', 'that', 'model', 'figure',
+        'series', 'type', 'level', 'high', 'low', 'system', 'systems', 'digital',
+        'auto', 'automatic', 'fixture', 'gauge', 'iec',
+    ];
+
     public static function table() {
         global $wpdb;
         return $wpdb->prefix . self::TABLE;
@@ -137,7 +146,7 @@ class LISUN_Online_Chat_After_Sale {
                 return self::reply(self::not_found_text($pi));
             }
             if (empty($res['order']['items'])) {
-                return self::reply('The order was found but has no listed products. Please confirm the PI or contact our service team.');
+                return self::reply('I found the order, but there are no products listed on it. Could you double-check the PI number?');
             }
             $res['warranty'] = LISUN_Online_Chat_ERP::warranty_for($res['order']);
             $state = self::save_verified($sid, $res);
@@ -155,10 +164,14 @@ class LISUN_Online_Chat_After_Sale {
         $items = $state['order']['items'];
         $focus = self::focus_codes($query, $items);
         if (!$focus && preg_match('/^\s*(?:#|no\.?\s*)?\d{1,2}[.)]?\s*$/i', $query)) {
-            return self::reply('That number is not on the product list. Please confirm the model or list number.');
+            return self::reply("I don't see a number like that on your order. Which instrument is it? The model name or a quick description is fine.");
         }
         if (count($focus) > 1) {
-            return self::reply('Please select one product at a time by its number on the order list.');
+            $names = [];
+            foreach ($items as $it) {
+                if (in_array($it['code'], $focus, true)) $names[] = $it['name'] . ' (' . $it['code'] . ')';
+            }
+            return self::reply('Your order has ' . implode(' and ', $names) . ' — which one do you mean?');
         }
         if ($focus && ($state['selected_product_code'] ?? '') !== $focus[0]) {
             $state['selected_product_code'] = $focus[0];
@@ -168,7 +181,7 @@ class LISUN_Online_Chat_After_Sale {
             if (!$saved) return self::reply(self::unavailable_text());
         }
         if (count($items) > 1 && empty($state['selected_product_code'])) {
-            return self::reply('Which product do you need help with? Please send its model or list number.');
+            return self::reply('Which instrument are you having trouble with? You can tell me the model, or just describe what it looks like.');
         }
         $profile['piData'] = $state;   // engine manual_context() reads this
         return null;
@@ -181,47 +194,60 @@ class LISUN_Online_Chat_After_Sale {
     /* ── messages ───────────────────────────────────────────── */
 
     public static function ask_pi_text() {
-        return 'To help with your after-sales issue, please send me the PI number shown on your Warranty Card. '
-             . 'It lets me look up your order and the products covered by it.';
+        return "Could you send me the PI number from your Warranty Card? I'll pull up your order and see what's on it.";
     }
 
     public static function not_found_text($pi) {
-        return "I couldn't find an order with the PI number {$pi}. Please check the number on your Warranty Card "
-             . 'and send it again (it usually starts with PILS).';
+        return "I couldn't find an order with that PI number ({$pi}). Could you check it again on your Warranty Card? "
+             . 'It usually starts with PILS.';
     }
 
     public static function unavailable_text() {
-        return "I'm sorry — the order verification system is temporarily unavailable, so I can't check the PI number right now. "
-             . 'Please try again in a few minutes. If it still fails, contact our service team at Sales@Lisungroup.com.';
+        return "Sorry, I can't reach our order system right now. Please try again in a few minutes — "
+             . 'if it still doesn\'t work, email our service team at Sales@Lisungroup.com.';
     }
 
+    /**
+     * Stable opening line of the PI-verified message. handle_chat() uses it to
+     * trim the model history after a PI switch, so keep it in one place.
+     */
+    public static function verification_marker($pi) {
+        return 'Thanks — I found your order for PI ' . $pi;
+    }
+
+    /**
+     * Confirmation after the PI was verified. Written as a person would talk:
+     * a short natural sentence instead of a numbered table dump.
+     */
     public static function verified_text(array $state) {
         $order = $state['order'] ?? [];
         $items = $order['items'] ?? [];
         $pi    = $state['pi_number'] ?? ($order['code'] ?? '');
-        $lines = ["Thank you — PI number {$pi} has been verified against our order records."];
+        $n     = count($items);
 
-        if (!$items) {
-            $lines[] = "No products are listed on this order. Please check the PI number on your Warranty Card.";
-            return implode("\n\n", $lines);
+        if (!$n) {
+            return "I found the order, but there are no products listed on it. Could you double-check the PI number on your Warranty Card?";
         }
 
-        $lines[] = "Products on this order:";
-        $i = 1;
-        foreach ($items as $it) {
-            $lines[] = $i . '. ' . $it['code'] . ' — ' . $it['name']
-                     . ($it['quantity'] > 0 ? ' (qty ' . self::fmt_qty($it['quantity']) . ')' : '');
-            $i++;
-        }
+        $fmt = function ($it) { return $it['name'] . ' (' . $it['code'] . ')'; };
 
-        $lines[] = self::warranty_text($state['warranty'] ?? []);
-
-        if (count($items) > 1) {
-            $lines[] = "Which of these products do you need help with? Please also tell me what is happening and any error message shown.";
+        $reply = self::verification_marker($pi) . '.';
+        if ($n === 1) {
+            $reply .= " It's the " . $fmt($items[0]) . '.';
+        } elseif ($n <= 3) {
+            $parts = array_map($fmt, $items);
+            $last = array_pop($parts);
+            $reply .= " You've got the " . implode(', ', $parts) . ' and the ' . $last . '.';
         } else {
-            $lines[] = "What is happening with your {$items[0]['name']}? Please describe the problem and any error message shown.";
+            $sample = array_map($fmt, array_slice($items, 0, 3));
+            $reply .= " There are {$n} instruments on it, including the " . implode(', the ', $sample) . ' — and a few others.';
         }
-        return implode("\n", $lines);
+
+        $reply .= ' ' . self::warranty_text($state['warranty'] ?? []);
+        $reply .= $n === 1
+            ? " What's going on with it?"
+            : ' Which one are you having trouble with?';
+        return $reply;
     }
 
     public static function warranty_text(array $w) {
@@ -230,20 +256,20 @@ class LISUN_Online_Chat_After_Sale {
         $base  = $w['base_date'] ?? '';
         if ($state === 'active') {
             if (($w['basis'] ?? '') === 'ship_date') {
-                return "Warranty: covered by the 24-month warranty until {$until} (from the shipment date {$base}).";
+                return "It's covered by the 24-month warranty until {$until}.";
             }
-            return "Warranty: the 24-month warranty period runs until {$until} (estimated from the contract date {$base}; the shipment date is not recorded).";
+            return "The 24-month warranty should run until {$until} — that's estimated from the contract date ({$base}), as the shipment date isn't recorded yet.";
         }
         if ($state === 'expired' && ($w['basis'] ?? '') === 'contract_date_estimate') {
-            return "The estimated 24-month warranty end date was {$until}, based on the contract date {$base}. The shipment date is missing, so our service team needs to confirm coverage.";
+            return "The estimated end of the 24-month warranty was {$until}, based on the contract date ({$base}). The shipment date is missing, so our service team needs to confirm whether it's still covered.";
         }
         if ($state === 'expired') {
-            return "Warranty: the 24-month warranty period ended on {$until}.";
+            return "The 24-month warranty ended on {$until}.";
         }
         if ($state === 'not_started') {
-            return "Warranty: the 24-month warranty period starts when the order ships. This order has not shipped yet.";
+            return "The order hasn't shipped yet, so the 24-month warranty hasn't started.";
         }
-        return "Warranty: 24 months from shipment. The shipment date is not recorded on this order, so I can't calculate the end date.";
+        return "The 24-month warranty runs from shipment — the shipment date isn't recorded on this order yet.";
     }
 
     /** Short warranty description for the model context. */
@@ -329,6 +355,31 @@ class LISUN_Online_Chat_After_Sale {
             }
         }
         if ($hits) return array_values(array_unique($hits));
+
+        // Customers say "the glow wire tester", not the ERP code. Match the
+        // distinctive words of the product name; the most specific name wins.
+        $ql = strtolower((string) $query);
+        $name_hits = [];
+        foreach ($items as $it) {
+            $name = strtolower((string) ($it['name'] ?? ''));
+            if ($name === '') continue;
+            $sig = [];
+            foreach (preg_split('/[^a-z0-9]+/', $name) as $tok) {
+                if (strlen($tok) < 3) continue;
+                if (in_array($tok, self::NAME_STOPWORDS, true)) continue;
+                $sig[$tok] = true;
+            }
+            $count = 0;
+            foreach (array_keys($sig) as $tok) {
+                if (preg_match('/(?<![a-z0-9])' . preg_quote($tok, '/') . '(?![a-z0-9])/i', $ql)) $count++;
+            }
+            if ($count > 0) $name_hits[$it['code']] = $count;
+        }
+        if ($name_hits) {
+            arsort($name_hits);
+            $max = reset($name_hits);
+            return array_keys(array_filter($name_hits, function ($c) use ($max) { return $c === $max; }));
+        }
 
         $trim = trim((string) $query);
         if (preg_match('/^\s*(?:#|no\.?\s*)?(\d{1,2})\s*[.)]?\s*$/i', $trim, $m)) {

@@ -19,7 +19,7 @@ $profile = ['name' => 'Probe', 'company' => 'Probe Co', 'email' => 'probe@exampl
 $S = 'LISUN_Online_Chat_After_Sale';
 
 $r = $S::handle($sid, 'PILS20260654', $profile, 'after_sale');
-check('PI verified (setup)', is_array($r) && stripos($r['response'], 'verified') !== false);
+check('PI verified (setup)', is_array($r) && stripos($r['response'], 'found your order') !== false);
 check("select ZRS-3H", $S::handle($sid, "ZRS-3H", $profile, "after_sale") === null);
 $state = $S::get_state($sid);
 $profile['piData'] = $state;
