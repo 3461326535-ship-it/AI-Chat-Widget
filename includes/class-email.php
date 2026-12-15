@@ -416,8 +416,41 @@ HTML;
     }
 
     /**
+     * Bubbles for one stored message. New messages persist the same messages[]
+     * array the widget rendered (incl. the 'status' bubble). Old messages fall
+     * back to splitting the text on blank lines.
+     */
+    private static function message_bubbles($msg) {
+        $raw = $msg['bubbles'] ?? null;
+        $arr = null;
+        if (is_string($raw) && $raw !== '') $arr = json_decode($raw, true);
+        elseif (is_array($raw)) $arr = $raw;
+        if (!is_array($arr) || empty($arr)) {
+            $content = (string) ($msg['content'] ?? '');
+            if ($content === '') return [];
+            if (($msg['role'] ?? '') !== 'user' && class_exists('LISUN_Online_Chat_After_Sale')) {
+                $arr = LISUN_Online_Chat_After_Sale::text_to_messages($content);
+            } else {
+                $arr = [['type' => 'text', 'content' => $content]];
+            }
+        }
+        $out = [];
+        foreach ($arr as $b) {
+            if (is_array($b)) {
+                $text = $b['content'] ?? ($b['text'] ?? '');
+                $out[] = ['type' => (string) ($b['type'] ?? 'text'), 'content' => (string) $text];
+            } elseif (is_string($b) && $b !== '') {
+                $out[] = ['type' => 'text', 'content' => $b];
+            }
+        }
+        return $out;
+    }
+
+    /**
      * Format messages as customer-facing chat bubbles.
-     * Staff messages on the left (gray), customer messages on the right (blue).
+     * Uses the stored messages[] bubbles (multiple bubbles stay multiple,
+     * including the 'One moment…' one). Bubble width fits its content, like
+     * the internal notification mail, instead of a fixed 460px block.
      */
     private static function format_customer_transcript($messages) {
         if (empty($messages)) {
@@ -427,9 +460,6 @@ HTML;
         $html = '';
         foreach ($messages as $msg) {
             $is_user  = ($msg['role'] ?? '') === 'user';
-            $content  = esc_html($msg['content'] ?? '');
-            $content  = nl2br($content);
-            $content  = self::render_attachments_in_text($content);
 
             // Time
             $timestamp = $msg['created_at'] ?? $msg['timestamp'] ?? '';
@@ -443,30 +473,47 @@ HTML;
                 } catch (\Throwable $e) { $time = ''; }
             }
 
-            if ($is_user) {
-                // Customer message — right-aligned, blue bubble
-                $html .= <<<BUBBLE
-    <div style="margin-bottom:20px;">
-      <div style="max-width:460px;margin-left:auto;">
-        <div style="font-size:11px;color:#9ca3af;margin-bottom:4px;text-align:right;">{$time}</div>
-        <div style="background:#3b82f6;padding:12px 16px;border-radius:16px 16px 4px 16px;font-size:14px;line-height:1.5;color:#fff;">
-          {$content}
-        </div>
+            $bubbles = self::message_bubbles($msg);
+            if (!$bubbles) $bubbles = [['type' => 'text', 'content' => (string) ($msg['content'] ?? '')]];
+            $n = count($bubbles);
+            foreach ($bubbles as $bi => $b) {
+                $btext = esc_html($b['content'] ?? '');
+                $btext = nl2br($btext);
+                $btext = self::render_attachments_in_text($btext);
+                $mb = ($bi === $n - 1) ? '20px' : '4px';
+                $time_html = $bi === 0
+                    ? '<div style="font-size:11px;color:#9ca3af;margin-bottom:4px;padding:0 4px;' . ($is_user ? 'text-align:right;' : '') . '">' . $time . '</div>'
+                    : '';
+                $is_status = ($b['type'] ?? '') === 'status';
+
+                if ($is_status) {
+                    $html .= <<<BUBBLE
+    <div style="margin-bottom:{$mb};">
+      {$time_html}
+      <div style="font-size:12px;line-height:1.5;color:#9ca3af;font-style:italic;padding:0 6px;">
+        {$btext}
       </div>
     </div>
 BUBBLE;
-            } else {
-                // Staff/AI message — left-aligned, gray bubble
-                $html .= <<<BUBBLE
-    <div style="margin-bottom:20px;">
-      <div style="max-width:460px;">
-        <div style="font-size:11px;color:#9ca3af;margin-bottom:4px;">{$time}</div>
-        <div style="background:#f3f4f6;padding:12px 16px;border-radius:16px 16px 16px 4px;font-size:14px;line-height:1.5;color:#374151;">
-          {$content}
-        </div>
+                } elseif ($is_user) {
+                    $html .= <<<BUBBLE
+    <div style="margin-bottom:{$mb};display:flex;flex-direction:column;align-items:flex-end;">
+      {$time_html}
+      <div style="max-width:460px;background:#3b82f6;padding:12px 16px;border-radius:16px 16px 4px 16px;font-size:14px;line-height:1.5;color:#fff;">
+        {$btext}
       </div>
     </div>
 BUBBLE;
+                } else {
+                    $html .= <<<BUBBLE
+    <div style="margin-bottom:{$mb};display:flex;flex-direction:column;align-items:flex-start;">
+      {$time_html}
+      <div style="max-width:460px;background:#f3f4f6;padding:12px 16px;border-radius:16px 16px 16px 4px;font-size:14px;line-height:1.5;color:#374151;">
+        {$btext}
+      </div>
+    </div>
+BUBBLE;
+                }
             }
         }
 
@@ -1233,27 +1280,43 @@ PROMPT;
             $radius      = $is_user ? '16px 16px 4px 16px' : '16px 16px 16px 4px';
             $border      = $is_user ? '' : 'border:1px solid #e2e8f0;';
             $label       = $is_user ? 'Customer' : 'LISUN AI';
-            $margin_bot  = $is_last ? '0' : '16px';
 
-            // Format content: escape HTML, nl2br, then render attachment markers
-            // ([Image] and [Document] have no HTML-special chars so survive esc_html)
-            $content = esc_html($msg['content'] ?? '');
-            $content = nl2br($content);
-            $content = self::render_attachments_in_text($content);
-            $content = preg_replace('/\*\*(.+?)\*\*/', '<strong>$1</strong>', $content);
-
-            // Sources (AI messages only) — only show those actually referenced
+            // Sources (AI messages only) — attached once, under the last bubble.
             $sources_html = self::render_sources_html($msg);
 
-            $html .= <<<BUBBLE
-<div style="margin-bottom:{$margin_bot};display:flex;flex-direction:column;align-items:{$align};">
-  <div style="font-size:10px;color:#94a3b8;margin-bottom:3px;padding:0 4px;">{$label} · {$time}</div>
+            $bubbles = self::message_bubbles($msg);
+            if (!$bubbles) $bubbles = [['type' => 'text', 'content' => (string) ($msg['content'] ?? '')]];
+            $nb = count($bubbles);
+            foreach ($bubbles as $bi => $b) {
+                $content = esc_html($b['content'] ?? '');
+                $content = nl2br($content);
+                $content = self::render_attachments_in_text($content);
+                $content = preg_replace('/\*\*(.+?)\*\*/', '<strong>$1</strong>', $content);
+                $is_status = ($b['type'] ?? '') === 'status';
+                $margin_one = ($is_last && $bi === $nb - 1) ? '0' : (($bi === $nb - 1) ? '16px' : '4px');
+                $src_one = ($bi === $nb - 1) ? $sources_html : '';
+                $label_html = $bi === 0
+                    ? '<div style="font-size:10px;color:#94a3b8;margin-bottom:3px;padding:0 4px;">' . esc_html($label) . ' · ' . esc_html($time) . '</div>'
+                    : '';
+                if ($is_status) {
+                    $html .= <<<BUBBLE
+<div style="margin-bottom:{$margin_one};display:flex;flex-direction:column;align-items:{$align};">
+  {$label_html}
+  <div style="font-size:12px;line-height:1.5;color:#94a3b8;font-style:italic;padding:0 6px;">{$content}</div>
+</div>
+BUBBLE;
+                } else {
+                    $html .= <<<BUBBLE
+<div style="margin-bottom:{$margin_one};display:flex;flex-direction:column;align-items:{$align};">
+  {$label_html}
   <div style="max-width:80%;background:{$bubble_bg};color:{$text_color};padding:10px 14px;border-radius:{$radius};font-size:14px;line-height:1.5;{$border}">
     {$content}
-    {$sources_html}
+    {$src_one}
   </div>
 </div>
 BUBBLE;
+                }
+            }
         }
 
         return $html;
@@ -1529,8 +1592,10 @@ TRACKING;
             if (!$profile) $profile = [];
             $messages  = LISUN_Online_Chat_Session::get_messages($sid);
 
-            // Re-check dedup in case a manual resend won the race.
-            if (!empty($profile['emailSent']) || (int) ($profile['emailMsgCount'] ?? 0) >= $msg_count) {
+            // Re-check dedup in case a manual resend won the race. Only a
+            // *successful* send (emailSent=1) counts — a failed attempt leaves
+            // email_msg_count equal to msg_count and used to block retries forever.
+            if (!empty($profile['emailSent']) && (int) ($profile['emailMsgCount'] ?? 0) >= $msg_count) {
                 continue;
             }
 

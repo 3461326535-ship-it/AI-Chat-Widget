@@ -253,6 +253,7 @@ class LISUN_Online_Chat_Session {
             'email_msg_count'  => (int) ($profile['emailMsgCount'] ?? 0),
             'customer_email_sent'       => !empty($profile['customerEmailSent']) ? 1 : 0,
             'customer_email_open_count' => (int) ($profile['customerEmailOpenCount'] ?? 0),
+            'customer_email_opened'     => !empty($profile['customerEmailOpened']) ? 1 : 0,
             'last_seen'        => $now,
             // Visitor tracking fields
             'landing_url'      => mb_substr($profile['landingUrl'] ?? '', 0, 1024),
@@ -309,6 +310,18 @@ class LISUN_Online_Chat_Session {
             $data['customer_email_sent_at'] = null;
         }
 
+        // customer_email_opened_at
+        if (!empty($profile['customerEmailOpenedAt'])) {
+            $ceoa = $profile['customerEmailOpenedAt'];
+            if (is_numeric($ceoa) && $ceoa > 1000000000000) {
+                $data['customer_email_opened_at'] = gmdate('Y-m-d H:i:s', (int) ($ceoa / 1000));
+            } else {
+                $data['customer_email_opened_at'] = $ceoa;
+            }
+        } else {
+            $data['customer_email_opened_at'] = null;
+        }
+
         // customer_email_error
         $data['customer_email_error'] = !empty($profile['customerEmailError']) ? mb_substr($profile['customerEmailError'], 0, 500) : null;
 
@@ -317,6 +330,19 @@ class LISUN_Online_Chat_Session {
             "SELECT COUNT(*) FROM {$wpdb->prefix}lisun_profiles WHERE session_id = %s",
             $session_id
         ));
+
+        // Partial callers (['name'=>...] etc.) must not wipe mail status.
+        if ($existing) {
+            $mail_status = [
+                'emailSent' => 'email_sent', 'emailSentAt' => 'email_sent_at', 'emailMsgCount' => 'email_msg_count',
+                'customerEmailSent' => 'customer_email_sent', 'customerEmailSentAt' => 'customer_email_sent_at',
+                'customerEmailError' => 'customer_email_error', 'customerEmailOpenCount' => 'customer_email_open_count',
+                'customerEmailOpened' => 'customer_email_opened', 'customerEmailOpenedAt' => 'customer_email_opened_at',
+            ];
+            foreach ($mail_status as $camel => $col) {
+                if (!array_key_exists($camel, $profile)) unset($data[$col]);
+            }
+        }
 
         // 线索 ID 是独立于 session_id 的正式字段，第一次建 profile 时生成；
         // 部分调用方传的是不含 leadId 的旧数组，不能因此把已有的值清掉。
@@ -405,13 +431,16 @@ class LISUN_Online_Chat_Session {
      * @param string $role       'user' or 'assistant'
      * @param string $content
      */
-    public static function add_message($session_id, $role, $content, $sources = null) {
+    public static function add_message($session_id, $role, $content, $sources = null, $bubbles = null) {
         global $wpdb;
 
         // Assistant messages start as unread; user messages are always read
         $is_read = ($role === 'assistant') ? 0 : 1;
 
         $sources_json = is_array($sources) ? json_encode($sources) : null;
+        // Bubbles the widget actually shows for this response (messages[]).
+        // Stored so the email transcript can show the same separate bubbles.
+        $bubbles_json = is_array($bubbles) && $bubbles ? json_encode($bubbles) : null;
 
         $wpdb->insert(
             "{$wpdb->prefix}lisun_messages",
@@ -420,10 +449,11 @@ class LISUN_Online_Chat_Session {
                 'role'       => $role,
                 'content'    => $content,
                 'sources'    => $sources_json,
+                'bubbles'    => $bubbles_json,
                 'created_at' => current_time('mysql'),
                 'is_read'    => $is_read,
             ],
-            ['%s', '%s', '%s', '%s', '%s', '%d']
+            ['%s', '%s', '%s', '%s', '%s', '%s', '%d']
         );
 
         // Prune: keep only last 200 messages per session
@@ -471,7 +501,7 @@ class LISUN_Online_Chat_Session {
         global $wpdb;
 
         return $wpdb->get_results($wpdb->prepare(
-            "SELECT id, role, content, sources, created_at FROM {$wpdb->prefix}lisun_messages
+            "SELECT id, role, content, sources, bubbles, created_at FROM {$wpdb->prefix}lisun_messages
              WHERE session_id = %s ORDER BY id ASC LIMIT 200",
             $session_id
         ), ARRAY_A) ?: [];
@@ -969,6 +999,15 @@ class LISUN_Online_Chat_Session {
             'emailSent'       => !empty($row['email_sent']),
             'emailSentAt'     => $row['email_sent_at'] ? strtotime($row['email_sent_at']) * 1000 : 0,
             'emailMsgCount'   => (int) ($row['email_msg_count'] ?? 0),
+            // These were saved by save_profile() but NEVER read back — so every
+            // profile save (e.g. sending the internal mail) reset the customer
+            // recap status to 未发送. Read them all here.
+            'customerEmailSent'    => !empty($row['customer_email_sent']),
+            'customerEmailSentAt'  => !empty($row['customer_email_sent_at']) ? strtotime($row['customer_email_sent_at']) * 1000 : 0,
+            'customerEmailError'   => $row['customer_email_error'] ?? '',
+            'customerEmailOpenCount' => (int) ($row['customer_email_open_count'] ?? 0),
+            'customerEmailOpened'   => !empty($row['customer_email_opened']),
+            'customerEmailOpenedAt' => !empty($row['customer_email_opened_at']) ? strtotime($row['customer_email_opened_at']) * 1000 : 0,
             'firstSeen'       => !empty($row['first_seen']) ? strtotime($row['first_seen']) * 1000 : (time() * 1000),
             'lastSeen'        => !empty($row['last_seen']) ? strtotime($row['last_seen']) * 1000 : (time() * 1000),
             // Visitor tracking

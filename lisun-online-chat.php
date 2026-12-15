@@ -493,6 +493,11 @@ function lisun_online_chat_ensure_columns() {
         if (!in_array('sources', $cols)) {
             $wpdb->query("ALTER TABLE {$table} ADD COLUMN sources TEXT DEFAULT NULL AFTER content");
         }
+        if (!in_array('bubbles', $cols)) {
+            // The multi-bubble structure shown in the widget (messages[]) so the
+            // emails can re-render the same bubbles instead of one merged blob.
+            $wpdb->query("ALTER TABLE {$table} ADD COLUMN bubbles LONGTEXT DEFAULT NULL AFTER sources");
+        }
     }
 
     // ── Ensure lisun_profiles has consultation_type ──
@@ -593,6 +598,12 @@ function lisun_online_chat_ensure_columns() {
         }
         if (!in_array('customer_email_open_count', $cols2)) {
             $wpdb->query("ALTER TABLE {$table2} ADD COLUMN customer_email_open_count INT UNSIGNED DEFAULT 0 AFTER customer_email_error");
+        }
+        if (!in_array('customer_email_opened', $cols2)) {
+            $wpdb->query("ALTER TABLE {$table2} ADD COLUMN customer_email_opened TINYINT(1) DEFAULT 0 AFTER customer_email_open_count");
+        }
+        if (!in_array('customer_email_opened_at', $cols2)) {
+            $wpdb->query("ALTER TABLE {$table2} ADD COLUMN customer_email_opened_at DATETIME DEFAULT NULL AFTER customer_email_opened");
         }
         // ── Three-stage conversation state machine columns ──
         if (!in_array('conversation_stage', $cols2)) {

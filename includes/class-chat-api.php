@@ -384,14 +384,17 @@ class LISUN_Online_Chat_API {
         if ($consult_type === 'after_sale' && class_exists('LISUN_Online_Chat_After_Sale')) {
             $as_reply = LISUN_Online_Chat_After_Sale::handle($sid, $query, $profile, $consult_type, $history);
             if (is_array($as_reply)) {
-                LISUN_Online_Chat_Session::add_message($sid, 'assistant', $as_reply['response'], $as_reply['sources'] ?? []);
+                $reply_messages = $as_reply['messages'] ?? LISUN_Online_Chat_After_Sale::text_to_messages($as_reply['response']);
+                // Persist the bubbles too, so the emails show the same separated
+                // bubbles (incl. the 'One moment — let me pull up your order.' one).
+                LISUN_Online_Chat_Session::add_message($sid, 'assistant', $as_reply['response'], $as_reply['sources'] ?? [], $reply_messages);
                 LISUN_Online_Chat_Session::touch_session($sid);
                 return new WP_REST_Response([
                     'response' => $as_reply['response'],
                     'source'   => $as_reply['source'] ?? 'after_sale',
                     'sources'  => $as_reply['sources'] ?? [],
                     // One API response = several chat bubbles, rendered in order.
-                    'messages' => $as_reply['messages'] ?? LISUN_Online_Chat_After_Sale::text_to_messages($as_reply['response']),
+                    'messages' => $reply_messages,
                 ], 200);
             }
         }
@@ -487,8 +490,16 @@ class LISUN_Online_Chat_API {
         // Generate response (pass stage result for stage-aware question quota)
         $result = LISUN_Online_Chat_Engine::generate_response($effective_query, $history, $profile_ctx, $consult_type, $images, $documents, $profile, $stage_result);
 
-        // Save AI response (with sources for admin review)
-        LISUN_Online_Chat_Session::add_message($sid, 'assistant', $result['response'], $result['sources']);
+        // After-sales: the reply the widget actually shows is several short bubbles.
+        $bubbles = null;
+        if ($consult_type === 'after_sale' && class_exists('LISUN_Online_Chat_After_Sale')) {
+            $bubbles = !empty($result['messages']) && is_array($result['messages'])
+                ? $result['messages']
+                : LISUN_Online_Chat_After_Sale::text_to_messages($result['response']);
+        }
+
+        // Save AI response (with sources for admin review; bubbles for the emails)
+        LISUN_Online_Chat_Session::add_message($sid, 'assistant', $result['response'], $result['sources'], $bubbles);
 
         // Touch session
         LISUN_Online_Chat_Session::touch_session($sid);
@@ -498,12 +509,7 @@ class LISUN_Online_Chat_API {
             'source'   => $result['source'],
             'sources'  => $result['sources'],
         ];
-        // After-sales: send the reply as several short bubbles in one response.
-        if ($consult_type === 'after_sale' && class_exists('LISUN_Online_Chat_After_Sale')) {
-            $resp['messages'] = !empty($result['messages']) && is_array($result['messages'])
-                ? $result['messages']
-                : LISUN_Online_Chat_After_Sale::text_to_messages($result['response']);
-        }
+        if ($bubbles) $resp['messages'] = $bubbles;
         return new WP_REST_Response($resp, 200);
     }
 
@@ -902,8 +908,10 @@ class LISUN_Online_Chat_API {
             ], 200);
         }
 
-        // Duplicate prevention
-        if ($profile && $msg_count <= ($profile['emailMsgCount'] ?? 0)) {
+        // Duplicate prevention — only when a notification was actually sent.
+        // (A failed attempt leaves emailSent=false but may already have set
+        // emailMsgCount; it must be retried, not treated as "already submitted".)
+        if ($profile && !empty($profile['emailSent']) && $msg_count <= ($profile['emailMsgCount'] ?? 0)) {
             return new WP_REST_Response([
                 'ok'       => true,
                 'response' => 'Your inquiry has already been submitted. Our sales team will contact you soon!',
