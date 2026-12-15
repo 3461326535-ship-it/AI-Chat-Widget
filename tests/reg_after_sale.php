@@ -157,6 +157,30 @@ check('text split on blank lines', count($t3) === 3 && ($t3[0]['type'] ?? '') ==
 check('short leading piece glued to next', count($AS::text_to_messages("Hi\n\nThis is a longer paragraph with plenty of words so that it reads as a real sentence.")) === 1);
 check('single paragraph → one bubble', count($AS::text_to_messages('Just one line.')) === 1);
 
+echo "\n[12] naming a device only → short ack, no troubleshooting\n";
+check('device name only is selection-only', $AS::is_device_selection_only('Glow-Wire Test Apparatus', $named, ['ZRS-3H']));
+check('code only is selection-only', $AS::is_device_selection_only('ZRS-3H', $named, ['ZRS-3H']));
+check('"the glow wire tester" is selection-only', $AS::is_device_selection_only('the glow wire tester', $named, ['ZRS-3H']));
+check('"the first one" is selection-only', $AS::is_device_selection_only('the first one', $named, ['ZRS-3H']));
+check('"2" is selection-only', $AS::is_device_selection_only('2', $named, ['IK06']));
+check('device + symptom is NOT selection-only', !$AS::is_device_selection_only('Glow-Wire Test Apparatus. What should I do if the temperature fails to reach the set value?', $named, ['ZRS-3H']));
+check('symptom only is NOT selection-only', !$AS::is_device_selection_only('temperature fails to reach the set value', $named, ['ZRS-3H']));
+
+echo "\n[13] one generic word must not switch the selected device\n";
+$q = 'What should I do if the temperature fails to reach the set value?';
+check('old behaviour: single word "temperature" matched TMP-8', $AS::focus_codes($q, $named, 1) === ['TMP-8']);
+check('with min 2 hits: no switch', $AS::focus_codes($q, $named, 2) === []);
+check('multi-word device name still switches', $AS::focus_codes('the needle flame tester', $named, 2) === ['ZY-3']);
+check('explicit code still switches', $AS::focus_codes('ZRS-3H', $named, 2) === ['ZRS-3H']);
+
+echo "\n[14] device name stripped from the manual search query\n";
+$sq = 'About Glow-Wire Test Apparatus. What should I do if the temperature fails to reach the set value?';
+$clean = $AS::strip_device_terms($sq, $named, ['ZRS-3H']);
+check('device name removed', stripos($clean, 'glow') === false && stripos($clean, 'apparatus') === false, $clean);
+check('symptom kept', stripos($clean, 'temperature') !== false && stripos($clean, 'set value') !== false);
+check('code removed too', stripos($AS::strip_device_terms('ZRS-3H temperature is low', $named, ['ZRS-3H']), 'ZRS') === false);
+check('non-device query unchanged', $AS::strip_device_terms('staying low and steady', $named, ['ZRS-3H']) === 'staying low and steady');
+
 echo "\n" . str_repeat('-', 60) . "\n";
 echo $fail === 0 ? "✅ 通过\n" : "❌ 失败 {$fail} 项\n";
 exit($fail === 0 ? 0 : 1);

@@ -162,7 +162,10 @@ class LISUN_Online_Chat_After_Sale {
         }
 
         $items = $state['order']['items'];
-        $focus = self::focus_codes($query, $items);
+        // Once a device is chosen, only an explicit model code or a multi-word
+        // name match may switch it. A generic word from a symptom ("temperature")
+        // must not jump to another instrument (it matched TMP-8 before).
+        $focus = self::focus_codes($query, $items, !empty($state['selected_product_code']) ? 2 : 1);
         if (!$focus && preg_match('/^\s*(?:#|no\.?\s*)?\d{1,2}[.)]?\s*$/i', $query)) {
             return self::reply("I don't see a number like that on your order. Which instrument is it? The model name or a quick description is fine.");
         }
@@ -182,6 +185,19 @@ class LISUN_Online_Chat_After_Sale {
         }
         if (count($items) > 1 && empty($state['selected_product_code'])) {
             return self::reply('Which instrument are you having trouble with? You can tell me the model, or just describe what it looks like.');
+        }
+        // The customer just picked the device — e.g. "Glow-Wire Test Apparatus" —
+        // and has NOT described a symptom yet. Acknowledge and ask; do NOT call
+        // the model / retrieve manuals (it used to dump eager troubleshooting tips).
+        if (!empty($state['selected_product_code'])) {
+            $sel = null;
+            foreach ($items as $it) {
+                if (($it['code'] ?? '') === $state['selected_product_code']) { $sel = $it; break; }
+            }
+            if ($sel && self::is_device_selection_only($query, $items, [$state['selected_product_code']])) {
+                $profile['piData'] = $state;
+                return self::reply("Got it — the {$sel['name']} ({$sel['code']}). What's it doing?");
+            }
         }
         $profile['piData'] = $state;   // engine manual_context() reads this
         return null;
@@ -387,7 +403,7 @@ class LISUN_Online_Chat_After_Sale {
      *
      * @return string[] codes
      */
-    public static function focus_codes($query, array $items) {
+    public static function focus_codes($query, array $items, $min_name_hits = 1) {
         $q = strtoupper((string) $query);
 
         $hits = [];
@@ -424,6 +440,7 @@ class LISUN_Online_Chat_After_Sale {
         if ($name_hits) {
             arsort($name_hits);
             $max = reset($name_hits);
+            if ($max < $min_name_hits) return [];
             return array_keys(array_filter($name_hits, function ($c) use ($max) { return $c === $max; }));
         }
 
@@ -441,6 +458,64 @@ class LISUN_Online_Chat_After_Sale {
             return [$items[count($items) - 1]['code']];
         }
         return [];
+    }
+
+    /**
+     * Remove the already-known device name/code from a search query.
+     * "About Glow-Wire Test Apparatus. What should I do if the temperature fails…"
+     * ranks 5.3/5.2 above the exact 9.2.1 troubleshooting section because
+     * "glow/wire/apparatus" matches procedure text everywhere. The device is
+     * already locked, so strip it and let the symptom words drive the search.
+     */
+    public static function strip_device_terms($query, array $items, array $codes) {
+        $q = mb_strtolower((string) $query);
+        foreach ($items as $it) {
+            if (!in_array($it['code'] ?? '', $codes, true)) continue;
+            $cn = preg_replace('/[^a-z0-9]/', '', mb_strtolower((string) ($it['code'] ?? '')));
+            if ($cn !== '') {
+                $q = preg_replace('/' . implode('[^a-z0-9]*', str_split($cn)) . '/i', ' ', $q);
+            }
+            foreach (preg_split('/[^a-z0-9]+/', mb_strtolower((string) ($it['name'] ?? ''))) as $tok) {
+                if (strlen($tok) < 3) continue;
+                $q = preg_replace('/(?<![a-z0-9])' . preg_quote($tok, '/') . '(?![a-z0-9])/i', ' ', $q);
+            }
+        }
+        $q = trim(preg_replace('/\s+/', ' ', $q));
+        return $q !== '' ? $q : (string) $query;
+    }
+
+    /**
+     * True when the message ONLY names the chosen device (no symptom/question):
+     * "Glow-Wire Test Apparatus", "ZRS-3H", "the first one", "2", "about it".
+     * In that case we just confirm the device and ask what is wrong.
+     */
+    public static function is_device_selection_only($query, array $items, array $focus_codes) {
+        if (empty($focus_codes)) return false;
+        $q = mb_strtolower((string) $query);
+        foreach ($items as $it) {
+            if (!in_array($it['code'], $focus_codes, true)) continue;
+            $cn = preg_replace('/[^a-z0-9]/', '', mb_strtolower((string) $it['code']));
+            if ($cn !== '') {
+                $q = preg_replace('/' . implode('[^a-z0-9]*', str_split($cn)) . '/i', ' ', $q);
+            }
+            $name = mb_strtolower((string) ($it['name'] ?? ''));
+            foreach (preg_split('/[^a-z0-9]+/', $name) as $tok) {
+                if ($tok === '' || strlen($tok) < 3) continue;
+                $q = preg_replace('/(?<![a-z0-9])' . preg_quote($tok, '/') . '(?![a-z0-9])/i', ' ', $q);
+            }
+        }
+        $q = preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', $q);
+        $words = preg_split('/\s+/', trim($q));
+        $allowed = ['the','a','an','is','it','its','this','that','one','first','second','third',
+            'fourth','fifth','last','please','yes','ok','okay','thanks','my','i','have','with',
+            'for','about','on','of','and','or','to','do','you','can','tell','me','model',
+            'device','instrument','machine','unit','tester','equipment','apparatus','then','also'];
+        foreach ($words as $w) {
+            if ($w === '' || is_numeric($w)) continue;
+            if (in_array($w, $allowed, true)) continue;
+            return false;
+        }
+        return true;
     }
 
     /**
@@ -506,12 +581,18 @@ class LISUN_Online_Chat_After_Sale {
         if (!$search_codes && count($codes) === 1) $search_codes = $codes;
         if (count($search_codes) !== 1) return ['context' => '', 'sources' => []];
 
-        $chunks = LISUN_Online_Chat_Manual_Index::search($query, $search_codes, 5);
+        // Fewer excerpts = less material for the model to spill out. 3 still
+        // covers the top troubleshooting section for a normal symptom.
+        // The known device name is stripped from the query so it doesn't pollute
+        // the ranking (9.2.1 falls to #4 when "glow wire apparatus" is included).
+        $lookup_query = self::strip_device_terms($query, $items, $search_codes);
+        $chunks = LISUN_Online_Chat_Manual_Index::search($lookup_query, $search_codes, 3);
         if (!$chunks && !empty($history)) {
             // Keyword-less follow-up — search together with the previous real question.
             $prev = self::previous_user_query($history, $query);
             if ($prev !== '') {
-                $chunks = LISUN_Online_Chat_Manual_Index::search($prev . ' ' . $query, $search_codes, 5);
+                $lookup_query = self::strip_device_terms($prev . ' ' . $query, $items, $search_codes);
+                $chunks = LISUN_Online_Chat_Manual_Index::search($lookup_query, $search_codes, 3);
             }
         }
         if (!$chunks) {
@@ -545,36 +626,31 @@ class LISUN_Online_Chat_After_Sale {
     /**
      * Extra system-prompt block added once a PI is verified.
      */
+    /**
+     * Facts the model needs, and nothing more. Tone comes from the short default
+     * persona prompt — we don't stack a second wall of style rules here.
+     */
     public static function prompt_block($profile) {
         $state = is_array($profile) ? ($profile['piData'] ?? null) : null;
         if (empty($state['verified'])) return '';
 
-        $order = $state['order'] ?? [];
-        $items = $order['items'] ?? [];
-        $lines = [
-            'AFTER-SALES — VERIFIED ORDER (LISUN ERP)',
-            'PI number: ' . ($state['pi_number'] ?? '') . ' — verified against our order records.',
-            'Products purchased on this order:',
-        ];
-        foreach ($items as $i => $it) {
-            $lines[] = ($i + 1) . '. ' . $it['code'] . ' — ' . $it['name']
-                     . ' (qty ' . self::fmt_qty($it['quantity'] ?? 0) . ')';
+        $items = $state['order']['items'] ?? [];
+        $selected = $state['selected_product_code'] ?? '';
+        $chosen = null;
+        foreach ($items as $it) {
+            if (($it['code'] ?? '') === $selected) { $chosen = $it; break; }
         }
-        if (!empty($state['selected_product_code'])) {
-            $lines[] = 'Selected product: ' . $state['selected_product_code'] . '. Only use this model for this turn, even if earlier messages mention other devices.';
+        if (!$chosen && count($items) === 1) $chosen = $items[0];
+
+        $lines = ['AFTER-SALES — VERIFIED ORDER (LISUN ERP)'];
+        $lines[] = 'PI: ' . ($state['pi_number'] ?? '') . ' — verified.';
+        if ($chosen) $lines[] = 'This device: ' . $chosen['code'] . ' — ' . $chosen['name'] . '.';
+        if (count($items) > 1) {
+            $codes = array_map(function ($it) { return $it['code'] ?? ''; }, $items);
+            $lines[] = 'Order items: ' . implode(', ', array_filter($codes)) . '. Only help with this device; if they ask about another one, ask which device they mean.';
         }
         $lines[] = 'Warranty: ' . self::warranty_desc($state['warranty'] ?? []);
-        $lines[] = '';
-        $lines[] = 'HOW TO TALK TO THIS CUSTOMER (this overrides any earlier style instruction):';
-        $lines[] = '- Sound like a real LISUN service engineer chatting with a customer: warm, plain English, short sentences. Not a report, not a manual quote.';
-        $lines[] = '- The manual excerpts in Reference data are your own working knowledge. NEVER mention "manual", "section", "chapter", "excerpt", "reference data", or any document/section number. Customers never talk like that. Just say what to check or do.';
-        $lines[] = '- Do NOT open with "The possible causes are ...". Lead with the single most likely thing to try, in plain words (for example: "First, try turning the current knob ..."). Then 1-2 more checks only if they help.';
-        $lines[] = '- Do not fire a numbered questionnaire. Ask at most 1-2 short questions, at the end, only if you really need them to narrow it down.';
-        $lines[] = '- Keep it under about 120 words unless the customer asks for more detail. Plain text only: no bold, no headings. A simple numbered list is fine for steps.';
-        $lines[] = '- Only give advice supported by the excerpts; never invent steps, part names or numbers. If the excerpts do not cover the question, say naturally that you will check with a colleague and get back to them.';
-        $lines[] = '- The customer\'s PI is verified. Only support the products listed above. If they ask about a different product, ask them to confirm the PI number.';
-        $lines[] = '- Do not mention prices, costs or internal ERP details, and do not read the products list back verbatim.';
-        $lines[] = '- If the customer refers to a product by its number in the list above, use that product.';
+        $lines[] = 'Never mention prices, costs or internal ERP details.';
         return implode("\n", $lines);
     }
 }

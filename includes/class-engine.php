@@ -1250,7 +1250,13 @@ class LISUN_Online_Chat_Engine {
         }
         if ($consult_type === 'after_sale') {
             $prompt = get_option('lisun_online_system_prompt_aftersale', '');
-            if (empty($prompt)) $prompt = lisun_online_chat_default_prompt_aftersale();
+            // The old default prompt ("Be patient and thorough" / "Diagnose step
+            // by step") fights the short, human tone. If the saved prompt is still
+            // that untouched legacy default, use the new short default instead.
+            if (empty($prompt) || strpos($prompt, 'Be patient and thorough') !== false) {
+                $prompt = lisun_online_chat_default_prompt_aftersale();
+                update_option('lisun_online_system_prompt_aftersale', $prompt);   // keep Settings in sync
+            }
             return self::replace_agent_placeholders($prompt, 'after_sale');
         }
         // Default / fallback: use pre-sale persona

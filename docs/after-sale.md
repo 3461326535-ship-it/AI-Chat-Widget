@@ -19,10 +19,16 @@
    `generate_response()` 里售后 + 已验证时：
    - 跳过售前 RAG（目录、案例、标准）；
    - 用 `LISUN_Online_Chat_Manual_Index::search()` 只从**该订单选定设备对应说明书**里取片段；
-   - 追加 `prompt_block()`（已验证 PI / 产品 / 保修 / 只能按说明书回答的规则）。
-   - **口吻（2026-12-15 用户反馈）**：像真人售后工程师说话，不要报「第 9.2.1 节」「According to section…」；
-     章节号/手册/摘录只是内部检索依据，不出现给客户。先给最可能的一步，最多再补 1-2 条，
-     问题最多问 1-2 个，不列问卷，不堆粗体。
+   - 追加 `prompt_block()` — 只放事实（PI、当前设备、订单型号、保修）。不再堆口吻 bullet。
+   - **口吻（2026-12-15 结构重写，非堆规则）**：默认售后 prompt 从 1723 字的
+     「Core Rules 1–8 / Be patient and thorough / Diagnose step by step」改成短人设：
+     像人发消息 — 1–2 句、一次一件事、只回答被问的、没听到症状就先问「怎么了」、给一步就等回复。
+   - 上下文瘦身：说明书片段 5→3；`strip_device_terms()` 在检索前把已知设备名从 query 去掉
+     （否则 "glow wire apparatus" 让 5.3/5.2 排前、9.2.1 掉第 4 被截掉）。
+     prompt_block 2508→431 字，manual ctx ~5840→2936 字。
+   - 选设备：`handle()` 在已选设备后用 `focus_codes($q,$items,2)`，单字 "temperature" 不得换设备
+     （之前会把 ZRS-3H 误换成 TMP-8 Multiplex Temperature Tester）；`is_device_selection_only()`
+     判断客户只是报了设备名 → 只回一句 `Got it — the … (code). What's it doing?`，不调模型。
 
 ## 说明书索引
 

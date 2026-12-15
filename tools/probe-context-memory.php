@@ -28,7 +28,7 @@ try {
     echo '   A: ' . mb_substr(str_replace("\n", ' ', $b['response'] ?? ''), 0, 200) . "\n";
     $c = chat('staying low and steady');
     echo '   B: ' . mb_substr(str_replace("\n", ' ', $c['response'] ?? ''), 0, 250) . "\n";
-    check('follow-up remembers the temperature topic (turn 2)', stripos($c['response'] ?? '', 'current') !== false || stripos($c['response'] ?? '', 'knob') !== false || stripos($c['response'] ?? '', 'heating') !== false || stripos($c['response'] ?? '', 'temperature') !== false);
+    check('follow-up remembers the temperature topic (turn 2)', stripos($c['response'] ?? '', 'thermocouple') !== false || stripos($c['response'] ?? '', 'glow-wire') !== false || stripos($c['response'] ?? '', 'temperature') !== false || stripos($c['response'] ?? '', 'heating') !== false);
     check('follow-up has manual sources (history fallback)', !empty($c['sources']));
     $d = chat('ok i get it');
     echo '   C: ' . mb_substr(str_replace("\n", ' ', $d['response'] ?? ''), 0, 200) . "\n";

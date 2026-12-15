@@ -45,14 +45,15 @@ $reply = turn('PILS111111');
 verify_step(stripos($reply['response'], 'estimated') !== false, 'estimated end date in customer reply');
 verify_step(stripos($as::prompt_block($profile), 'estimated') !== false, 'estimated end date in prompt');
 verify_step(is_array(turn('Help')), 'ask which device');
-verify_step(turn('2') === null, 'choose second item');
+$sel = turn('2');
+verify_step(is_array($sel) && stripos($sel['response'], "What's it doing") !== false, 'choose second item → short ack + ask symptom');
 verify_step(turn('It does not start') === null, 'follow-up');
 $as::manual_context($profile, 'It does not start');
 verify_step(LISUN_Online_Chat_Manual_Index::$searched === ['AA-12'], 'only selected manual');
 verify_step(is_array(turn('9')), 'invalid choice does not retrieve previous device');
 verify_step(turn('What is my PI number?') === null, 'ordinary PI question does not change order');
-verify_step(turn('AA-12') === null, 'overlapping product codes');
-verify_step(turn('AA-1') === null && $as::get_state('test')['selected_product_code'] === 'AA-1', 'switch device');
+verify_step(is_array(turn('AA-12')) && $as::get_state('test')['selected_product_code'] === 'AA-12', 'same device by name → ack');
+verify_step(is_array(turn('AA-1')) && $as::get_state('test')['selected_product_code'] === 'AA-1', 'switch device → ack');
 foreach ([['ok'=>true,'found'=>false], ['ok'=>false,'error'=>'unavailable'], ['ok'=>true,'found'=>true,'order'=>['items'=>[]]]] as $failure) {
     $lookup = $failure;
     verify_step(is_array(turn('PILS222222')) && !$as::get_state('test'), 'failed replacement clears selection');
