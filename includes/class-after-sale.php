@@ -88,6 +88,15 @@ class LISUN_Online_Chat_After_Sale {
             'warranty'   => $res['warranty'],
             'checked_at' => $res['checked_at'] ?? gmdate('Y-m-d H:i:s'),
         ];
+        $items = $state['order']['items'] ?? [];
+        // Conversation flow state machine (v1):
+        //   choose_device → describe → confirm → guide → (handoff)
+        if (count($items) === 1) {
+            $state['selected_product_code'] = $items[0]['code'] ?? '';
+            $state['flow'] = ['stage' => 'describe'];
+        } else {
+            $state['flow'] = ['stage' => 'choose_device'];
+        }
         $now = current_time('mysql');
         $saved = $wpdb->replace(self::table(), [
             'session_id'  => $sid,
@@ -162,10 +171,18 @@ class LISUN_Online_Chat_After_Sale {
         }
 
         $items = $state['order']['items'];
+        $state = self::ensure_flow($state);
+        $stage = $state['flow']['stage'] ?? 'describe';
+
+        if ($stage === 'handoff') {
+            $profile['piData'] = $state;
+            return self::reply(self::handoff_text());
+        }
+
         // Once a device is chosen, only an explicit model code or a multi-word
         // name match may switch it. A generic word from a symptom ("temperature")
         // must not jump to another instrument (it matched TMP-8 before).
-        $focus = self::focus_codes($query, $items, !empty($state['selected_product_code']) ? 2 : 1);
+        $focus = self::focus_codes($query, $items, empty($state['selected_product_code']) ? 1 : 2);
         if (!$focus && preg_match('/^\s*(?:#|no\.?\s*)?\d{1,2}[.)]?\s*$/i', $query)) {
             return self::reply("I don't see a number like that on your order. Which instrument is it? The model name or a quick description is fine.");
         }
@@ -178,29 +195,317 @@ class LISUN_Online_Chat_After_Sale {
         }
         if ($focus && ($state['selected_product_code'] ?? '') !== $focus[0]) {
             $state['selected_product_code'] = $focus[0];
-            $saved = $wpdb->update(self::table(), [
-                'data' => wp_json_encode($state), 'updated_at' => current_time('mysql'),
-            ], ['session_id' => $sid, 'pi_number' => $state['pi_number']]);
-            if (!$saved) return self::reply(self::unavailable_text());
+            $state['flow'] = ['stage' => 'describe'];   // another device → start the clarification over
+            self::persist_state($sid, $state);
+            $stage = 'describe';
         }
-        if (count($items) > 1 && empty($state['selected_product_code'])) {
-            return self::reply('Which instrument are you having trouble with? You can tell me the model, or just describe what it looks like.');
-        }
-        // The customer just picked the device — e.g. "Glow-Wire Test Apparatus" —
-        // and has NOT described a symptom yet. Acknowledge and ask; do NOT call
-        // the model / retrieve manuals (it used to dump eager troubleshooting tips).
-        if (!empty($state['selected_product_code'])) {
-            $sel = null;
-            foreach ($items as $it) {
-                if (($it['code'] ?? '') === $state['selected_product_code']) { $sel = $it; break; }
-            }
-            if ($sel && self::is_device_selection_only($query, $items, [$state['selected_product_code']])) {
+        if (empty($state['selected_product_code'])) {
+            if (count($items) === 1) {
+                $state['selected_product_code'] = $items[0]['code'] ?? '';
+                $state = self::ensure_flow($state);
+                $stage = $state['flow']['stage'] ?? 'describe';
+            } else {
                 $profile['piData'] = $state;
-                return self::reply("Got it — the {$sel['name']} ({$sel['code']}). What's it doing?");
+                return self::reply('Which instrument are you having trouble with? You can tell me the model, or just describe what it looks like.');
             }
         }
-        $profile['piData'] = $state;   // engine manual_context() reads this
+
+        // A message that only names the device → acknowledge and ask what's wrong.
+        if ($stage === 'describe' && self::is_device_selection_only($query, $items, [$state['selected_product_code']])) {
+            $sel = self::selected_device($state);
+            $profile['piData'] = $state;
+            return self::reply('Got it — the ' . ($sel['name'] ?? $state['selected_product_code'])
+                . ' (' . $state['selected_product_code'] . "). What's it doing?");
+        }
+
+        switch ($stage) {
+            case 'describe': return self::flow_describe($sid, $query, $state, $profile, $history);
+            case 'confirm':  return self::flow_confirm($sid, $query, $state, $profile, $history);
+            case 'guide':    return self::flow_guide($sid, $query, $state, $profile, $history);
+        }
+        $profile['piData'] = $state;
         return null;
+    }
+
+    /* ── after-sale conversation state machine (v1) ─────────── */
+
+    const MAX_GUIDE_ATTEMPTS = 3;
+
+    private static function persist_state($sid, array $state) {
+        global $wpdb;
+        $where = ['session_id' => $sid];
+        if (isset($state['pi_number'])) $where['pi_number'] = $state['pi_number'];
+        $saved = $wpdb->update(self::table(), [
+            'data' => wp_json_encode($state), 'updated_at' => current_time('mysql'),
+        ], $where);
+        return $saved !== false;
+    }
+
+    private static function ensure_flow(array $state) {
+        if (empty($state['flow']) || !is_array($state['flow']) || empty($state['flow']['stage'])) {
+            $items = $state['order']['items'] ?? [];
+            $sel = $state['selected_product_code'] ?? '';
+            if ($sel === '' && count($items) === 1) $sel = $items[0]['code'] ?? '';
+            $state['selected_product_code'] = $sel;
+            $state['flow'] = ['stage' => $sel !== '' ? 'describe' : 'choose_device'];
+        }
+        return $state;
+    }
+
+    private static function selected_device(array $state) {
+        $sel = $state['selected_product_code'] ?? '';
+        foreach (($state['order']['items'] ?? []) as $it) {
+            if (($it['code'] ?? '') === $sel) return $it;
+        }
+        return null;
+    }
+
+    /** Call the failover LLM and return the raw text reply ('' on failure). */
+    private static function llm_text($system, $user) {
+        if (!class_exists('LISUN_Online_Chat_LLM_Failover')) return '';
+        try {
+            $llm = new LISUN_Online_Chat_LLM_Failover();
+            if (!$llm->has_providers()) return '';
+            $out = $llm->generate($system, [['role' => 'user', 'content' => $user]]);
+        } catch (\Throwable $e) {
+            return '';
+        }
+        return trim((string) ($out['response'] ?? ''));
+    }
+
+    /** Call the failover LLM and parse a JSON reply, or null on failure. */
+    private static function llm_json($system, $user) {
+        $txt = self::llm_text($system, $user);
+        if ($txt === '') return null;
+        $txt = preg_replace('/^```(?:json)?\s*|\s*```\s*$/m', '', $txt);
+        $j = json_decode($txt, true);
+        if (!is_array($j) && preg_match('/\{.*\}/s', $txt, $m)) $j = json_decode($m[0], true);
+        return is_array($j) ? $j : null;
+    }
+
+    private static function planner_history(array $history, $max = 10) {
+        $out = [];
+        foreach (array_slice($history, -$max) as $m) {
+            $role = ($m['role'] ?? '') === 'user' ? 'Customer' : 'Assistant';
+            $text = trim(preg_replace('/\s+/u', ' ', (string) ($m['content'] ?? '')));
+            if ($text === '') continue;
+            $out[] = $role . ': ' . mb_substr($text, 0, 500);
+        }
+        return implode("\n", $out);
+    }
+
+    /** describe → 从客户零散的话里归纳 {symptoms,goal}，然后必须反问确认。 */
+    private static function flow_describe($sid, $query, array $state, &$profile, $history) {
+        $device = self::selected_device($state);
+        $dev = $device ? ($device['name'] . ' (' . $device['code'] . ')') : '';
+        $sys = "You are the after-sales dialogue planner for LISUN. The customer's device is: {$dev}.\n"
+             . "You must understand their problem before anyone answers. Read the conversation. "
+             . "Return ONLY JSON (no markdown):\n"
+             . '{"ready": true|false, "symptoms": ["..."], "goal": "...", "confirmation": "...", "question": "..."}' . "\n"
+             . "ready=true when you have enough to restate their problem. confirmation = a natural message that restates the device, "
+             . "the symptom(s) and what they want, ending with a yes/no question asking whether you understood correctly. "
+             . "Do NOT give advice or next steps. Write in the customer's language. Do not invent anything. "
+             . "If not ready, ask a short question in 'question'.\n";
+        $j = self::llm_json($sys, "Conversation:\n" . self::planner_history($history) . "\n\nCustomer's latest message: {$query}");
+
+        if (!$j) {  // planner unavailable — still ask for confirmation in simple words
+            $j = ['ready' => true, 'symptoms' => [$query], 'goal' => '',
+                  'confirmation' => "Just to make sure I've got this right — {$query}. Is that correct?"];
+        }
+
+        if (empty($j['ready'])) {
+            $q = trim((string) ($j['question'] ?? ''));
+            if ($q === '') $q = "Could you tell me a little more about what's happening with it?";
+            $profile['piData'] = $state;
+            return self::reply($q);
+        }
+
+        $symptoms = array_values(array_filter(array_map('trim', (array) ($j['symptoms'] ?? [$query])), 'strlen'));
+        if (!$symptoms) $symptoms = [$query];
+        $state['flow']['summary'] = ['symptoms' => $symptoms, 'goal' => trim((string) ($j['goal'] ?? ''))];
+        $confirm = trim((string) ($j['confirmation'] ?? ''));
+        if ($confirm === '') $confirm = 'I understand: ' . implode('; ', $symptoms) . '. Is that right?';
+        $state['flow']['confirmation'] = $confirm;
+        $state['flow']['stage'] = 'confirm';
+        self::persist_state($sid, $state);
+        $profile['piData'] = $state;
+        return self::reply($confirm);
+    }
+
+    /** confirm → 只有客户确认“对”才回答；纠正就更新归纳再确认。 */
+    private static function flow_confirm($sid, $query, array $state, &$profile, $history) {
+        $flow = $state['flow'];
+        $sys = "You are the after-sales dialogue planner for LISUN.\n"
+             . "The assistant sent this message asking the customer to confirm its understanding:\n<<<\n"
+             . ($flow['confirmation'] ?? '') . "\n>>>\n"
+             . "Decide whether the customer: confirms it (confirm), corrects it (correct), or neither (unclear).\n"
+             . "Return ONLY JSON: {\"decision\":\"confirm|correct|unclear\", \"symptoms\":[\"...\"], \"goal\":\"...\", \"message\":\"...\"}.\n"
+             . "If correct: give corrected symptoms/goal and a fresh natural confirmation question in message. "
+             . "If unclear: message = a short clarifying question. Write in the customer's language.\n";
+        $j = self::llm_json($sys, "Customer replied: {$query}");
+
+        if (!$j) {
+            if (self::looks_affirmative($query)) {
+                return self::answer_confirmed_issue($sid, $state, $profile, $history);
+            }
+            $profile['piData'] = $state;
+            return self::reply(($flow['confirmation'] ?? "Is my understanding correct?"));
+        }
+
+        $decision = strtolower(trim((string) ($j['decision'] ?? '')));
+        if ($decision === 'confirm') {
+            return self::answer_confirmed_issue($sid, $state, $profile, $history);
+        }
+        if ($decision === 'correct') {
+            $sum = $state['flow']['summary'] ?? [];
+            $sy = array_values(array_filter(array_map('trim', (array) ($j['symptoms'] ?? [])), 'strlen'));
+            if ($sy) $sum['symptoms'] = $sy;
+            if (isset($j['goal']) && trim((string) $j['goal']) !== '') $sum['goal'] = trim((string) $j['goal']);
+            $state['flow']['summary'] = $sum;
+            $msg = trim((string) ($j['message'] ?? ''));
+            if ($msg === '') $msg = "Thanks — let me make sure I've got this right: " . implode('; ', $sum['symptoms'] ?? []) . '. Is that correct?';
+            $state['flow']['confirmation'] = $msg;
+            $state['flow']['stage'] = 'confirm';
+            self::persist_state($sid, $state);
+            $profile['piData'] = $state;
+            return self::reply($msg);
+        }
+        $msg = trim((string) ($j['message'] ?? ''));
+        if ($msg === '') $msg = 'Sorry — could you confirm whether what I described is right?';
+        $profile['piData'] = $state;
+        return self::reply($msg);
+    }
+
+    private static function looks_affirmative($q) {
+        $q = mb_strtolower(trim((string) $q));
+        if ($q === '') return false;
+        return (bool) preg_match('/^(yes|yeah|yep|yup|correct|right|confirmed|sure|ok|okay|对的?|是的?|嗯|没错|正确|对|是这样|好的|可以)$/u', $q)
+            || (bool) preg_match('/(is correct|that\'s right|that is right|说得对|没错|完全正确|就是这样)/u', $q);
+    }
+
+    private static function summary_query(array $sum) {
+        $parts = [];
+        foreach ((array) ($sum['symptoms'] ?? []) as $s) if (trim((string) $s) !== '') $parts[] = trim((string) $s);
+        if (trim((string) ($sum['goal'] ?? '')) !== '') $parts[] = trim((string) $sum['goal']);
+        return implode('; ', $parts);
+    }
+
+    /** 客户已确认真实问题 → 先查手册：没有对症指引就直接转人工；有才回答。 */
+    private static function answer_confirmed_issue($sid, array $state, &$profile, $history) {
+        $q = self::summary_query($state['flow']['summary'] ?? []);
+        if ($q === '') $q = 'the reported problem';
+        $profile['piData'] = $state;
+        $ctx = self::manual_context($profile, $q, $history);
+        if (empty($ctx['sources'])) {
+            return self::handoff($sid, $state, $profile, 'no_manual_guidance');
+        }
+        $state['flow']['stage'] = 'guide';
+        $state['flow']['attempts'] = 1;
+        $state['flow']['last_query'] = $q;
+        self::persist_state($sid, $state);
+        $profile['piData'] = $state;
+        return self::engine_answer($sid, $state, $profile, $q, $history);
+    }
+
+    private static function engine_answer($sid, array $state, &$profile, $query, $history) {
+        if (!class_exists('LISUN_Online_Chat_Engine') || !class_exists('LISUN_Online_Chat_Session')) {
+            return self::reply("Sorry — the manual lookup isn't available right now.");
+        }
+        $profile['piData'] = $state;
+        $res = LISUN_Online_Chat_Engine::generate_response(
+            $query, $history,
+            LISUN_Online_Chat_Session::build_profile_context($profile),
+            'after_sale', [], [], $profile
+        );
+        $text = (string) ($res['response'] ?? '');
+        if ($text === '' || strpos($text, '[[HANDOFF]]') !== false) {
+            return self::handoff($sid, $state, $profile, 'manual_cannot_answer');
+        }
+        $state['flow']['last_answer'] = $text;
+        self::persist_state($sid, $state);
+        $profile['piData'] = $state;
+        return self::reply($text, $res['sources'] ?? [], self::text_to_messages($text));
+    }
+
+    /** guide → 客户说还没好就继续按手册下一步；手册步骤走完仍不行 → 人工。 */
+    private static function flow_guide($sid, $query, array $state, &$profile, $history) {
+        $last = (string) ($state['flow']['last_answer'] ?? '');
+        $sys = "You are the after-sales dialogue planner for LISUN.\n"
+             . "The assistant gave the customer this manual-based guidance:\n<<<\n" . mb_substr($last, 0, 4000) . "\n>>>\n"
+             . "Read the customer's reply and classify it: solved | still | question | new | unclear.\n"
+             . "solved = it worked / they thank you; still = they tried but it did not help; question = asks something about the guidance; "
+             . "new = describes a different problem; unclear = anything else.\n"
+             . "Return ONLY JSON: {\"outcome\":\"...\", \"message\":\"...\"} (message only for unclear: a short clarifying question). Write in the customer's language.\n";
+        $j = self::llm_json($sys, "Customer replied: {$query}");
+        $outcome = strtolower(trim((string) ($j['outcome'] ?? '')));
+
+        if ($outcome === '') {
+            $ql = mb_strtolower($query);
+            if (preg_match('/(still|not work|didn\'t work|did not work|doesn\'t work|no luck|failed|没(有)?(用|好|效)|还是不行|不行|没变化|没有变化)/u', $ql)) $outcome = 'still';
+            elseif (preg_match('/(works?|worked|solved|fixed|great|thanks|thank you|好了|可以了|解决了|成功了)/u', $ql)) $outcome = 'solved';
+            else $outcome = 'unclear';
+        }
+
+        if ($outcome === 'solved') {
+            $state['flow'] = ['stage' => 'describe'];
+            self::persist_state($sid, $state);
+            $profile['piData'] = $state;
+            return self::reply('Great — glad that sorted it. If anything else comes up, just message me here.');
+        }
+
+        if ($outcome === 'new') {
+            return self::flow_describe($sid, $query, $state, $profile, $history);
+        }
+
+        if ($outcome === 'question') {
+            $state['flow']['stage'] = 'guide';
+            self::persist_state($sid, $state);
+            return self::engine_answer($sid, $state, $profile, $query, $history);
+        }
+
+        if ($outcome === 'still') {
+            $attempts = (int) ($state['flow']['attempts'] ?? 1);
+            if ($attempts >= self::MAX_GUIDE_ATTEMPTS) {
+                return self::handoff($sid, $state, $profile, 'manual_steps_exhausted');
+            }
+            $state['flow']['attempts'] = $attempts + 1;
+            $state['flow']['stage'] = 'guide';
+            self::persist_state($sid, $state);
+            $q = self::summary_query($state['flow']['summary'] ?? []);
+            $q .= "\n(The customer tried your previous suggestion and it did not work. Give the next step from the manual excerpts only. "
+                . "Do not repeat what they already tried. If the manual has no further step, reply exactly [[HANDOFF]] and nothing else.)";
+            return self::engine_answer($sid, $state, $profile, $q, $history);
+        }
+
+        $msg = trim((string) ($j['message'] ?? ''));
+        if ($msg === '') $msg = 'Sorry — what happened when you tried it? Did it help or not?';
+        $profile['piData'] = $state;
+        return self::reply($msg);
+    }
+
+    public static function handoff_text() {
+        return "Thanks for the details — I've passed this to our after-sales team. A specialist will contact you shortly.";
+    }
+
+    /** 转人工：一封内部邮件（售后收件邮箱），客户只被告知稍后专人联系。 */
+    private static function handoff($sid, array $state, &$profile, $reason = '') {
+        $state['flow']['stage'] = 'handoff';
+        $state['flow']['handoff_reason'] = $reason;
+        $state['flow']['handoff_at'] = current_time('mysql');
+        self::persist_state($sid, $state);
+        $profile['piData'] = $state;
+
+        if (class_exists('LISUN_Online_Chat_Email') && class_exists('LISUN_Online_Chat_Session')) {
+            $messages = LISUN_Online_Chat_Session::get_messages($sid);
+            $sent = LISUN_Online_Chat_Email::send_lead_notification($sid, $profile, $messages);
+            if ($sent) {
+                $profile['emailSent'] = true;
+                $profile['emailSentAt'] = round(microtime(true) * 1000);
+                $profile['emailMsgCount'] = LISUN_Online_Chat_Session::get_message_count($sid);
+                LISUN_Online_Chat_Session::save_profile($sid, $profile);
+            }
+        }
+        return self::reply(self::handoff_text());
     }
 
     private static function reply($text, $sources = [], $messages = null) {
@@ -693,6 +998,63 @@ class LISUN_Online_Chat_After_Sale {
     /**
      * Extra system-prompt block added once a PI is verified.
      */
+    /* ── after-sale greeting (semi-fixed) ───────────────────── */
+
+    /** URLs of the two PI-location sample pictures (uploaded to wp-content/uploads/lisun-chat/). */
+    public static function pi_help_images() {
+        $up = wp_upload_dir();
+        $base = trailingslashit((string) ($up['baseurl'] ?? '')) . 'lisun-chat/';
+        return [$base . 'pi-location-invoice.png', $base . 'pi-location-warranty.png'];
+    }
+
+    /**
+     * 售后 greeting: 自我介绍固定；一句承接表单信息（LLM，自由发挥）；然后问 PI；
+     * 再带两张“PI 在哪里”的示意图（作为 [Image] 图片气泡，跟客户自己发的图同一渲染）。
+     *
+     * @return array<int,array{type:string,content:string}>
+     */
+    public static function greeting_messages($profile) {
+        $name  = trim((string) ($profile['name'] ?? ''));
+        $agent = get_option('lisun_online_aftersale_agent_name', 'Jacky');
+        $title = get_option('lisun_online_aftersale_agent_title', 'Service Support Engineer');
+        $intro = $name !== ''
+            ? "Hi {$name}, this is {$agent}, the {$title} here."
+            : "Hi, this is {$agent}, the {$title} here.";
+
+        $ack = self::greeting_ack_line($profile);
+        $first = trim($intro . ($ack !== '' ? ' ' . $ack : ''));
+        $ask = 'To get started, could you please share your PI number? You can find it on the Warranty Card — the two pictures below show where to look.';
+
+        $msgs = [['type' => 'text', 'content' => $first], ['type' => 'text', 'content' => $ask]];
+        foreach (self::pi_help_images() as $u) $msgs[] = ['type' => 'text', 'content' => '[Image](' . $u . ')'];
+        return $msgs;
+    }
+
+    /** One natural sentence acknowledging the form info (company / message). '' if nothing to say. */
+    private static function greeting_ack_line($profile) {
+        $company = trim((string) ($profile['company'] ?? ''));
+        $message = trim((string) ($profile['application'] ?? ''));
+        $interest = $profile['productInterest'] ?? [];
+        if (is_array($interest)) $interest = implode(', ', array_filter(array_map('strval', $interest)));
+        $interest = trim((string) $interest);
+        if ($message !== '' && !preg_match('/[\p{L}\p{N}]/u', $message)) $message = '';
+        if ($company === '' && $message === '' && $interest === '') return '';
+
+        $sys = 'You write ONE short friendly sentence for the end of a LISUN after-sales chat greeting. '
+             . 'The customer just submitted the pre-chat form. Acknowledge that you have seen their form info — naturally reflect the company and/or what they wrote. '
+             . 'Never mention PI, manuals or next steps. Never ask a question. Use the same language the customer wrote in (default English). '
+             . 'If their message is just a greeting like "hi", just say thanks for reaching out. Output only the sentence, no quotes.';
+        $user = 'Name: ' . ($profile['name'] ?? '') . "\nCompany: {$company}\nMessage: {$message}\nInterested in: {$interest}";
+        $line = self::llm_text($sys, $user);
+        $line = trim(str_replace(["\r", "\n"], ' ', $line));
+        $line = trim($line, " \"'“”");
+        if (mb_strlen($line) > 300) $line = mb_substr($line, 0, 300);
+        if ($line !== '') return $line;
+
+        if ($company !== '') return "Thanks for reaching out — I can see you're with {$company}.";
+        return 'Thanks for reaching out.';
+    }
+
     /**
      * Facts the model needs, and nothing more. Tone comes from the short default
      * persona prompt — we don't stack a second wall of style rules here.
@@ -718,6 +1080,7 @@ class LISUN_Online_Chat_After_Sale {
         }
         $lines[] = 'Warranty: ' . self::warranty_desc($state['warranty'] ?? []);
         $lines[] = 'Never mention prices, costs or internal ERP details.';
+        $lines[] = 'If the manual excerpts above cannot answer the confirmed question (or there is no next step after what was already tried), reply with exactly [[HANDOFF]] and nothing else. Do not guess.';
         return implode("\n", $lines);
     }
 }

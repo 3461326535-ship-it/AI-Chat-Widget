@@ -28,7 +28,7 @@ check('status is rendered as a normal bubble (no special status style)', strpos(
 
 echo "\n[3] cache-busting version for the chat script\n";
 $embed = file_get_contents($root . '/includes/class-embed.php');
-check('chat script version has .21 suffix', preg_match("/wp_enqueue_script\('lisun-online-chat'[^;]+\\\$js_ver\s*\.\s*'\.21'/", $embed) === 1);
+check('chat script version has .22 suffix', preg_match("/wp_enqueue_script\('lisun-online-chat'[^;]+\\\$js_ver\s*\.\s*'\.22'/", $embed) === 1);
 
 if (trim((string) shell_exec('node -v 2>NUL')) !== '') {
     echo "\n[3] node syntax check\n";

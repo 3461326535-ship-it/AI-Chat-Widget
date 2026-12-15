@@ -275,6 +275,8 @@ class LISUN_Online_Chat_Manual_Index {
                FROM {$wpdb->term_relationships} r
                JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = r.term_taxonomy_id
                JOIN {$wpdb->terms} t ON t.term_id = tt.term_id
+               JOIN {$wpdb->posts} p ON p.ID = r.object_id
+                    AND p.post_type = 'manual' AND p.post_status = 'publish'
               WHERE tt.taxonomy IN ('post_tag','manual_model')
                 AND t.name IN ({$ph})",
             $codes

@@ -47,11 +47,12 @@ verify_step(stripos($as::prompt_block($profile), 'estimated') !== false, 'estima
 verify_step(is_array(turn('Help')), 'ask which device');
 $sel = turn('2');
 verify_step(is_array($sel) && stripos($sel['response'], "What's it doing") !== false, 'choose second item → short ack + ask symptom');
-verify_step(turn('It does not start') === null, 'follow-up');
+$conf = turn('It does not start');
+verify_step(is_array($conf) && $as::get_state('test')['flow']['stage'] === 'confirm', 'symptom → confirmation question (not an answer)');
 $as::manual_context($profile, 'It does not start');
 verify_step(LISUN_Online_Chat_Manual_Index::$searched === ['AA-12'], 'only selected manual');
 verify_step(is_array(turn('9')), 'invalid choice does not retrieve previous device');
-verify_step(turn('What is my PI number?') === null, 'ordinary PI question does not change order');
+verify_step(is_array(turn('What is my PI number?')) && $as::get_state('test')['flow']['stage'] === 'confirm', 'unclear reply stays in confirm');
 verify_step(is_array(turn('AA-12')) && $as::get_state('test')['selected_product_code'] === 'AA-12', 'same device by name → ack');
 verify_step(is_array(turn('AA-1')) && $as::get_state('test')['selected_product_code'] === 'AA-1', 'switch device → ack');
 foreach ([['ok'=>true,'found'=>false], ['ok'=>false,'error'=>'unavailable'], ['ok'=>true,'found'=>true,'order'=>['items'=>[]]]] as $failure) {

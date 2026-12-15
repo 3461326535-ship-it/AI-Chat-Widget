@@ -737,14 +737,24 @@ class LISUN_Online_Chat_API {
             $greeting_template
         );
 
-        // The customer already told us what they need in the pre-chat form.
-        // Reflect it back so the first message is not a blind "what are you
-        // looking for?" that ignores their submission (live feedback 2026-12-03).
-        if ($message && strlen($message) > 2) {
-            $quoted = mb_strlen($message) > 120 ? mb_substr($message, 0, 120) . '…' : $message;
-            $greeting .= " I can see your enquiry about \"{$quoted}\" — let me help you with that.";
+        $lead_messages = null;
+        $lead_greeting = $greeting;
+        if ($consult_type === 'after_sale' && class_exists('LISUN_Online_Chat_After_Sale')) {
+            // Semi-fixed after-sale greeting: fixed intro + LLM line based on the
+            // submitted form + PI request + the two PI-location pictures.
+            $lead_messages = LISUN_Online_Chat_After_Sale::greeting_messages($profile);
+            $lead_greeting = implode("\n\n", array_map(function ($m) { return $m['content']; }, $lead_messages));
+            LISUN_Online_Chat_Session::add_message($sid, 'assistant', $lead_greeting, null, $lead_messages);
+        } else {
+            // The customer already told us what they need in the pre-chat form.
+            // Reflect it back so the first message is not a blind "what are you
+            // looking for?" that ignores their submission (live feedback 2026-12-03).
+            if ($message && strlen($message) > 2) {
+                $quoted = mb_strlen($message) > 120 ? mb_substr($message, 0, 120) . '…' : $message;
+                $greeting .= " I can see your enquiry about \"{$quoted}\" — let me help you with that.";
+            }
+            LISUN_Online_Chat_Session::add_message($sid, 'assistant', $greeting);
         }
-        LISUN_Online_Chat_Session::add_message($sid, 'assistant', $greeting);
 
         // NOTE: user message is NOT added here. The frontend JS will
         // send it through the chat input after remount, triggering a
@@ -752,10 +762,15 @@ class LISUN_Online_Chat_API {
 
         $display_email = $email ?: 'your email';
         $display_name  = $greeting_name ?: 'valued customer';
-        return new WP_REST_Response([
+        $lead_resp = [
             'ok'       => true,
             'response' => "Thank you, {$display_name}! Your inquiry has been received. Our sales team will reach out to you at **{$display_email}** within 24 hours. Please keep an eye on your inbox!",
-        ], 200);
+        ];
+        if ($lead_messages) {
+            $lead_resp['greeting'] = $lead_greeting;
+            $lead_resp['messages'] = $lead_messages;
+        }
+        return new WP_REST_Response($lead_resp, 200);
     }
 
     /* ── POST /lead/partial ── */

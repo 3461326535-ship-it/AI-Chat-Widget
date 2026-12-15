@@ -1,0 +1,121 @@
+<?php
+// After-sale state machine (v1): describe → confirm → guide → handoff.
+require_once dirname(__DIR__) . '/includes/class-after-sale.php';
+require_once dirname(__DIR__) . '/includes/class-erp.php';
+define('ARRAY_A', 'ARRAY_A');
+define('LISUN_ONLINE_CHAT_DIR', dirname(__DIR__) . '/');
+function get_option($key, $default = '') { return 'mock'; }
+function current_time($type) { return gmdate('Y-m-d H:i:s'); }
+function wp_json_encode($v) { return json_encode($v); }
+function get_transient($key) { return $GLOBALS['lookup']; }
+function esc_attr($s) { return htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8'); }
+function verify_step($value, $name) {
+    if (!$value) throw new RuntimeException($name);
+    echo "OK $name\n";
+}
+$wpdb = new class {
+    public $prefix = 'test_', $row = null;
+    function prepare($sql, ...$args) { return $args; }
+    function get_row($args) { return $this->row; }
+    function replace($table, $data) { $this->row = $data; return 1; }
+    function delete($table, $where) { $this->row = null; return 1; }
+    function update($table, $data, $where) {
+        if (($this->row['pi_number'] ?? null) !== ($where['pi_number'] ?? null)) return 0;
+        $this->row = array_merge($this->row, $data);
+        return 1;
+    }
+};
+class LISUN_Online_Chat_Manual_Index {
+    public static $hits = [];
+    static function search($q, $codes, $limit) { return self::$hits; }
+    static function outline($codes, $limit) { return []; }
+}
+class LISUN_Online_Chat_LLM_Failover {
+    public function has_providers() { return true; }
+    public function generate($system, $messages, $images = []) {
+        $u = strtolower((string) ($messages[0]['content'] ?? ''));
+        if (strpos($system, '"ready"') !== false) {
+            return ['response' => json_encode(['ready' => true, 'symptoms' => ['It does not start'],
+                'goal' => 'get it running', 'confirmation' => 'If I understand, it will not start — is that right?'])];
+        }
+        if (strpos($system, '"decision"') !== false) {
+            if (strpos($u, 'not right') !== false) {
+                return ['response' => json_encode(['decision' => 'correct', 'symptoms' => ['the screen is black'],
+                    'goal' => 'get it running', 'message' => 'OK — the screen stays black and it will not power on. Is that right?'])];
+            }
+            return ['response' => json_encode(['decision' => 'confirm'])];
+        }
+        if (strpos($system, 'classify it') !== false) {
+            if (strpos($u, 'solved') !== false) return ['response' => json_encode(['outcome' => 'solved'])];
+            return ['response' => json_encode(['outcome' => 'still'])];
+        }
+        return ['response' => ''];
+    }
+}
+class LISUN_Online_Chat_Engine {
+    public static $n = 0;
+    public static function generate_response($q, $h, $ctx, $type = '', $images = [], $docs = [], $profile = [], $stage = null) {
+        self::$n++;
+        return ['response' => 'Step ' . self::$n . ': check the power switch.', 'sources' => [['nameEn' => 'Manual: test', 'categoryName' => 'Manual']]];
+    }
+}
+class LISUN_Online_Chat_Session {
+    public static $saved = [];
+    static function build_profile_context($p) { return ''; }
+    static function get_messages($sid) { return []; }
+    static function get_message_count($sid) { return 1; }
+    static function save_profile($sid, $p) { self::$saved[] = $p; }
+}
+class LISUN_Online_Chat_Email {
+    public static $sent = 0;
+    static function send_lead_notification($sid, $p, $m) { self::$sent++; return true; }
+}
+$as = LISUN_Online_Chat_After_Sale::class;
+$profile = [];
+function turn($t) { global $as, $profile; return $as::handle('test', $t, $profile, 'after_sale'); }
+$valid = ['ok'=>true, 'found'=>true, 'order'=>['code'=>'PILS111111','id'=>'1','shipped'=>true,'contract_date'=>'2020-01-01',
+    'items'=>[['code'=>'AA-1','name'=>'First','quantity'=>1],['code'=>'AA-12','name'=>'Second','quantity'=>1]]]];
+$lookup = $valid;
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+
+turn('PILS111111');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'choose_device', 'flow starts at choose_device');
+turn('2');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'describe', 'device chosen → describe');
+
+$r = turn('It does not start');
+verify_step(is_array($r) && strpos($r['response'], 'is that right') !== false, 'symptom → confirmation question');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'stage=confirm');
+verify_step(LISUN_Online_Chat_Engine::$n === 0, 'no answer before confirmation');
+
+$r = turn('No, that is not right');
+verify_step(strpos($r['response'], 'screen stays black') !== false, 'correction → new confirmation');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'still confirming after correction');
+verify_step(LISUN_Online_Chat_Engine::$n === 0, 'still no answer');
+
+$r = turn('Yes');
+verify_step(LISUN_Online_Chat_Engine::$n === 1 && strpos($r['response'], 'Step 1') !== false, 'confirmed → manual answer');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide' && (int) $as::get_state('test')['flow']['attempts'] === 1, 'stage=guide attempts=1');
+
+turn('still not working');
+verify_step((int) $as::get_state('test')['flow']['attempts'] === 2, 'still → next manual step (attempts=2)');
+turn('still not working');
+verify_step((int) $as::get_state('test')['flow']['attempts'] === 3, 'still → attempts=3');
+$r = turn('still not working');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff', 'manual steps exhausted → handoff');
+verify_step(stripos($r['response'], 'specialist') !== false, 'customer told specialist will contact');
+verify_step(LISUN_Online_Chat_Email::$sent === 1, 'handoff email sent once');
+$n = LISUN_Online_Chat_Engine::$n;
+turn('hello again');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff' && LISUN_Online_Chat_Engine::$n === $n, 'handoff stage stays; no more AI answers');
+
+// Reset a session, then: manual has no guidance → handoff right after confirmation.
+$wpdb->row = null; $profile = [];
+turn('PILS111111'); turn('2'); turn('It does not start');
+LISUN_Online_Chat_Manual_Index::$hits = [];
+$r = turn('yes');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff', 'no manual guidance → handoff after confirmation');
+verify_step(LISUN_Online_Chat_Email::$sent === 2, 'no-guidance handoff also emailed');
