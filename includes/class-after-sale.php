@@ -161,6 +161,15 @@ class LISUN_Online_Chat_After_Sale {
             $state = self::save_verified($sid, $res);
             if (!$state) return self::reply(self::unavailable_text());
             $profile['piData'] = $state;
+
+            // The pre-chat form often already describes the problem. In that
+            // case use it straight away (planner → confirm / answer) instead of
+            // asking "What's going on with it?" again. Ask only when blank.
+            $form = self::form_problem_text($profile);
+            if ($form !== '') {
+                $followup = self::start_from_form_text($sid, $state, $profile, $history, $form);
+                if ($followup !== null) return self::merge_verified_followup($state, $followup);
+            }
             return self::reply(self::verified_text($state), self::order_sources($state), self::verified_messages($state));
         }
 
@@ -194,8 +203,10 @@ class LISUN_Online_Chat_After_Sale {
             return self::reply('Your order has ' . implode(' and ', $names) . ' — which one do you mean?');
         }
         if ($focus && ($state['selected_product_code'] ?? '') !== $focus[0]) {
+            $pending = $state['flow']['form_pending'] ?? '';
             $state['selected_product_code'] = $focus[0];
             $state['flow'] = ['stage' => 'describe'];   // another device → start the clarification over
+            if ($pending !== '') $state['flow']['form_pending'] = $pending;
             self::persist_state($sid, $state);
             $stage = 'describe';
         }
@@ -213,6 +224,18 @@ class LISUN_Online_Chat_After_Sale {
         // A message that only names the device → acknowledge and ask what's wrong.
         if ($stage === 'describe' && self::is_device_selection_only($query, $items, [$state['selected_product_code']])) {
             $sel = self::selected_device($state);
+            $pending = trim((string) ($state['flow']['form_pending'] ?? ''));
+            if ($pending !== '') {
+                // They picked the device; the problem was already written in the form.
+                unset($state['flow']['form_pending']);
+                self::persist_state($sid, $state);
+                $profile['piData'] = $state;
+                $followup = self::flow_describe($sid, $pending, $state, $profile, $history);
+                $ack = 'Got it — the ' . ($sel['name'] ?? $state['selected_product_code'])
+                     . ' (' . $state['selected_product_code'] . ').';
+                $msgs = array_merge([['type' => 'text', 'content' => $ack]], $followup['messages'] ?? self::text_to_messages((string) $followup['response']));
+                return self::reply($ack . "\n\n" . $followup['response'], $followup['sources'] ?? [], $msgs);
+            }
             $profile['piData'] = $state;
             return self::reply('Got it — the ' . ($sel['name'] ?? $state['selected_product_code'])
                 . ' (' . $state['selected_product_code'] . "). What's it doing?");
@@ -225,6 +248,50 @@ class LISUN_Online_Chat_After_Sale {
         }
         $profile['piData'] = $state;
         return null;
+    }
+
+    /* ── use the pre-chat form's message as the first description ── */
+
+    /** The form message, or '' if neither a greeting nor a real description. */
+    private static function form_problem_text($profile) {
+        $form = trim((string) ($profile['application'] ?? ''));
+        if ($form === '') return '';
+        $norm = mb_strtolower(trim(preg_replace('/\s+/u', ' ', preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', $form))));
+        if ($norm === '' || mb_strlen($norm) < 3) return '';
+        if (preg_match('/^(hi|hello|hey|hi there|hello there|good (morning|afternoon|evening)|dear\b.{0,20}|你好|您好|在吗)[ !.,]*$/u', $norm)) return '';
+        return $form;
+    }
+
+    /** Feed the form message into the normal planner path straight after PI verification. */
+    private static function start_from_form_text($sid, array $state, &$profile, $history, $form) {
+        $items = $state['order']['items'] ?? [];
+        if (empty($state['selected_product_code']) && count($items) > 1) {
+            $focus = self::focus_codes($form, $items, 1);
+            if (count($focus) !== 1) {
+                // Device not clear from the form → still ask which device, but
+                // remember the description so selecting it doesn't re-ask.
+                $state['flow']['form_pending'] = $form;
+                self::persist_state($sid, $state);
+                $profile['piData'] = $state;
+                return null;
+            }
+            $state['selected_product_code'] = $focus[0];
+            $state['flow'] = ['stage' => 'describe'];
+            self::persist_state($sid, $state);
+        }
+        $profile['piData'] = $state;
+        return self::flow_describe($sid, $form, $state, $profile, $history);
+    }
+
+    /** verified order bubbles (without the trailing question) + the planner's reply. */
+    private static function merge_verified_followup(array $state, array $followup) {
+        $msgs = self::verified_messages($state);
+        array_pop($msgs); // drop the trailing "What's going on with it?" / "Which one…"
+        $msgs = array_merge($msgs, $followup['messages'] ?? self::text_to_messages((string) ($followup['response'] ?? '')));
+        $texts = [];
+        foreach ($msgs as $m) { if (($m['type'] ?? 'text') !== 'status') $texts[] = $m['content']; }
+        $sources = array_merge(self::order_sources($state), $followup['sources'] ?? []);
+        return self::reply(implode("\n\n", $texts), $sources, $msgs);
     }
 
     /* ── after-sale conversation state machine (v1) ─────────── */

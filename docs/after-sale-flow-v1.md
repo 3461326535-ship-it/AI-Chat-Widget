@@ -113,6 +113,18 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
   `rocket_clean_domain()` / `rocket_clean_minify()` 也要调；清完 HTML 才引新 JS。
   清完后 `/` HTML → chat.js `.24`、upload min `ver=1797323057`。
 
+## 2026-12-15 晚（第四轮：表单已描述问题）
+
+- PI 验证成功后：如果 `profile['application']`（表单 message）有实质内容（非空、非 hi/hello 之类），
+  直接 `start_from_form_text()` → `flow_describe()`（走 need_confirm 逻辑：清楚→直接答，不清楚→确认）。
+  `merge_verified_followup()` 把 verified 的 3 个气泡去掉最后那句 “What's going on with it?”，
+  接上 planner 的结果；不再问一次。
+- 多设备订单且表单里看不出型号 → 先 `flow.form_pending` 暂存、照常问 “Which one…”；
+  选了设备后消费 pending 走 flow_describe（带 ack “Got it — the X (code).”），不再问 “What's it doing?”。
+- 表单留空 → 仍问 “What's going on with it?”。
+- 验证：`tests/reg_after_sale_flow.php` 新增 4 组断言；`tools/probe-form-message.php`
+  （/lead 写软件问题 → /chat PI → 直接答+link，无 what's going on；空表单→仍问）通过。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。

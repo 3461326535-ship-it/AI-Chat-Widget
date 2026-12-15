@@ -135,3 +135,28 @@ $before = LISUN_Online_Chat_Engine::$n;
 $r = turn('CLEAR CASE: it will not start');
 verify_step(LISUN_Online_Chat_Engine::$n === $before + 1 && strpos($r['response'], 'Step') !== false, 'clear request → answer immediately (no confirmation)');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide' && (int) $as::get_state('test')['flow']['attempts'] === 1, 'clear → guide attempts=1');
+
+// Form message used after PI verification instead of asking "what's going on".
+$one = ['ok'=>true, 'found'=>true, 'order'=>['code'=>'PILS333333','id'=>'3','shipped'=>true,'contract_date'=>'2020-01-01',
+    'items'=>[['code'=>'AA-12','name'=>'Second','quantity'=>1]]]];
+$lookup = $one; $wpdb->row = null; $profile = ['application' => 'It does not start'];
+$r = turn('PILS333333');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'form description → planner confirmation');
+verify_step(stripos($r['response'], "What's going on with it?") === false, 'does not ask what is going on when form described it');
+verify_step(stripos($r['response'], 'is that right') !== false, 'confirmation text included after verified order');
+$r = turn('yes');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide', 'form description confirmation → guide');
+
+// No form message → still ask what's going on.
+$wpdb->row = null; $profile = [];
+$r = turn('PILS333333');
+verify_step(stripos($r['response'], "What's going on with it?") !== false, 'blank form → still ask what is going on');
+
+// Multi-device order, form text does not name a device → ask which one, then use the form text after selection.
+$lookup = $valid; $wpdb->row = null; $profile = ['application' => 'It does not start'];
+$r = turn('PILS111111');
+verify_step(stripos($r['response'], 'Which one are you having trouble with?') !== false, 'multi-device + form → ask which one');
+verify_step(stripos($r['response'], "What's going on") === false, 'multi-device form does not ask what is going on');
+$r = turn('2');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'device chosen → pending form text goes to planner');
+verify_step(stripos($r['response'], 'is that right') !== false && stripos($r['response'], "What's it doing?") === false, 'pending form text → confirmation, not ask-it-again');
