@@ -56,6 +56,7 @@ class LISUN_Online_Chat_LLM_Failover {
             return ['response' => json_encode(['decision' => 'confirm'])];
         }
         if (strpos($system, 'classify it') !== false) {
+            if (strpos($u, "won't work") !== false) return ['response' => 'not valid json'];
             if (strpos($u, 'new problem') !== false) return ['response' => json_encode(['outcome' => 'new'])];
             if (strpos($u, 'solved') !== false) return ['response' => json_encode(['outcome' => 'solved'])];
             return ['response' => json_encode(['outcome' => 'still'])];
@@ -80,8 +81,8 @@ class LISUN_Online_Chat_Session {
     static function save_profile($sid, $p) { self::$saved[] = $p; }
 }
 class LISUN_Online_Chat_Email {
-    public static $sent = 0;
-    static function send_lead_notification($sid, $p, $m) { self::$sent++; return true; }
+    public static $sent = 0, $ok = true;
+    static function send_lead_notification($sid, $p, $m) { self::$sent++; return self::$ok; }
 }
 $as = LISUN_Online_Chat_After_Sale::class;
 $profile = [];
@@ -204,3 +205,46 @@ $r = $as::handle('test', 'PILS333333', $profile, 'after_sale', $oldhist);
 verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'OLD ORDER SYMPTOM') === false, 'previous order history is not sent to the planner after PI change');
 verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'Step 99') === false, 'previous guidance is not sent after PI change');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'replacement PI flows with the new form description');
+
+// P1: failed handoff email keeps handoff_pending (no "passed on" claim) and retries.
+LISUN_Online_Chat_Manual_Index::$hits = [];
+LISUN_Online_Chat_Email::$ok = false;
+$r = turn('Yes');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff_pending', 'failed handoff email → handoff_pending (not handoff)');
+verify_step(strpos($r['response'], "I've passed this") === false, 'failed handoff does not claim it was passed on');
+verify_step(empty($profile['emailSent']), 'failed handoff does not mark emailSent');
+$email_before = LISUN_Online_Chat_Email::$sent;
+$r = turn('any update?');
+verify_step(LISUN_Online_Chat_Email::$sent === $email_before + 1, 'next message retries the handoff email');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff_pending', 'still pending after second failure');
+LISUN_Online_Chat_Email::$ok = true;
+$r = turn('any update?');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff', 'successful retry → handoff');
+verify_step(strpos($r['response'], 'passed this') !== false, 'successful retry uses handoff text');
+
+// P2: numeric replies during troubleshooting must not switch device.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+turn('PILS111111'); turn('2'); turn('It does not start'); turn('yes');   // guide, attempts=1
+$r = turn('25');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12', 'numeric 25 does not switch device');
+verify_step(stripos($r['response'], "I don't see a number") === false, 'numeric symptom not treated as an invalid device choice');
+$r = turn('1');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12', 'numeric 1 does not switch device in guide');
+verify_step((int) $as::get_state('test')['flow']['attempts'] === 3, 'numeric replies are handled as guide replies');
+$r = turn('AA-1');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-1', 'explicit model code can still switch device');
+
+// P2: invalid classifier output + "It won't work." must not be read as solved.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+turn('PILS111111'); turn('2'); turn('It does not start'); turn('yes');   // guide, attempts=1
+$r = turn("It won't work.");
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide' && (int) $as::get_state('test')['flow']['attempts'] === 2, 'fallback "won\'t work" → still, next manual step (not solved)');
+verify_step(stripos($r['response'], 'glad that sorted') === false, 'ambiguous negative is not answered with solved text');

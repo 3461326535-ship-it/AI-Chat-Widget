@@ -1659,6 +1659,11 @@ TRACKING;
                 $profile['emailSent']     = true;
                 $profile['emailSentAt']   = round(microtime(true) * 1000);
                 $profile['emailMsgCount'] = $msg_count;
+                $last_uid = 0;
+                foreach ($messages as $m) {
+                    if (($m['role'] ?? '') === 'user') $last_uid = max($last_uid, (int) ($m['id'] ?? 0));
+                }
+                $profile['emailLastUserMsgId'] = $last_uid;
             }
 
             // Only recap the customer once (skip on later retries after a failure).

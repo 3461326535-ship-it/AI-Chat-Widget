@@ -498,6 +498,9 @@ class LISUN_Online_Chat_Leads {
                 if ($sent_ok && $profile) {
                     $profile['emailSent']   = true;
                     $profile['emailSentAt'] = round(microtime(true) * 1000);
+                    $last_uid = 0;
+                    foreach ($messages_data as $mm) if (($mm['role'] ?? '') === 'user') $last_uid = max($last_uid, (int) ($mm['id'] ?? 0));
+                    $profile['emailLastUserMsgId'] = $last_uid;
                     LISUN_Online_Chat_Session::save_profile($sid, $profile);
                 }
                 $msg = $sent_ok ? '通知邮件已重新发送！' : '通知邮件发送失败，请检查 SMTP 配置。';
@@ -939,6 +942,9 @@ class LISUN_Online_Chat_Leads {
             if ($sent && $profile) {
                 $profile['emailSent']   = true;
                 $profile['emailSentAt'] = round(microtime(true) * 1000);
+                $last_uid = 0;
+                foreach ($messages as $mm) if (($mm['role'] ?? '') === 'user') $last_uid = max($last_uid, (int) ($mm['id'] ?? 0));
+                $profile['emailLastUserMsgId'] = $last_uid;
                 LISUN_Online_Chat_Session::save_profile($sid, $profile);
             }
             if ($sent) {

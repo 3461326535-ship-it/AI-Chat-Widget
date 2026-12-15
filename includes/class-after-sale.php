@@ -199,12 +199,19 @@ class LISUN_Online_Chat_After_Sale {
             $profile['piData'] = $state;
             return self::reply(self::handoff_text());
         }
+        if ($stage === 'handoff_pending') {
+            // Previous email delivery failed (or cron is still trying): retry now.
+            $profile['piData'] = $state;
+            return self::attempt_handoff_delivery($sid, $state, $profile);
+        }
 
         // Once a device is chosen, only an explicit model code or a multi-word
         // name match may switch it. A generic word from a symptom ("temperature")
         // must not jump to another instrument (it matched TMP-8 before).
-        $focus = self::focus_codes($query, $items, empty($state['selected_product_code']) ? 1 : 2);
-        if (!$focus && preg_match('/^\s*(?:#|no\.?\s*)?\d{1,2}[.)]?\s*$/i', $query)) {
+        $has_device = !empty($state['selected_product_code']);
+        $numeric_ok = !$has_device || $stage === 'choose_device';
+        $focus = self::focus_codes($query, $items, $has_device ? 2 : 1, $numeric_ok);
+        if (!$focus && $numeric_ok && preg_match('/^\s*(?:#|no\.?\s*)?\d{1,2}[.)]?\s*$/i', $query)) {
             return self::reply("I don't see a number like that on your order. Which instrument is it? The model name or a quick description is fine.");
         }
         if (count($focus) > 1) {
@@ -556,9 +563,19 @@ class LISUN_Online_Chat_After_Sale {
         $outcome = strtolower(trim((string) ($j['outcome'] ?? '')));
 
         if ($outcome === '') {
-            $ql = mb_strtolower($query);
-            if (preg_match('/(still|not work|didn\'t work|did not work|doesn\'t work|no luck|failed|没(有)?(用|好|效)|还是不行|不行|没变化|没有变化)/u', $ql)) $outcome = 'still';
-            elseif (preg_match('/(works?|worked|solved|fixed|great|thanks|thank you|好了|可以了|解决了|成功了)/u', $ql)) $outcome = 'solved';
+            // Conservative fallback (模型没给有效结果时): only an explicit
+            // "it worked / solved" counts as solved. Ambiguous replies stay
+            // unclear (we ask), and "it won't work / doesn't work" is still.
+            $ql = mb_strtolower(trim($query));
+            $neg = '/(?:\b(?:still|no luck|failed|same|nothing changed|no change|not working|not work|'
+                . 'won\'t work|wont work|won\'t|wont|doesn\'t work|does not work|didn\'t work|did not work|'
+                . 'can\'t|cannot|unable|not fixed|not solved)\b|'
+                . '没(有)?(用|好|效)|还是不行|还不行|不行|没变化|没有变化)/u';
+            $pos = '/(?:\b(?:it works|it worked|that works|that worked|it\'s working|it is working|'
+                . 'working now|works now|solved|solved it|fixed it|that fixed|all good|resolved)\b|'
+                . '好了|可以了|解决了|成功了|正常了)/u';
+            if (preg_match($neg, $ql)) $outcome = 'still';
+            elseif (preg_match($pos, $ql)) $outcome = 'solved';
             else $outcome = 'unclear';
         }
 
@@ -608,25 +625,55 @@ class LISUN_Online_Chat_After_Sale {
         return "Thanks for the details — I've passed this to our after-sales team. A specialist will contact you shortly.";
     }
 
-    /** 转人工：一封内部邮件（售后收件邮箱），客户只被告知稍后专人联系。 */
+    public static function handoff_pending_text() {
+        return "Thanks for the details — I've saved your case for our after-sales team. I'm still trying to notify them.";
+    }
+
+    /** 转人工：先置 handoff_pending，邮件发送成功后才进入正式 handoff；失败保留重试。 */
     private static function handoff($sid, array $state, &$profile, $reason = '') {
-        $state['flow']['stage'] = 'handoff';
+        $state['flow']['stage'] = 'handoff_pending';
         $state['flow']['handoff_reason'] = $reason;
         $state['flow']['handoff_at'] = current_time('mysql');
+        $state['flow']['handoff_at_ms'] = round(microtime(true) * 1000);
         self::persist_state($sid, $state);
         $profile['piData'] = $state;
 
+        return self::attempt_handoff_delivery($sid, $state, $profile);
+    }
+
+    /** Try (again) to send the handoff email; promote to handoff only after success. */
+    private static function attempt_handoff_delivery($sid, array $state, &$profile) {
+        // If something else (e.g. the cron retry) already sent it after we went
+        // pending, don't send twice — just promote the state to handoff.
+        if (!empty($profile['emailSent'])
+            && (int) ($profile['emailSentAt'] ?? 0) >= (int) ($state['flow']['handoff_at_ms'] ?? 0)) {
+            $state['flow']['stage'] = 'handoff';
+            self::persist_state($sid, $state);
+            $profile['piData'] = $state;
+            return self::reply(self::handoff_text());
+        }
+
+        $sent = false;
         if (class_exists('LISUN_Online_Chat_Email') && class_exists('LISUN_Online_Chat_Session')) {
             $messages = LISUN_Online_Chat_Session::get_messages($sid);
             $sent = LISUN_Online_Chat_Email::send_lead_notification($sid, $profile, $messages);
             if ($sent) {
+                $last_uid = 0;
+                foreach ($messages as $m) {
+                    if (($m['role'] ?? '') === 'user') $last_uid = max($last_uid, (int) ($m['id'] ?? 0));
+                }
                 $profile['emailSent'] = true;
                 $profile['emailSentAt'] = round(microtime(true) * 1000);
                 $profile['emailMsgCount'] = LISUN_Online_Chat_Session::get_message_count($sid);
+                $profile['emailLastUserMsgId'] = $last_uid;
                 LISUN_Online_Chat_Session::save_profile($sid, $profile);
+                $state['flow']['stage'] = 'handoff';
+                $state['flow']['handoff_sent_at'] = current_time('mysql');
+                self::persist_state($sid, $state);
+                $profile['piData'] = $state;
             }
         }
-        return self::reply(self::handoff_text());
+        return self::reply($sent ? self::handoff_text() : self::handoff_pending_text());
     }
 
     private static function reply($text, $sources = [], $messages = null) {
@@ -849,7 +896,7 @@ class LISUN_Online_Chat_After_Sale {
      *
      * @return string[] codes
      */
-    public static function focus_codes($query, array $items, $min_name_hits = 1) {
+    public static function focus_codes($query, array $items, $min_name_hits = 1, $allow_numeric = true) {
         $q = strtoupper((string) $query);
 
         $hits = [];
@@ -890,18 +937,20 @@ class LISUN_Online_Chat_After_Sale {
             return array_keys(array_filter($name_hits, function ($c) use ($max) { return $c === $max; }));
         }
 
-        $trim = trim((string) $query);
-        if (preg_match('/^\s*(?:#|no\.?\s*)?(\d{1,2})\s*[.)]?\s*$/i', $trim, $m)) {
-            $idx = (int) $m[1] - 1;
-            if (isset($items[$idx])) return [$items[$idx]['code']];
-        }
-        $words = ['first' => 0, 'second' => 1, 'third' => 2, 'fourth' => 3, 'fifth' => 4];
-        if (preg_match('/^\s*(?:the\s+)?(first|second|third|fourth|fifth)(?:\s+one)?\s*[.!?]?\s*$/i', $trim, $m)) {
-            $idx = $words[strtolower($m[1])];
-            if (isset($items[$idx])) return [$items[$idx]['code']];
-        }
-        if (preg_match('/^\s*the\s+last(?:\s+one)?\s*[.!?]?\s*$/i', $trim) && $items) {
-            return [$items[count($items) - 1]['code']];
+        if ($allow_numeric) {
+            $trim = trim((string) $query);
+            if (preg_match('/^\s*(?:#|no\.?\s*)?(\d{1,2})\s*[.)]?\s*$/i', $trim, $m)) {
+                $idx = (int) $m[1] - 1;
+                if (isset($items[$idx])) return [$items[$idx]['code']];
+            }
+            $words = ['first' => 0, 'second' => 1, 'third' => 2, 'fourth' => 3, 'fifth' => 4];
+            if (preg_match('/^\s*(?:the\s+)?(first|second|third|fourth|fifth)(?:\s+one)?\s*[.!?]?\s*$/i', $trim, $m)) {
+                $idx = $words[strtolower($m[1])];
+                if (isset($items[$idx])) return [$items[$idx]['code']];
+            }
+            if (preg_match('/^\s*the\s+last(?:\s+one)?\s*[.!?]?\s*$/i', $trim) && $items) {
+                return [$items[count($items) - 1]['code']];
+            }
         }
         return [];
     }

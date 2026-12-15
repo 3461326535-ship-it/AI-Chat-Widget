@@ -935,6 +935,13 @@ class LISUN_Online_Chat_API {
         $messages = LISUN_Online_Chat_Session::get_messages($sid);
         $msg_count = LISUN_Online_Chat_Session::get_message_count($sid);
 
+        // Dedupe on the last customer message id (not total msg count): an AI
+        // reply added after a sent notification must not look like new content.
+        $last_user_id = 0;
+        foreach ($messages as $m) {
+            if (($m['role'] ?? '') === 'user') $last_user_id = max($last_user_id, (int) ($m['id'] ?? 0));
+        }
+
         // Store consultation type from request if provided
         $consult_type = sanitize_text_field($params['consultType'] ?? '');
         if ($consult_type && $profile) {
@@ -959,13 +966,19 @@ class LISUN_Online_Chat_API {
         }
 
         // Duplicate prevention — only when a notification was actually sent.
-        // (A failed attempt leaves emailSent=false but may already have set
-        // emailMsgCount; it must be retried, not treated as "already submitted".)
-        if ($profile && !empty($profile['emailSent']) && $msg_count <= ($profile['emailMsgCount'] ?? 0)) {
-            return new WP_REST_Response([
-                'ok'       => true,
-                'response' => 'Your inquiry has already been submitted. Our sales team will contact you soon!',
-            ], 200);
+        // Prefer the last customer message id: an assistant reply added after
+        // the notification would otherwise make msg_count look like new content.
+        if ($profile && !empty($profile['emailSent'])) {
+            $processed_last_user = (int) ($profile['emailLastUserMsgId'] ?? 0);
+            $dup = $processed_last_user > 0
+                ? ($last_user_id <= $processed_last_user)
+                : ($msg_count <= ($profile['emailMsgCount'] ?? 0));
+            if ($dup) {
+                return new WP_REST_Response([
+                    'ok'       => true,
+                    'response' => 'Your inquiry has already been submitted. Our sales team will contact you soon!',
+                ], 200);
+            }
         }
 
         // Update tracking immediately (prevent resend)
@@ -978,7 +991,7 @@ class LISUN_Online_Chat_API {
         // fastcgi_finish_request() flushes the response immediately, then the
         // shutdown callback runs with the connection already closed — the user
         // sees the close message instantly regardless of SMTP speed.
-        add_action('shutdown', function() use ($sid, $profile, $messages, $msg_count) {
+        add_action('shutdown', function() use ($sid, $profile, $messages, $msg_count, $last_user_id) {
             // Flush response to client now, before slow SMTP
             if (function_exists('fastcgi_finish_request')) {
                 fastcgi_finish_request();
@@ -1006,6 +1019,7 @@ class LISUN_Online_Chat_API {
                 if ($sent) {
                     $profile['emailSent']  = true;
                     $profile['emailSentAt'] = round(microtime(true) * 1000);
+                    $profile['emailLastUserMsgId'] = $last_user_id;
                 }
                 LISUN_Online_Chat_Session::save_profile($sid, $profile);
             }

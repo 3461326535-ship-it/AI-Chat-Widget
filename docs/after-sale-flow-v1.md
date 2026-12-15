@@ -162,6 +162,31 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
 - `tests/reg_after_sale_flow.php` 新增 12 条断言（附件透传/new 重置/PI history 隔离）；探针
   `tools/probe-migration-key.php`；`tools/probe-email-inline.php` 加 traversal/ownership 断言。
 
+## 2026-12-15 晚（review 第二轮：5 条）
+
+- **P1 handoff_pending**：`handoff()` 先设 `handoff_pending` → 发信；成功才 → `handoff`；
+  失败返回 `handoff_pending_text()`（不说 “passed this”），`emailSent` 不置 true。
+  `handle()` 的 `handoff_pending` 分支下次消息会再调 `attempt_handoff_delivery()` 重试；
+  若 cron 已在 handoff 之后补发（`emailSentAt >= handoff_at_ms`）则只晋升状态不重发。
+- **P2 close 去重**：新增 `lisun_profiles.email_last_user_msg_id` 列（`emailLastUserMsgId`，
+  session 映射/guard）。`handle_close()` 优先比较「最后一条客户消息 id」是否已被某次邮件覆盖；
+  没有该字段的老记录回退 `emailMsgCount`。handoff 成功 / close 发送成功 / cron/flush / 后台重发
+  成功时都写 `emailLastUserMsgId`。→ AI 的 handoff 回复不再被当成“新内容”触发二次通知。
+- **P2 数字误切设备**：`focus_codes(..., $allow_numeric = true)`；handle 里只有未选设备 /
+  choose_device 才让纯数字或 first/second 选择，selected 后 `$allow_numeric=false`。纯数字
+  input 也跳过“无效编号”提示，直接进 describe/confirm/guide → 被当作症状值。明确型号/名称
+  仍可切换。
+- **P2 保守兜底分类**：LLM 返回无效时——否定（won't/doesn't/didn't/still…）→ still；
+  仅明确「it works / it worked / solved / fixed it / 好了」→ solved；其余 → unclear（继续问）。
+  “It won't work.” 不再被正则里的 `work` 误判为 solved。
+- **P2 说明书向量维护**：`index_manual()` 先读旧 `content_hash → embedding / embedding_bin`，
+  同 hash 的新 chunk 直接复用向量；changed/new chunk 留空并 schedule `lisun_manual_embed_cron`
+  （单事件，每轮 `cron_embed_pending()` 处理最多 8 个：Text_Embedding::get_text_embedding
+  → Vector_Codec::encode → embedding_bin；有剩且本轮成功就继续 schedule）。
+  迁移 transient → `lisun_online_columns_verified_v4`（加新列后重新跑 ALTER）。
+- 新增测试断言（reg_after_sale_flow，共 14 条）；线上探针：`probe-review2.php`、
+  `probe-embed-change.php`、`probe-close-dedupe.php`；`tests/run.php` 28/28。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。

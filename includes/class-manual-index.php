@@ -94,26 +94,84 @@ class LISUN_Online_Chat_Manual_Index {
             return 0;
         }
 
+        self::ensure_embedding_columns();
+        // Reuse vectors for chunks whose content hash is unchanged: a typo fix
+        // must not wipe the whole manual back to keyword-only retrieval.
+        $old = $wpdb->get_results($wpdb->prepare(
+            "SELECT content_hash, embedding, embedding_bin FROM {$t} WHERE manual_id = %d",
+            (int) $post_id
+        ), ARRAY_A) ?: [];
+        $reuse = [];
+        foreach ($old as $o) {
+            if ($o['content_hash'] !== '' && ($o['embedding_bin'] !== null || $o['embedding'] !== null)) {
+                $reuse[$o['content_hash']] = $o;
+            }
+        }
+
         $chunks = self::chunks_for_post($post);
         $wpdb->delete($t, ['manual_id' => (int) $post_id]);
         $now = current_time('mysql');
         $url = get_permalink($post_id);
         $title = self::plain_text($post->post_title);
+        $pending = 0;
 
         foreach ($chunks as $i => $c) {
             $content = $c['content'];
-            $wpdb->insert($t, [
+            $hash = md5($content);
+            $row = [
                 'manual_id'    => (int) $post_id,
                 'manual_title' => mb_substr($title, 0, 255),
                 'manual_url'   => mb_substr((string) $url, 0, 512),
                 'section'      => mb_substr($c['section'], 0, 300),
                 'chunk_index'  => (int) $i,
                 'content'      => $content,
-                'content_hash' => md5($content),
+                'content_hash' => $hash,
                 'updated_at'   => $now,
-            ], ['%d', '%s', '%s', '%s', '%d', '%s', '%s', '%s']);
+            ];
+            $formats = ['%d', '%s', '%s', '%s', '%d', '%s', '%s', '%s'];
+            if (isset($reuse[$hash])) {
+                $row['embedding'] = $reuse[$hash]['embedding'];
+                $row['embedding_bin'] = $reuse[$hash]['embedding_bin'];
+                $formats[] = '%s';
+                $formats[] = '%s';
+            } else {
+                $pending++;
+            }
+            $wpdb->insert($t, $row, $formats);
+        }
+
+        // Changed/new chunks get their vectors in the background (cron batch).
+        if ($pending > 0 && function_exists('wp_schedule_single_event')
+            && !wp_next_scheduled('lisun_manual_embed_cron')) {
+            wp_schedule_single_event(time() + 20, 'lisun_manual_embed_cron');
         }
         return count($chunks);
+    }
+
+    /** Background worker: embed manual chunks that have no vector yet. */
+    public static function cron_embed_pending() {
+        global $wpdb;
+        $t = self::table();
+        if (!class_exists('LISUN_Online_Chat_Text_Embedding') || !class_exists('LISUN_Online_Chat_Vector_Codec')) return;
+        if (class_exists('LISUN_Online_Chat_Doubao_Provider')) {
+            $p = new LISUN_Online_Chat_Doubao_Provider();
+            if (!$p->has_credentials()) return;
+        }
+        $rows = $wpdb->get_results("SELECT id, content FROM {$t} WHERE embedding_bin IS NULL ORDER BY id LIMIT 8", ARRAY_A) ?: [];
+        if (!$rows) return;
+        $done = 0;
+        foreach ($rows as $r) {
+            $vec = LISUN_Online_Chat_Text_Embedding::get_text_embedding((string) $r['content']);
+            if (!is_array($vec) || count($vec) !== 2048) continue;
+            $bin = LISUN_Online_Chat_Vector_Codec::encode($vec);
+            if ($bin === '') continue;
+            $wpdb->update($t, ['embedding_bin' => $bin], ['id' => (int) $r['id']], ['%s'], ['%d']);
+            $done++;
+        }
+        $left = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$t} WHERE embedding_bin IS NULL");
+        if ($done > 0 && $left > 0) {
+            wp_schedule_single_event(time() + 30, 'lisun_manual_embed_cron');
+        }
     }
 
     /**

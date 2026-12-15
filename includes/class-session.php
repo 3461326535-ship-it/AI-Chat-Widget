@@ -251,6 +251,7 @@ class LISUN_Online_Chat_Session {
                 : (string) ($profile['stagePendingQuestions'] ?? ''),
             'email_sent'       => !empty($profile['emailSent']) ? 1 : 0,
             'email_msg_count'  => (int) ($profile['emailMsgCount'] ?? 0),
+            'email_last_user_msg_id' => (int) ($profile['emailLastUserMsgId'] ?? 0),
             'customer_email_sent'       => !empty($profile['customerEmailSent']) ? 1 : 0,
             'customer_email_open_count' => (int) ($profile['customerEmailOpenCount'] ?? 0),
             'customer_email_opened'     => !empty($profile['customerEmailOpened']) ? 1 : 0,
@@ -335,6 +336,7 @@ class LISUN_Online_Chat_Session {
         if ($existing) {
             $mail_status = [
                 'emailSent' => 'email_sent', 'emailSentAt' => 'email_sent_at', 'emailMsgCount' => 'email_msg_count',
+                'emailLastUserMsgId' => 'email_last_user_msg_id',
                 'customerEmailSent' => 'customer_email_sent', 'customerEmailSentAt' => 'customer_email_sent_at',
                 'customerEmailError' => 'customer_email_error', 'customerEmailOpenCount' => 'customer_email_open_count',
                 'customerEmailOpened' => 'customer_email_opened', 'customerEmailOpenedAt' => 'customer_email_opened_at',
@@ -1015,6 +1017,7 @@ class LISUN_Online_Chat_Session {
             'emailSent'       => !empty($row['email_sent']),
             'emailSentAt'     => $row['email_sent_at'] ? strtotime($row['email_sent_at']) * 1000 : 0,
             'emailMsgCount'   => (int) ($row['email_msg_count'] ?? 0),
+            'emailLastUserMsgId' => (int) ($row['email_last_user_msg_id'] ?? 0),
             // These were saved by save_profile() but NEVER read back — so every
             // profile save (e.g. sending the internal mail) reset the customer
             // recap status to 未发送. Read them all here.

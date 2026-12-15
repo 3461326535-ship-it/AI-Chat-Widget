@@ -116,6 +116,8 @@ require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-after-sale.php';
 
 // Manual plugin saves → refresh that manual's chunk index.
 add_action('save_post_manual', ['LISUN_Online_Chat_Manual_Index', 'on_save_manual'], 20, 2);
+// Background re-embedding of changed/new manual chunks (unchanged hashes are reused).
+add_action('lisun_manual_embed_cron', ['LISUN_Online_Chat_Manual_Index', 'cron_embed_pending']);
 
 /* ── Activation ── */
 register_activation_hook(__FILE__, 'lisun_online_chat_activate');
@@ -484,7 +486,7 @@ function lisun_online_chat_ensure_columns() {
     // v3: adding `bubbles` (+ customer_email_* columns) must invalidate the old
     // revision's marker; otherwise an existing install skips the ALTER TABLE
     // while add_message() starts writing bubbles unconditionally.
-    if (get_transient('lisun_online_columns_verified_v3')) return;
+    if (get_transient('lisun_online_columns_verified_v4')) return;
 
     global $wpdb;
     $suppress = $wpdb->suppress_errors(true);
@@ -611,6 +613,10 @@ function lisun_online_chat_ensure_columns() {
         if (!in_array('customer_email_opened_at', $cols2)) {
             $wpdb->query("ALTER TABLE {$table2} ADD COLUMN customer_email_opened_at DATETIME DEFAULT NULL AFTER customer_email_opened");
         }
+        if (!in_array('email_last_user_msg_id', $cols2)) {
+            // Dedupe key: last customer message id already covered by a sent email.
+            $wpdb->query("ALTER TABLE {$table2} ADD COLUMN email_last_user_msg_id BIGINT UNSIGNED DEFAULT 0 AFTER email_msg_count");
+        }
         // ── Three-stage conversation state machine columns ──
         if (!in_array('conversation_stage', $cols2)) {
             $wpdb->query("ALTER TABLE {$table2} ADD COLUMN conversation_stage TINYINT DEFAULT 0 AFTER lead_status");
@@ -631,7 +637,7 @@ function lisun_online_chat_ensure_columns() {
     }
 
     $wpdb->suppress_errors($suppress);
-    set_transient('lisun_online_columns_verified_v3', '1', HOUR_IN_SECONDS);
+    set_transient('lisun_online_columns_verified_v4', '1', HOUR_IN_SECONDS);
 }
 
 function lisun_online_chat_ensure_tables() {
