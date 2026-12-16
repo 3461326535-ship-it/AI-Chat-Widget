@@ -852,7 +852,7 @@ class LISUN_Online_Chat_Engine {
         if (preg_match('/\b(?:just|only)(?: tell me)? (?:the )?(?:model(?: number)?|code)\b|\b(?:model number|code) only\b|只(?:要|给我|说|告诉我)型号/iu', $query)) {
             $codes = self::extract_model_numbers($answer);
             if (count($codes) === 1 && in_array($codes[0], self::extract_model_numbers($context), true)
-                && !preg_match('/\b(?:not|cannot|unable|unverified|unsure)\b|不能|无法|不是|[?？]/iu', preg_split('/[。]|\n|(?<=\.)\s/u', $answer, 2)[0]'')) {
+                && !preg_match('/\b(?:not|cannot|unable|unverified|unsure)\b|不能|无法|不是|[?？]/iu', preg_split('/[。]|\n|(?<=\.)\s/u', $answer, 2)[0])) {
                 return $codes[0];
             }
         }
