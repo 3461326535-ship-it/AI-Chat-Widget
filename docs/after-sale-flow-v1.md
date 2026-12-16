@@ -296,6 +296,14 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
   transient 时 fallback option 并检查 7 天窗口。延迟邮件仍可嵌 CID。
   probe-review13：删 transient 后 `is_session_upload` true、`prepare_inline_images` 嵌 1 个 CID。
 
+## 2026-12-16（review 第十四轮 1 条）
+
+- **upload ownership option 过期**：每日 `lisun_online_daily_cleanup` 挂
+  `lisun_online_chat_cleanup_upload_ownership()`：扫 `lisun_uploads_%` options，
+  session 已不存在 → delete_option；所有 entry 超 7 天 → delete_option；有 7 天内 entry → 保留。
+- 单删 / 批量删 lead 时也 `delete_option('lisun_uploads_'.md5($sid))`。
+- probe-review14：新 entry 保留、过期 entry 删、orphan option 删、hook 已注册。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。

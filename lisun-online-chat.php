@@ -75,6 +75,34 @@ function lisun_online_chat_cleanup() {
     error_log('[lisun online chat] Data cleanup completed. Cutoff: ' . $cutoff);
 }
 
+/* ── Expire upload-ownership options (7 days) with the daily cleanup ── */
+add_action('lisun_online_daily_cleanup', 'lisun_online_chat_cleanup_upload_ownership');
+function lisun_online_chat_cleanup_upload_ownership() {
+    global $wpdb;
+    $cutoff = time() - 7 * DAY_IN_SECONDS;
+    $like = $wpdb->esc_like('lisun_uploads_') . '%';
+    $rows = $wpdb->get_results($wpdb->prepare(
+        "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s", $like
+    ));
+    if (!$rows) return;
+    $valid = [];
+    foreach ((array) $wpdb->get_col("SELECT id FROM {$wpdb->prefix}lisun_sessions") as $sid) {
+        $valid['lisun_uploads_' . md5((string) $sid)] = true;
+    }
+    foreach ($rows as $row) {
+        $name = (string) $row->option_name;
+        if (!isset($valid[$name])) { delete_option($name); continue; }
+        $list = maybe_unserialize($row->option_value);
+        $alive = false;
+        if (is_array($list)) {
+            foreach ($list as $t) {
+                if ((int) $t >= $cutoff) { $alive = true; break; }
+            }
+        }
+        if (!$alive) delete_option($name);
+    }
+}
+
 // Schedule daily cleanup if not already scheduled
 if (!wp_next_scheduled('lisun_online_daily_cleanup')) {
     wp_schedule_event(strtotime('03:00:00'), 'daily', 'lisun_online_daily_cleanup');

@@ -1095,6 +1095,7 @@ class LISUN_Online_Chat_Leads {
                 $wpdb->delete($wpdb->prefix . 'lisun_pi_checks', ['session_id' => $sid], ['%s']);
                 $wpdb->delete($wpdb->prefix . 'lisun_profiles', ['session_id' => $sid], ['%s']);
                 $wpdb->delete($wpdb->prefix . 'lisun_sessions', ['id' => $sid], ['%s']);
+                delete_option('lisun_uploads_' . md5((string) $sid));
                 $count++;
             }
             wp_send_json_success("已删除 {$count} 条线索。");
@@ -1133,6 +1134,7 @@ class LISUN_Online_Chat_Leads {
         $wpdb->delete($wpdb->prefix . 'lisun_pi_checks', ['session_id' => $sid], ['%s']);
         $wpdb->delete($wpdb->prefix . 'lisun_profiles', ['session_id' => $sid], ['%s']);
         $wpdb->delete($wpdb->prefix . 'lisun_sessions', ['id' => $sid], ['%s']);
+        delete_option('lisun_uploads_' . md5((string) $sid));
 
         wp_redirect(admin_url('admin.php?page=lisun-online-chat-leads&deleted=1'));
         exit;
