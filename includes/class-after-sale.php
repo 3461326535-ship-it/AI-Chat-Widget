@@ -826,6 +826,14 @@ class LISUN_Online_Chat_After_Sale {
                 $state['flow']['handoff_sent_at'] = current_time('mysql');
                 self::persist_state($sid, $state);
                 $profile['piData'] = $state;
+
+                // A customer who leaves without closing never triggers the close
+                // recap: schedule the still-unsent recap once handoff succeeded.
+                if (!empty($profile['email']) && empty($profile['customerEmailSent'])
+                    && class_exists('LISUN_Online_Chat_API')
+                    && method_exists('LISUN_Online_Chat_API', 'defer_customer_recap')) {
+                    LISUN_Online_Chat_API::defer_customer_recap($sid, $profile, $messages);
+                }
             }
         }
         return self::reply($sent ? self::handoff_text() : self::handoff_pending_text());

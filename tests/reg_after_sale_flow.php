@@ -87,6 +87,10 @@ class LISUN_Online_Chat_Email {
     public static $sent = 0, $ok = true;
     static function send_lead_notification($sid, $p, $m) { self::$sent++; return self::$ok; }
 }
+class LISUN_Online_Chat_API {
+    public static $deferred = 0;
+    public static function defer_customer_recap($sid, $profile, $messages) { self::$deferred++; }
+}
 $as = LISUN_Online_Chat_After_Sale::class;
 $profile = [];
 function turn($t) { global $as, $profile; return $as::handle('test', $t, $profile, 'after_sale'); }
@@ -224,9 +228,12 @@ $r = turn('any update?');
 verify_step(LISUN_Online_Chat_Email::$sent === $email_before + 1, 'next message retries the handoff email');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff_pending', 'still pending after second failure');
 LISUN_Online_Chat_Email::$ok = true;
+$profile['email'] = 'probe@example.com';
+$profile['customerEmailSent'] = false;
 $r = turn('any update?');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff', 'successful retry → handoff');
 verify_step(strpos($r['response'], 'passed this') !== false, 'successful retry uses handoff text');
+verify_step(LISUN_Online_Chat_API::$deferred === 1, 'successful handoff with an unsent recap schedules the customer recap');
 
 // P2: numeric replies during troubleshooting must not switch device.
 $wpdb->row = null; $profile = []; $lookup = $valid;

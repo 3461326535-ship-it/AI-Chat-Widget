@@ -217,7 +217,7 @@ class LISUN_Online_Chat_API {
     /**
      * 记住"这个会话上传过这张图"。
      *
-     * 存 transient 而不是数据库：上传清单只需要活一小时，过期自动清。
+     * 写 per-session option（保留 7 天，与上传附件保留期一致）+ 1 小时 transient 缓存。
      *
      * @param string $sid
      * @param string $url
@@ -226,13 +226,25 @@ class LISUN_Online_Chat_API {
     private static function remember_upload($sid, $url) {
         if ($sid === '' || $url === '') return;
         $key  = 'lisun_uploads_' . md5($sid);
-        $list = get_transient($key);
-        if (!is_array($list)) $list = [];
+        $list = self::load_upload_whitelist($key);
         $list[$url] = time();
+        // Keep ownership for the upload-retention period (files are cleaned at 7 days).
+        $cutoff = time() - 7 * DAY_IN_SECONDS;
+        foreach ($list as $u => $t) {
+            if ((int) $t < $cutoff) unset($list[$u]);
+        }
         if (count($list) > 20) {
             $list = array_slice($list, -20, null, true);
         }
+        // Persistent (DB option) for delayed email embedding/resends; transient is a cache.
+        update_option($key, $list, false);
         set_transient($key, $list, HOUR_IN_SECONDS);
+    }
+
+    private static function load_upload_whitelist($key) {
+        $list = get_transient($key);
+        if (!is_array($list) || !$list) $list = get_option($key, []);
+        return is_array($list) ? $list : [];
     }
 
     /**
@@ -244,8 +256,9 @@ class LISUN_Online_Chat_API {
      */
     private static function is_remembered_upload($sid, $url) {
         if ($sid === '' || $url === '') return false;
-        $list = get_transient('lisun_uploads_' . md5($sid));
-        return is_array($list) && isset($list[$url]);
+        $list = self::load_upload_whitelist('lisun_uploads_' . md5($sid));
+        $t = isset($list[$url]) ? (int) $list[$url] : 0;
+        return $t > 0 && $t >= time() - 7 * DAY_IN_SECONDS;
     }
 
     /** Public wrapper for the per-session upload whitelist (email inline validation). */
@@ -1058,7 +1071,7 @@ class LISUN_Online_Chat_API {
     }
 
     /** After a deduped close: still deliver an unsent customer recap (shutdown, after response flush). */
-    private static function defer_customer_recap($sid, $profile, $messages) {
+    public static function defer_customer_recap($sid, $profile, $messages) {
         add_action('shutdown', function() use ($sid, $profile, $messages) {
             if (function_exists('fastcgi_finish_request')) {
                 fastcgi_finish_request();

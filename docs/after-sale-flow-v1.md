@@ -286,6 +286,16 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
   成功发送后调用 `After_Sale::mark_handoff_delivered($sid)` → stage=handoff（避免每轮重发）。
   线上 probe 用真实 flush 发 QQ 验证：sent=1 → stage handoff、不再 pending。
 
+## 2026-12-16（review 第十三轮 2 条）
+
+- **handoff 成功后补发未发 recap**：`attempt_handoff_delivery()` 成功分支若 email 有值、
+  `customerEmailSent` 空 → 调 `LISUN_Online_Chat_API::defer_customer_recap()`（改为 public；
+  shutdown 里发）。客户成功转人工后直接离开（不 close）也能收到 recap。
+- **上传归属持久化**：`remember_upload()` 写 per-session WP option（`lisun_uploads_<md5>`，
+  保留 7 天与附件 retention 一致）并保留 1h transient 缓存；`is_remembered_upload()` 无
+  transient 时 fallback option 并检查 7 天窗口。延迟邮件仍可嵌 CID。
+  probe-review13：删 transient 后 `is_session_upload` true、`prepare_inline_images` 嵌 1 个 CID。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。
