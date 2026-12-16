@@ -70,7 +70,7 @@ $clean = call_private('LISUN_Online_Chat_Engine', 'sanitise_unverified_models', 
 echo "  原文: $dirty\n";
 echo "  清洗: " . str_replace("\n", ' ', $clean) . "\n";
 check('假型号已移除', strpos($clean, 'LSG-5060') === false);
-check('保留原有信息', strpos($clean, '30kV') !== false);
+check('丢弃未核实参数', strpos($clean, '30kV') === false);
 
 // ── 5. 无上下文时不应编造型号 ──
 echo "\n[5] 空上下文\n";

@@ -341,6 +341,10 @@ class LISUN_Online_Chat_API {
     }
 
     public static function handle_chat($request) {
+        return LISUN_Chat_Timing::request(static fn() => self::run_chat($request));
+    }
+
+    private static function run_chat($request) {
         $sid    = LISUN_Online_Chat_Session::get_or_create_session_id('chat');
         LISUN_Online_Chat_Session::capture_tracking_data($sid);
         $params = $request->get_json_params();
@@ -397,6 +401,22 @@ class LISUN_Online_Chat_API {
             ];
         }
 
+        [$choice, $closing] = LISUN_Chat_Preference::turn($query, $profile['chatPreference'] ?? '');
+        if ($choice !== ($profile['chatPreference'] ?? '')) {
+            if (!isset($profile['chatPreference'])) LISUN_Online_Chat_Session::save_profile($sid, $profile);
+            if (!LISUN_Online_Chat_Session::set_chat_preference($sid, $choice)
+                || (LISUN_Online_Chat_Session::get_profile($sid)['chatPreference'] ?? null) !== $choice) {
+                return new WP_REST_Response(['response' => 'Please retry your request.', 'sources' => [], 'source' => 'fallback'], 503);
+            }
+            $profile['chatPreference'] = $choice;
+        }
+        if ($closing !== null && !$images && !$documents) {
+            LISUN_Online_Chat_Session::add_message($sid, 'user', $query);
+            LISUN_Online_Chat_Session::add_message($sid, 'assistant', $closing);
+            LISUN_Online_Chat_Session::touch_session($sid);
+            return new WP_REST_Response(['response' => $closing, 'source' => 'closing', 'sources' => [], 'quiet' => true], 200);
+        }
+
         // Extract profile info from message
         $had_contact = !empty($profile['email']) || !empty($profile['phone']);
         $extract = LISUN_Online_Chat_Session::extract_profile_info($query, $profile);
@@ -449,6 +469,7 @@ class LISUN_Online_Chat_API {
                 LISUN_Online_Chat_After_Sale::note_verification_boundary($sid, $new_msg_id);
                 LISUN_Online_Chat_Session::touch_session($sid);
                 return new WP_REST_Response([
+                    'quiet' => $choice !== '',
                     'response' => $as_reply['response'],
                     'source'   => $as_reply['source'] ?? 'after_sale',
                     'sources'  => $as_reply['sources'] ?? [],
@@ -470,37 +491,10 @@ class LISUN_Online_Chat_API {
             error_log('[lisun online chat] Documents attached: ' . implode(', ', $doc_names));
         }
 
-        // ★ Rapid message merging: if the last user message was within buffer window,
-        // merge with current for combined processing (solves 分次回答被忽略)
-        //
-        // 注意：$history 是「先存本条、再取历史」，所以最后一条 user 消息通常就是
-        // 本轮这条。拿它当"上一条"会把消息自己拼自己（"x\n---\nx"），纯图消息的
-        // 占位句被拼成两段后，is_image_placeholder_query() 认不出来，就被当成
-        // 真实问题送进文本检索。所以要跳过与本轮内容相同的最后一条。
-        $buffer_ms = (int) get_option('lisun_online_message_buffer_ms', 8000);
-        $merged_query = $query;
-        $last_user_msg = '';
-        $last_user_time = 0;
-        $user_msgs = [];
-        foreach ($history as $h) {
-            if (($h['role'] ?? '') === 'user') $user_msgs[] = $h;
-        }
-        // 从后往前找第一条内容不同于本轮的，作为"上一条"
-        for ($i = count($user_msgs) - 1; $i >= 0; $i--) {
-            $candidate = (string) ($user_msgs[$i]['content'] ?? '');
-            if (trim($candidate) !== '' && $candidate !== $query) {
-                $last_user_msg = $candidate;
-                $last_user_time = isset($user_msgs[$i]['created_at'])
-                    ? strtotime($user_msgs[$i]['created_at']) : 0;
-                break;
-            }
-        }
-        // A rapid follow-up can refer to a different device or PI.
-        if ($consult_type !== 'after_sale' && $last_user_msg && $last_user_time && (time() - $last_user_time) <= $buffer_ms / 1000) {
-            $merged_query = $last_user_msg . "\n---\n" . $query;
-            error_log('[lisun online chat] Rapid message merged: ' . mb_substr($last_user_msg, 0, 40) . ' + ' . mb_substr($query, 0, 40));
-        }
-
+        // Merge only consecutive unanswered turns in the same WordPress timezone.
+        $merged_query = $consult_type === 'after_sale' ? $query : LISUN_Chat_Preference::merge(
+            $query, $history, current_time('mysql'), (int) get_option('lisun_online_message_buffer_ms', 8000)
+        );
         $effective_query = $merged_query;
         $stage_result = null;
         if ($consult_type !== 'after_sale' && LISUN_Chat_Orchestrator::mode('pre_sale') !== 'legacy') {
@@ -568,6 +562,7 @@ class LISUN_Online_Chat_API {
         LISUN_Online_Chat_Session::touch_session($sid);
 
         $resp = [
+            'quiet' => $choice !== '',
             'response' => $result['response'],
             'source'   => $result['source'],
             'sources'  => $result['sources'],
@@ -719,7 +714,7 @@ class LISUN_Online_Chat_API {
             error_log('[lisun online chat] Spam lead blocked for session ' . $sid . ': ' . mb_substr($spam_check, 0, 120));
             return new WP_REST_Response([
                 'ok'       => true,
-                'response' => "Thank you! Your inquiry has been received. Our sales team will reach out within 24 hours.",
+                'response' => "Thanks for getting in touch.",
             ], 200);
         }
 
@@ -734,6 +729,12 @@ class LISUN_Online_Chat_API {
         }
         LISUN_Online_Chat_Session::save_profile($sid, $profile);
 
+        if ($message) {
+            [$choice] = LISUN_Chat_Preference::turn($message, $profile['chatPreference'] ?? '');
+            if ($choice !== ($profile['chatPreference'] ?? '')) {
+                LISUN_Online_Chat_Session::set_chat_preference($sid, $choice);
+            }
+        }
         LISUN_Lead_Attribution::record($sid, 'widget');
 
         // For pre-sale enquiries with a form message, /chat will generate the
@@ -743,11 +744,10 @@ class LISUN_Online_Chat_API {
         // Keep the existing fixed greeting for after-sales (PI first) and for
         // forms without a message (no automatic /chat call to answer them).
         if ($consult_type === 'pre_sale' && trim($message) !== '') {
-            $display_email = $email ?: 'your email';
-            $display_name  = $first_name ?: ($full_name ?: 'valued customer');
+                $display_name  = $first_name ?: ($full_name ?: 'valued customer');
             return new WP_REST_Response([
                 'ok'       => true,
-                'response' => "Thank you, {$display_name}! Your inquiry has been received. Our sales team will reach out to you at **{$display_email}** within 24 hours. Please keep an eye on your inbox!",
+                'response' => "Thank you, {$display_name}! We’ve received your message.",
             ], 200);
         }
 
@@ -880,6 +880,7 @@ class LISUN_Online_Chat_API {
         $profile = LISUN_Online_Chat_Session::get_profile($sid);
         if (!$profile) return;
 
+        if (in_array($profile['chatPreference'] ?? '', ['no_followup', 'no_quote'], true)) return;
         // Only send if still abandoned (user hasn't come back and submitted)
         $current_status = $profile['leadStatus'] ?? ($profile['lead_status'] ?? '');
         if ($current_status !== 'abandoned') {
@@ -993,6 +994,10 @@ class LISUN_Online_Chat_API {
         $messages = LISUN_Online_Chat_Session::get_messages($sid);
         $msg_count = LISUN_Online_Chat_Session::get_message_count($sid);
 
+        if (in_array($profile['chatPreference'] ?? '', ['no_followup', 'no_quote'], true)) {
+            return new WP_REST_Response(['response' => 'Thanks for getting in touch.', 'quiet' => true, 'sent' => false], 200);
+        }
+
         // Dedupe on the last customer message id (not total msg count): an AI
         // reply added after a sent notification must not look like new content.
         $last_user_id = 0;
@@ -1008,9 +1013,8 @@ class LISUN_Online_Chat_API {
         }
         $close_ctype = $consult_type !== '' ? $consult_type : (string) ($profile['consultationType'] ?? '');
         $close_msg = self::close_text_for($close_ctype);
-        $dup_close_msg = $close_ctype === 'after_sale'
-            ? 'Your inquiry has already been submitted. Our service team will contact you soon!'
-            : 'Your inquiry has already been submitted. Our sales team will contact you soon!';
+        $dup_close_msg = 'Thanks for getting in touch.';
+        if (empty($profile['email']) && empty($profile['phone'])) $close_msg = $dup_close_msg;
 
         // Guard against empty submissions: if the visitor never actually chatted
         // (no user message) AND left no contact info, there is nothing to notify.

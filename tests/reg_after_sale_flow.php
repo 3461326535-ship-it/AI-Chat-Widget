@@ -131,6 +131,8 @@ function turn($t) { global $as, $profile; return $as::handle('test', $t, $profil
 $valid = ['ok'=>true, 'found'=>true, 'order'=>['code'=>'PILS111111','id'=>'1','shipped'=>true,'contract_date'=>'2020-01-01',
     'items'=>[['code'=>'AA-1','name'=>'First','quantity'=>1],['code'=>'AA-12','name'=>'Second','quantity'=>1]]]];
 $lookup = $valid;
+$lost = turn('I don’t have my warranty card. Can I speak to a technician?');
+verify_step(strpos($lost['response'], 'Sales@Lisungroup.com') !== false && empty($lost['sources']) && !$as::get_state('test'), 'public assistance without PI does not verify an order');
 LISUN_Online_Chat_Manual_Index::$hits = [[
     'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
     'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,

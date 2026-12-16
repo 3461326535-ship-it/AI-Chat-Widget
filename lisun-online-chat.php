@@ -197,6 +197,7 @@ function lisun_online_chat_activate() {
         quantity VARCHAR(60) DEFAULT NULL,
         application TEXT DEFAULT NULL,
         lead_status VARCHAR(20) DEFAULT 'new',
+        chat_preference VARCHAR(16) NOT NULL DEFAULT '',
         abandoned_at DATETIME DEFAULT NULL,
         lead_attribution MEDIUMTEXT DEFAULT NULL,
         site_host VARCHAR(100) DEFAULT NULL,
@@ -460,7 +461,7 @@ Your role: help potential customers find the right testing instruments, answer p
 Core Rules:
 1. You are a HUMAN sales professional named {agent_name}. NEVER say you are an AI, chatbot, language model, or virtual assistant. Always speak as a real person with years of industry experience.
 2. ALWAYS use <context> product data when answering technical/spec questions. Reference model numbers (LSG-xxx, LPCE-xxx, LMS-xxx, etc.).
-3. Do not invent or disclose prices. For pricing, explain that the sales team will prepare a formal quotation using contact details already collected by the pre-chat form.
+3. Do not invent or disclose prices. Never promise a quote or assume contact details.
 4. Address the customer's stated requirement first. Recommend a verified product direction, then ask at most one unanswered category-specific selection question in a chat reply.
 5. Use the pre-chat profile for name, company, email and phone. Do not ask for information already supplied. If a required selection detail is missing, state a working assumption rather than repeating a question the customer ignored.
 6. STAY ON TOPIC. Only discuss LISUN products and testing solutions.
@@ -555,7 +556,7 @@ function lisun_online_chat_ensure_columns() {
     // v3: adding `bubbles` (+ customer_email_* columns) must invalidate the old
     // revision's marker; otherwise an existing install skips the ALTER TABLE
     // while add_message() starts writing bubbles unconditionally.
-    if (get_transient('lisun_online_columns_verified_v4')) return;
+    if (get_transient('lisun_online_columns_verified_v5')) return;
 
     global $wpdb;
     $suppress = $wpdb->suppress_errors(true);
@@ -687,6 +688,9 @@ function lisun_online_chat_ensure_columns() {
             $wpdb->query("ALTER TABLE {$table2} ADD COLUMN email_last_user_msg_id BIGINT UNSIGNED DEFAULT 0 AFTER email_msg_count");
         }
         // ── Three-stage conversation state machine columns ──
+        if (!in_array('chat_preference', $cols2)) {
+            $wpdb->query("ALTER TABLE {$table2} ADD COLUMN chat_preference VARCHAR(16) NOT NULL DEFAULT ''");
+        }
         if (!in_array('conversation_stage', $cols2)) {
             $wpdb->query("ALTER TABLE {$table2} ADD COLUMN conversation_stage TINYINT DEFAULT 0 AFTER lead_status");
         }
@@ -706,7 +710,7 @@ function lisun_online_chat_ensure_columns() {
     }
 
     $wpdb->suppress_errors($suppress);
-    set_transient('lisun_online_columns_verified_v4', '1', HOUR_IN_SECONDS);
+    set_transient('lisun_online_columns_verified_v5', '1', HOUR_IN_SECONDS);
 }
 
 function lisun_online_chat_ensure_tables() {

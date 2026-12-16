@@ -606,7 +606,13 @@ class LISUN_Online_Chat_Engine {
             ];
         }
 
-        $result = $failover->generate($system_prompt, $messages, $images);
+        if ($consult_type !== 'after_sale') {
+            $system_prompt .= "\nFINAL RESPONSE RULES supersede sales stages and greetings. Respond in the customer's language. "
+                . "For a direct question, answer only that question and stop. Respect brevity and format requests, including just a code or one sentence. "
+                . "No introduction, selection questions, recommendation or sales pitch for such requests. Never assume contact details or promise delivery, quotations or follow-up.";
+            if (!empty($profile['chatPreference'])) $system_prompt .= " The customer declined outreach. Do not propose contact or a quote.";
+        }
+        $result = LISUN_Chat_Timing::measure('generation', static fn() => $failover->generate($system_prompt, $messages, $images));
 
         if ($result === null) {
             // All providers failed
@@ -630,10 +636,15 @@ class LISUN_Online_Chat_Engine {
         // them into "suitable model" was the 2026-12-09 false-positive regression.
         $answer = $result['response'];
         $unverified = self::find_unverified_models($answer, $context);
-        if (!empty($unverified)) {
-            error_log('[lisun online chat] Blocked unverified model number(s) in reply: '
-                . implode(', ', $unverified) . ' | query: ' . mb_substr($query, 0, 120));
-            $answer = self::sanitise_unverified_models($answer, $unverified);
+        // A reply can silently drop the requested SKU and give a nearby product's specs.
+        if ($consult_type !== 'after_sale' && preg_match('/\bLISUN\s+([A-Z]+-?\d[A-Z0-9-]+)\b/i', $query, $match)) {
+            $unverified = array_unique(array_merge($unverified, self::find_unverified_models(strtoupper($match[1]))));
+        }
+        if ($unverified) {
+            $answer = self::sanitise_unverified_models($answer, $unverified, $query);
+            $sources = [];
+        } elseif ($consult_type !== 'after_sale') {
+            $answer = self::requested_format($answer, $query, $context);
         }
 
         return [
@@ -827,47 +838,28 @@ class LISUN_Online_Chat_Engine {
         return $map;
     }
 
-    /**
-     * Replace unsupported model numbers with a neutral phrase.
-     *
-     * We keep the rest of the sentence intact so the reply still reads naturally;
-     * the claim about a specific (invented) part is what we remove.
-     *
-     * @param string   $answer
-     * @param string[] $badModels
-     * @return string
-     */
-    private static function sanitise_unverified_models($answer, array $badModels) {
-        $text = $answer;
-        foreach ($badModels as $m) {
-            // If a parent SKU exists in the catalogue (e.g. "ESD61000-2A" →
-            // "ESD61000-2"), substitute the real base model instead of dropping
-            // the model entirely. Falls back to a neutral phrase.
-            $resolved = self::resolve_catalogue_code($m);
-            $replacement = $resolved !== null ? $resolved : 'suitable model';
+    /** Never attach an unverified claim to a different, real product. */
+    private static function sanitise_unverified_models($answer, array $badModels, $query = '') {
+        if (!$badModels) return $answer;
+        $given = array_intersect(self::extract_model_numbers(strtoupper($query)), $badModels);
+        $sku = $given ? ' ' . reset($given) : '';
+        if (preg_match('/\p{Han}/u', $query)) return "暂时无法核实型号{$sku}，能否提供设备铭牌照片？";
+        $subject = $sku !== '' ? trim($sku) : 'the model';
+        return "I couldn’t verify {$subject}. Could you share a photo of the nameplate?";
+    }
 
-            $q = preg_quote($m, '/');
-
-            // 1) Determiner + model → keep the determiner.
-            $text = preg_replace(
-                '/\b(the|a|an|our|your|this|these|those)\s+' . $q . '\b/i',
-                '$1 ' . $replacement,
-                $text
-            );
-
-            // 2) Bare occurrence.
-            $text = preg_replace('/\b' . $q . '\b/i', $replacement, $text);
+    private static function requested_format($answer, $query, $context) {
+        if (preg_match('/\b(?:just|only)(?: tell me)? (?:the )?(?:model(?: number)?|code)\b|\b(?:model number|code) only\b|只(?:要|给我|说|告诉我)型号/iu', $query)) {
+            $codes = self::extract_model_numbers($answer);
+            if (count($codes) === 1 && in_array($codes[0], self::extract_model_numbers($context), true)
+                && !preg_match('/\b(?:not|cannot|unable|unverified|unsure)\b|不能|无法|不是|[?？]/iu', preg_split('/[。]|\n|(?<=\.)\s/u', $answer, 2)[0]'')) {
+                return $codes[0];
+            }
         }
-
-        // Tidy artefacts produced by the substitution.
-        $text = preg_replace('/\b(the|a|an|our|your)\s+\1\b/i', '$1', $text);
-        $text = preg_replace('/\bsuitable model\s+model\b/i', 'suitable model', $text);
-        $text = preg_replace('/(\b[A-Za-z0-9-]+)\s+\1\b/', '$1', $text);
-
-        if ($badModels) {
-            $text = rtrim($text) . "\n\nLet me confirm the exact model for your requirement before quoting.";
-        }
-        return $text;
+        if (preg_match('/\bone sentence\b|一句话/iu', $query)
+            && preg_match('/^(.+?(?:[。！？]|[.!?](?=\s|$)))/us', trim($answer), $m)
+            && !preg_match('/^(?:hi\b|hello\b|您好|你好)/iu', $m[1])) return $m[1];
+        return $answer;
     }
 
     /**
@@ -926,10 +918,8 @@ class LISUN_Online_Chat_Engine {
                 . self::known_customer_section();
         } elseif ($consult_type !== 'after_sale') {
             $prompt .= "\n\nHARD RULES — these override any conflicting instruction above:"
-                     . "\n- Contact details (name, email, phone, company) were ALREADY collected by the"
-                     . " pre-chat form. NEVER ask for them again — not for a quotation, not for follow-up."
-                     . "\n- When the customer asks about price: say the sales team will prepare a formal"
-                     . " quotation and send it to the email address on file. Do NOT ask for email or phone."
+                     . "\n- For supplied contact details, NEVER ask for them again. Never assume the form has been completed."
+                     . "\n- Do NOT ask for email or phone or promise a quote. Mention pricing only if requested."
                      . "\n- Never ask for something the customer already told you in this conversation."
                      . "\n- Open by addressing what the customer asked for. Do NOT open with"
                      . " \"what kind of test instruments are you looking for?\" when their request is known."
@@ -971,9 +961,7 @@ class LISUN_Online_Chat_Engine {
         if ($profile_context) $prompt .= "\n\n{$profile_context}\nDo NOT re-ask for collected info.";
         if ($is_profile) $prompt .= "\n\nUser is sharing contact info. Acknowledge warmly.";
         elseif ($consult_type !== 'after_sale') {
-            $prompt .= "\n\nNever invent or disclose a price. For a quotation, say the sales"
-                     . " team will prepare a formal quote. When this customer's profile has"
-                     . " contact details, use those on file and do NOT ask for them again.";
+            $prompt .= "\n\nNever invent or disclose a price. Do not claim that a quote is arranged.";
         }
 
         // ★ Selection questions per category.
@@ -1305,8 +1293,10 @@ class LISUN_Online_Chat_Engine {
      */
     private static function normalise_presale_prompt($prompt) {
         $replacements = [
+            '/^3\. Do not invent or disclose prices\. For pricing, explain that the sales team will prepare a formal quotation using contact details already collected by the pre-chat form\.$/mi'
+                => '3. Never promise a quote or assume contact details.',
             '/^3\. NEVER disclose pricing directly\. Redirect:.*Could you share your email and phone number\?"?\s*$/mi'
-                => '3. Do not invent or disclose prices. The sales team prepares quotations using the contact details collected before chat.',
+                => '3. Do not invent or disclose prices. Never promise a quote or assume contact details.',
             '/^4\. Be consultative[^\r\n]*what products they need to test[^\r\n]*budget range\.[ \t]*$/mi'
                 => '4. Address the customer\'s stated request first. Ask at most one useful unanswered category-specific question.',
             '/^5\. Collect lead info naturally: name, company, email, phone, product interest, quantity, application\.\s*$/mi'

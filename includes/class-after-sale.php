@@ -230,6 +230,19 @@ class LISUN_Online_Chat_After_Sale {
         }
 
         if (!$verified) {
+            // Public contact guidance is safe before verification. A second
+            // unanswered PI prompt should offer an alternative, even in legacy mode.
+            $prior = array_slice($history, -2);
+            $asked = false;
+            foreach ($prior as $msg) {
+                if (($msg['role'] ?? '') === 'assistant' && ($msg['content'] ?? '') === self::ask_pi_text()) $asked = true;
+            }
+            if ($asked || preg_match('/\b(?:technician|human agent|speak to (?:an? )?engineer|(?:lost|missing|can.t find|don.t have) (?:my |the )?(?:pi|warranty card))\b|转人工|找工程师|(?:没有|找不到)(?:保修卡|PI)/iu', $query)) {
+                $email = LISUN_Chat_Reply::public_email();
+                return self::reply(preg_match('/\p{Han}/u', $query)
+                    ? "可以在形式发票上查找 PI 号。找不到时，请将设备铭牌照片和故障描述发到 {$email}，请技术人员协助。"
+                    : "The PI number is on your proforma invoice. For technician assistance without it, email {$email} with a photo of the nameplate and a description of the issue.");
+            }
             // Hard gate: nothing about troubleshooting / warranty before a
             // verified PI. No LLM call, no RAG.
             return self::reply(self::ask_pi_text());

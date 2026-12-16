@@ -1,4 +1,63 @@
 <?php
+/** Session-level communication choices. Only explicit refusals stop delivery. */
+final class LISUN_Chat_Preference {
+    public static function turn($query, $previous = '') {
+        $zh = preg_match('/\p{Han}/u', $query);
+        $text = str_replace('’', "'", trim($query));
+        $stop = "/\b(?:no follow[ -]?up(?! questions?)|(?:do not|don't|stop) (?:contact(?:ing)?|email(?:ing)?|call(?:ing)?) me|(?:do not|don't) follow up)\b|(?:不用|不要|无需|别)(?:再)?(?:跟进|联系我)/iu";
+        $decline = "/\b(?:no (?:quote|quotation)(?: needed)?|(?:don't|do not) need a quote)\b|(?:不用|不要|无需|不需要)(?:再)?报价了?/iu";
+        $refused = preg_match($stop, $text);
+        $declined = preg_match($decline, $text);
+        $rest = preg_replace([$stop, $decline], '', $text);
+        $rest = preg_replace("/(?:\b(?:thank you|thanks|please|that(?: is|'s) all|goodbye|bye)\b|谢谢你?|再见|就这样|请|[\s,.!，。！、])+/iu", '', $rest);
+        $end = $rest === '' && ($refused || $declined || preg_match("/\b(?:that(?: is|'s) all|goodbye|bye)\b|再见|就这样/iu", $text));
+        $choice = $end ? 'closed' : '';
+        if ($refused || $previous === 'no_followup') $choice = 'no_followup';
+        elseif ($end && ($declined || $previous === 'no_quote')) $choice = 'no_quote';
+        $reply = $zh ? '好的，感谢咨询。' : 'Thanks for getting in touch.';
+        if ($refused) $reply = $zh ? '好的，不再跟进。' : 'Understood. We won’t follow up.';
+        elseif ($declined) $reply = $zh ? '好的，不安排报价。' : 'Understood. No quote needed.';
+        return [$choice, $end ? $reply : null];
+    }
+
+    public static function merge($query, $history, $now, $buffer) {
+        $current = array_pop($history);
+        $last = array_pop($history);
+        if (($current['role'] ?? '') !== 'user' || ($current['content'] ?? '') !== $query
+            || ($last['role'] ?? '') !== 'user' || empty($last['created_at']) || $buffer <= 0) return $query;
+        $age = strtotime($now) - strtotime($last['created_at']);
+        $previous = trim($last['content'] ?? '');
+        return $age >= 0 && $age * 1000 <= $buffer && $previous !== '' && $previous !== $query
+            ? $previous . "\n---\n" . $query : $query;
+    }
+}
+
+final class LISUN_Chat_Timing {
+    private static $steps = null;
+
+    public static function request(callable $run) {
+        self::$steps = [];
+        try {
+            return self::measure('total', $run);
+        } finally {
+            $steps = self::$steps;
+            self::$steps = null;
+            if (defined('WP_DEBUG_LOG') && WP_DEBUG_LOG) error_log('[LISUN Chat] ms ' . json_encode($steps));
+            if (function_exists('do_action')) do_action('lisun_chat_timing_ms', $steps);
+        }
+    }
+
+    public static function measure($step, callable $run) {
+        if (self::$steps === null) return $run();
+        $start = microtime(true);
+        try {
+            return $run();
+        } finally {
+            self::$steps[$step] = (self::$steps[$step] ?? 0) + (int) round((microtime(true) - $start) * 1000);
+        }
+    }
+}
+
 /**
  * No credentials, WP requests, raw errors or model-supplied arguments cross
  * this boundary. Callers bind the session and resource in closures.
@@ -11,7 +70,7 @@ final class LISUN_Chat_Tools {
             return ['status' => 'denied', 'data' => null];
         }
         try {
-            $data = $lookup();
+            $data = LISUN_Chat_Timing::measure($name, $lookup);
             if (is_array($data) && ($name !== 'verify_order' || !empty($data['ok']) || ($data['error'] ?? '') === 'invalid_format')) {
                 return ['status' => $data ? 'ok' : 'empty', 'data' => $data];
             }
@@ -126,7 +185,7 @@ final class LISUN_Chat_Orchestrator {
             $llm = new LISUN_Online_Chat_LLM_Failover();
             if ($llm->has_providers()) {
                 $input = json_encode($context, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
-                $out = $llm->generate_plan($instructions, [['role' => 'user', 'content' => $input]], $images);
+                $out = LISUN_Chat_Timing::measure('planner', static fn() => $llm->generate_plan($instructions, [['role' => 'user', 'content' => $input]], $images));
                 $plan = self::parse((string) ($out['response'] ?? ''), $allowed);
             }
         } catch (Throwable $ignored) {
@@ -173,9 +232,13 @@ final class LISUN_Chat_Reply {
 
     public static function message($key) {
         $value = self::template($key, get_option('lisun_online_' . $key, ''));
+        return str_replace('{support_email}', self::public_email(), is_string($value) && trim($value) !== '' ? $value : self::defaults($key));
+    }
+
+    public static function public_email() {
         $email = get_option('lisun_online_public_email', '');
         if (!is_string($email) || !filter_var($email, FILTER_VALIDATE_EMAIL)) $email = 'Sales@Lisungroup.com';
-        return str_replace('{support_email}', $email, is_string($value) && trim($value) !== '' ? $value : self::defaults($key));
+        return $email;
     }
 
     public static function fallback() {
