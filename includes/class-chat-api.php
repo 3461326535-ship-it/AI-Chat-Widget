@@ -942,6 +942,15 @@ class LISUN_Online_Chat_API {
 
     /* ── POST /chat/close ── */
 
+    private static function close_text_for($consult_type) {
+        if ($consult_type === 'after_sale') {
+            $msg = get_option('lisun_online_widget_close_msg_aftersale', '');
+            if ($msg !== '') return $msg;
+            return 'Your inquiry has been submitted! Our service team will reach out within 24 hours. Please keep an eye on your inbox. If you have urgent questions, email Sales@Lisungroup.com directly. Have a great day!';
+        }
+        return get_option('lisun_online_widget_close_msg', 'Your inquiry has been submitted! Our sales team will reach out within 24 hours. Please keep an eye on your inbox.');
+    }
+
     public static function handle_close($request) {
         $sid = LISUN_Online_Chat_Session::get_or_create_session_id('chat');
         LISUN_Online_Chat_Session::capture_tracking_data($sid);
@@ -964,6 +973,11 @@ class LISUN_Online_Chat_API {
             $profile['consultationType'] = $consult_type;
             LISUN_Online_Chat_Session::save_profile($sid, $profile);
         }
+        $close_ctype = $consult_type !== '' ? $consult_type : (string) ($profile['consultationType'] ?? '');
+        $close_msg = self::close_text_for($close_ctype);
+        $dup_close_msg = $close_ctype === 'after_sale'
+            ? 'Your inquiry has already been submitted. Our service team will contact you soon!'
+            : 'Your inquiry has already been submitted. Our sales team will contact you soon!';
 
         // Guard against empty submissions: if the visitor never actually chatted
         // (no user message) AND left no contact info, there is nothing to notify.
@@ -977,7 +991,7 @@ class LISUN_Online_Chat_API {
         if (!$has_user_msg && !$has_contact) {
             return new WP_REST_Response([
                 'ok'       => true,
-                'response' => get_option('lisun_online_widget_close_msg', 'Your inquiry has been submitted! Our sales team will reach out within 24 hours. Please keep an eye on your inbox.'),
+                'response' => $close_msg,
             ], 200);
         }
 
@@ -998,7 +1012,7 @@ class LISUN_Online_Chat_API {
                 }
                 return new WP_REST_Response([
                     'ok'       => true,
-                    'response' => 'Your inquiry has already been submitted. Our sales team will contact you soon!',
+                    'response' => $dup_close_msg,
                 ], 200);
             }
         }
@@ -1063,7 +1077,6 @@ class LISUN_Online_Chat_API {
             }
         });
 
-        $close_msg = get_option('lisun_online_widget_close_msg', 'Your inquiry has been submitted! Our sales team will reach out within 24 hours. Please keep an eye on your inbox.');
         return new WP_REST_Response([
             'ok'       => true,
             'response' => $close_msg,

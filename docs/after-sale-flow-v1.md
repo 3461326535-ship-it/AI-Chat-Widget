@@ -317,6 +317,22 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
 - **yes/no 澄清回复回 planner**：`$selection_only = !empty($focus) && is_device_selection_only(...)`；
   消息没有实际设备匹配时，不会走 “Got it — … What's it doing?” 的确认 ack，而进 `flow_describe()`。
 
+## 2026-12-16 下午（最新线索 54f434af 的 4 个反馈）
+
+1. **首条 greeting 太快**：`/lead` 返回的 `messages[]` 在 built JS 里 `forEach` 一次性塞入，不走 chunk delay。
+   改成逐个 push + `await` 下一个 bubble 的 `Am(length)`（读后台 chunkDelayBase/PerChar/Max）；
+   chat JS 版本 `.24`→`.25`。
+2. **售后文案**：新增售后专用 options `lisun_online_widget_nudge_msg_aftersale` /
+   `lisun_online_widget_close_msg_aftersale`（service team），config 传 `aftersaleNudgeMsg` /
+   `aftersaleCloseMsg`；`handle_close` 售后走 `close_text_for()`（close + dedupe 文案都 service team）；
+   JS nudge/close 不再 hardcode，读 config。
+3. **PILS 被写成 LS**：`description_from_pi_message()` 原来只删匹配到的第一个 PI，双 PI 消息
+   “PILS20210314 and PILS20250297” 剩余 “and PILS20250297” 进入 form_pending → planner 写成
+   LS20250297。现在剥离所有 `PILS…` token + 前导连接词（只用于症状文字提取，不改 pi_number）。
+4. **英文上下文出中文**：`enforce_reply_language()`：最近用户消息是英文而输出含汉字 → 用
+   `llm_text` 改写成英文，失败走英文 fallback；应用于 describe/confirm/guide 回复、engine_answer、
+   greeting ack。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。

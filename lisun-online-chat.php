@@ -358,6 +358,8 @@ function lisun_online_chat_activate() {
         'lisun_online_widget_welcome_msg'   => "Hello! Welcome to **LISUN Electronics** — a CIE Member and ISO 9001 certified manufacturer of lighting and electrical test instruments.\n\nHow can I help you today?",
         'lisun_online_widget_nudge_msg'     => "Do you have any other questions? If not, I'll wrap up and send your inquiry to our sales team.",
         'lisun_online_widget_close_msg'     => 'Your inquiry has been submitted! Our sales team will reach out within 24 hours. Please keep an eye on your inbox. If you have urgent questions, email Sales@Lisungroup.com directly. Have a great day!',
+        'lisun_online_widget_nudge_msg_aftersale' => "Do you have any other questions? If not, I'll wrap up and send your inquiry to our service team.",
+        'lisun_online_widget_close_msg_aftersale' => 'Your inquiry has been submitted! Our service team will reach out within 24 hours. Please keep an eye on your inbox. If you have urgent questions, email Sales@Lisungroup.com directly. Have a great day!',
         'lisun_online_system_prompt'        => lisun_online_chat_default_system_prompt(),
         'lisun_online_system_prompt_presale'  => lisun_online_chat_default_prompt_presale(),
         'lisun_online_system_prompt_aftersale' => lisun_online_chat_default_prompt_aftersale(),

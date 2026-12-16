@@ -269,6 +269,8 @@ class LISUN_Online_Chat_Settings {
         self::add_field('lisun_online_widget_welcome_msg', '欢迎消息', 'widget_content', 'textarea', ['rows' => '4']);
         self::add_field('lisun_online_widget_nudge_msg', '提醒消息', 'widget_content', 'textarea', ['rows' => '2']);
         self::add_field('lisun_online_widget_close_msg', '关闭消息', 'widget_content', 'textarea', ['rows' => '3']);
+        self::add_field('lisun_online_widget_nudge_msg_aftersale', '提醒消息（售后）', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_widget_close_msg_aftersale', '关闭消息（售后）', 'widget_content', 'textarea', ['rows' => '3']);
 
         // 挂件外观
         add_settings_section('lisun_online_widget_appearance', '挂件外观', null, 'lisun-online-chat');

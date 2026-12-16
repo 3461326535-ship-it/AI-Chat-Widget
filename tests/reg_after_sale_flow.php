@@ -40,6 +40,9 @@ class LISUN_Online_Chat_LLM_Failover {
         $u = strtolower(self::$lastUser);
         $lp = strpos($u, "customer's latest message:");
         $latest = $lp === false ? $u : substr($u, $lp);
+        if (strpos($system, 'Rewrite the following message in natural English') !== false) {
+            return ['response' => 'Is this the first time you have calibrated it, or was it done before?'];
+        }
         if (strpos($system, '"ready"') !== false) {
             if (strpos($latest, 'vague') !== false) {
                 return ['response' => json_encode(['ready' => false, 'question' => 'What exactly is happening?'])];
@@ -59,6 +62,7 @@ class LISUN_Online_Chat_LLM_Failover {
             return ['response' => json_encode(['decision' => 'confirm'])];
         }
         if (strpos($system, 'classify it') !== false) {
+            if (strpos($u, 'chinese test') !== false) return ['response' => json_encode(['outcome' => 'unclear', 'message' => '请问这是第一次校准吗？'])];
             if (strpos($u, "won't work") !== false) return ['response' => 'not valid json'];
             if (strpos($u, 'new problem') !== false) return ['response' => json_encode(['outcome' => 'new'])];
             if (strpos($u, 'solved') !== false) return ['response' => json_encode(['outcome' => 'solved'])];
@@ -461,3 +465,26 @@ verify_step(count($as::get_state('test')['flow']['pending_attachments']['documen
 $r = turn('2');
 verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'the display is black') !== false && strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'Only during startup') !== false, 'planner sees both accumulated intake descriptions after device choice');
 verify_step(LISUN_Online_Chat_LLM_Failover::$lastImages === [$img7a, $img7b], 'planner sees merged intake images after device choice');
+
+// Review: a Chinese LLM clarification in an English conversation is rewritten in English.
+$wpdb->row = null; $profile = []; $lookup = $one;
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+turn('PILS333333');
+turn('It does not start');
+turn('yes');                                   // → guide
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide', 'language guard setup: guide');
+$r = turn('chinese test');
+verify_step(!preg_match('/\p{Han}/u', $r['response']), 'Chinese planner reply is not shown in an English conversation');
+verify_step(strpos($r['response'], 'first time you have calibrated') !== false, 'Chinese planner reply is rewritten to English');
+
+// Review: a second PI in the same message must not leak into the saved description.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+turn('PILS111111');                           // initial verified → choose_device (two items)
+$two = $valid; $two['order']['code'] = 'PILS20210314'; $lookup = $two;
+$r = turn('PILS20210314 and PILS20250297');
+verify_step((string) ($as::get_state('test')['pi_number'] ?? '') === 'PILS20210314', 'replacement PI verified from the two-PI message');
+verify_step(empty($as::get_state('test')['flow']['form_pending']), 'secondary PI is stripped and not stored as a symptom');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'choose_device', 'two-PI message leaves a clean device-selection state');

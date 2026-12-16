@@ -327,9 +327,13 @@ class LISUN_Online_Chat_After_Sale {
 
     /** Text of a PI-switch message with the PI number removed ('' if no real description). */
     private static function description_from_pi_message($query, $pi) {
-        $q = preg_replace('/' . preg_quote((string) $pi, '/') . '/i', ' ', (string) $query);
+        $q = (string) $query;
+        if ((string) $pi !== '') $q = preg_replace('/' . preg_quote((string) $pi, '/') . '/i', ' ', $q);
+        // Every PI number in the message is an identifier, not a symptom description.
+        $q = preg_replace('/\bPILS[A-Z0-9-]{3,30}\b/i', ' ', $q);
         $q = preg_replace('/\b(?:P\.?\s*I\.?)(?:\s*(?:NO\.?|NUMBER|#))?\s*[:#-]?\s*/i', ' ', $q);
         $q = trim(preg_replace('/\s+/u', ' ', $q));
+        $q = preg_replace('/^(?:and|also|but|plus)\b[\s,;:\-–—]*/iu', '', $q);
         if (self::is_pi_boilerplate($q)) return '';
         return self::form_problem_text(['application' => $q]);
     }
@@ -525,6 +529,33 @@ class LISUN_Online_Chat_After_Sale {
         return is_array($j) ? $j : null;
     }
 
+    /** True when the recent customer messages are English (Latin, no Han). */
+    private static function customer_language_is_english(array $history, $query = '') {
+        $sample = (string) $query;
+        $n = 0;
+        for ($i = count($history) - 1; $i >= 0 && $n < 6; $i--) {
+            if (($history[$i]['role'] ?? '') !== 'user') continue;
+            $sample .= ' ' . (string) ($history[$i]['content'] ?? '');
+            $n++;
+        }
+        return $sample !== '' && !preg_match('/\p{Han}/u', $sample) && preg_match('/[A-Za-z]{2,}/', $sample);
+    }
+
+    /** If the customer writes English but the reply contains Chinese, rewrite it in English. */
+    private static function enforce_reply_language($text, array $history, $query = '', $fallback = '') {
+        $text = (string) $text;
+        if ($text === '' || !preg_match('/\p{Han}/u', $text)) return $text;
+        if (!self::customer_language_is_english($history, $query)) return $text;
+        $translated = self::llm_text(
+            'Rewrite the following message in natural English. Keep the same meaning, tone and brevity. Output only the rewritten message, no quotes, no notes.',
+            $text
+        );
+        if ($translated !== '' && !preg_match('/\p{Han}/u', $translated)) {
+            return trim($translated, " \t\n\r\0\x0B\"'");
+        }
+        return $fallback;
+    }
+
     private static function planner_history(array $history, $max = 10) {
         $out = [];
         foreach (array_slice($history, -$max) as $m) {
@@ -567,6 +598,7 @@ class LISUN_Online_Chat_After_Sale {
         if (empty($j['ready'])) {
             $q = trim((string) ($j['question'] ?? ''));
             if ($q === '') $q = "Could you tell me a little more about what's happening with it?";
+            $q = self::enforce_reply_language($q, $history, $query, "Could you tell me a little more about what's happening with it?");
             $pending = trim($pending_desc !== '' ? $pending_desc . ' ' . $query : $query);
             if ($pending !== '') $state['flow']['pending_description'] = $pending;
             if (!empty(self::$attachments['images']) || !empty(self::$attachments['documents'])) {
@@ -596,6 +628,7 @@ class LISUN_Online_Chat_After_Sale {
 
         $confirm = trim((string) ($j['confirmation'] ?? ''));
         if ($confirm === '') $confirm = 'I understand: ' . implode('; ', $symptoms) . '. Is that right?';
+        $confirm = self::enforce_reply_language($confirm, $history, $query, 'I understand: ' . implode('; ', $symptoms) . '. Is that right?');
         $state['flow']['confirmation'] = $confirm;
         $state['flow']['stage'] = 'confirm';
         self::persist_state($sid, $state);
@@ -645,6 +678,7 @@ class LISUN_Online_Chat_After_Sale {
             $state['flow']['summary'] = $sum;
             $msg = trim((string) ($j['message'] ?? ''));
             if ($msg === '') $msg = "Thanks — let me make sure I've got this right: " . implode('; ', $sum['symptoms'] ?? []) . '. Is that correct?';
+            $msg = self::enforce_reply_language($msg, $history, $query, "Thanks — let me make sure I've got this right: " . implode('; ', $sum['symptoms'] ?? []) . '. Is that correct?');
             $state['flow']['confirmation'] = $msg;
             $state['flow']['stage'] = 'confirm';
             self::persist_state($sid, $state);
@@ -653,6 +687,7 @@ class LISUN_Online_Chat_After_Sale {
         }
         $msg = trim((string) ($j['message'] ?? ''));
         if ($msg === '') $msg = 'Sorry — could you confirm whether what I described is right?';
+        $msg = self::enforce_reply_language($msg, $history, $query, 'Sorry — could you confirm whether what I described is right?');
         $profile['piData'] = $state;
         return self::reply($msg);
     }
@@ -705,6 +740,7 @@ class LISUN_Online_Chat_After_Sale {
         if ($text === '' || strpos($text, '[[HANDOFF]]') !== false) {
             return self::handoff($sid, $state, $profile, 'manual_cannot_answer');
         }
+        $text = self::enforce_reply_language($text, $history, $query, "Sorry — could you tell me a little more about what's happening with it?");
         $state['flow']['last_answer'] = $text;
         self::persist_state($sid, $state);
         $profile['piData'] = $state;
@@ -782,6 +818,7 @@ class LISUN_Online_Chat_After_Sale {
 
         $msg = trim((string) ($j['message'] ?? ''));
         if ($msg === '') $msg = 'Sorry — what happened when you tried it? Did it help or not?';
+        $msg = self::enforce_reply_language($msg, $history, $query, 'Sorry — what happened when you tried it? Did it help or not?');
         $profile['piData'] = $state;
         return self::reply($msg);
     }
@@ -1456,6 +1493,7 @@ class LISUN_Online_Chat_After_Sale {
         $line = trim(str_replace(["\r", "\n"], ' ', $line));
         $line = trim($line, " \"'“”");
         if (mb_strlen($line) > 300) $line = mb_substr($line, 0, 300);
+        $line = self::enforce_reply_language($line, [], trim($message . ' ' . $company . ' ' . $interest), '');
         if ($line !== '') return $line;
 
         if ($company !== '') return "Thanks for reaching out — I can see you're with {$company}.";
