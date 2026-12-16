@@ -396,6 +396,18 @@ class LISUN_Online_Chat_After_Sale {
             || ($current['flow'] ?? []) !== ($state['flow'] ?? [])) {
             return self::reply(self::unavailable_text());
         }
+        if (!$plan['continuation']) {
+            // Only the planner needs to see both issues. Drop prior evidence even
+            // from the history used by manual lookup and subsequent turns.
+            self::$attachments = $saved;
+            $state = self::reset_flow_keeping_boundary($state, 'describe');
+            $context['pending'] = '';
+            $last = end($history);
+            if (($last['role'] ?? '') === 'user' && !empty($last['id'])) {
+                $state['flow']['issue_msg_id'] = (int) $last['id'];
+            }
+            $history = [];
+        }
         $profile['piData'] = $state;
         switch ($plan['action']) {
             case 'warranty':
@@ -420,14 +432,14 @@ class LISUN_Online_Chat_After_Sale {
                 $flow = $state['flow'];
                 $attempts = $plan['continuation'] && ($flow['intent'] ?? '') !== 'download'
                     ? (int) ($flow['attempts'] ?? 0) : 0;
-                if ($attempts >= self::MAX_GUIDE_ATTEMPTS) {
+                if ($plan['step_failed'] && $attempts >= self::MAX_GUIDE_ATTEMPTS) {
                     return self::handoff($sid, $state, $profile, 'manual_steps_exhausted');
                 }
                 $previous = $plan['continuation'] ? self::summary_query($flow['summary'] ?? []) : '';
                 $issue = mb_substr(trim($previous . "\n" . $context['pending'] . "\n" . $query), -2000);
                 $state = self::reset_flow_keeping_boundary($state, 'guide');
                 $state['flow'] += ['intent' => 'troubleshoot', 'summary' => ['symptoms' => [$issue]],
-                    'attempts' => $attempts + 1, 'last_query' => $issue];
+                    'attempts' => $attempts ? $attempts + (int) $plan['step_failed'] : 1, 'last_query' => $issue];
                 self::persist_state($sid, $state);
                 return self::engine_answer($sid, $state, $profile, $issue, $history);
         }
@@ -568,8 +580,10 @@ class LISUN_Online_Chat_After_Sale {
     /** Reset flow for a new stage while keeping this order's verification boundary. */
     private static function reset_flow_keeping_boundary(array $state, $stage) {
         $boundary = (int) ($state['flow']['verify_msg_id'] ?? 0);
+        $issue = (int) ($state['flow']['issue_msg_id'] ?? 0);
         $state['flow'] = ['stage' => $stage];
         if ($boundary > 0) $state['flow']['verify_msg_id'] = $boundary;
+        if ($issue > 0) $state['flow']['issue_msg_id'] = $issue;
         return $state;
     }
 

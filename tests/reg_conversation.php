@@ -28,6 +28,10 @@ foreach (['not json','{"action":"request_support"}','{"action":"search_products"
 $response = '{"action":"search_products"}';
 check($o::decide('pre_sale', $ctx)['action'] === 'search_products', 'valid presales route');
 check(!$o::parse('{"action":"clarify","question":"https://example.org?"}', ['clarify']), 'no planner-supplied link');
+check(!$o::parse('{"action":"search_manual","step_failed":"false"}', ['search_manual']), 'failure flag must be boolean');
+check(!$o::parse('{"action":"search_manual","continuation":false,"step_failed":true}', ['search_manual']), 'new issue cannot fail a previous step');
+check(!$o::parse('{"action":"warranty","step_failed":true}', ['warranty']), 'failure flag scoped to manual lookup');
+check($o::parse('{"action":"clarify","continuation":false,"question":"What changed?"}', ['clarify'])['continuation'] === false, 'clarification can start a new issue');
 $opts['lisun_online_routing_pre_sale'] = 'shadow';
 check($o::decide('pre_sale', $ctx) === null, 'shadow does not replace stage selection');
 check(LISUN_Chat_Tools::read('send_email', function () { throw new Exception(); })['status'] === 'denied', 'write excluded from reads');

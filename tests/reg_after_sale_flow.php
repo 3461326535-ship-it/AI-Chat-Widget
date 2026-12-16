@@ -660,3 +660,33 @@ turn('It still fails');
 verify_step(LISUN_Online_Chat_Engine::$n === $answers && LISUN_Online_Chat_Email::$sent === $before + 1, 'no excerpt prevents unsupported guidance');
 turn('Hello?');
 verify_step(LISUN_Online_Chat_Email::$sent === $before + 1, 'handoff is not sent twice');
+
+$wpdb->row = null; $profile = []; $lookup = $one;
+turn('PILS333333');
+$as::note_verification_boundary('test', 10);
+$planner::$plan = ['action'=>'clarify','question'=>'When does the noise start?'];
+$as::handle('test', 'The fan rattles', $profile, 'after_sale', [], ['fan.jpg'], [['text'=>'fan log']]);
+$planner::$plan = ['action'=>'search_manual','continuation'=>false,'step_failed'=>false];
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title'=>'Test manual','section'=>'Display','content'=>'Inspect the power indicator.',
+    'codes'=>['AA-12'],'manual_url'=>'','score'=>0.9,
+]];
+$history = [['id'=>11,'role'=>'user','content'=>'The fan rattles'], ['id'=>13,'role'=>'user','content'=>'Separate display issue']];
+$as::handle('test', 'Separate display issue', $profile, 'after_sale', $history, ['screen.jpg'], [['text'=>'display log']]);
+$flow = $as::get_state('test')['flow'];
+verify_step($flow['last_query'] === 'Separate display issue' && !str_contains(json_encode($flow), 'fan'), 'new issue excludes abandoned description and evidence');
+verify_step(LISUN_Online_Chat_Engine::$lastImages === ['screen.jpg'] && LISUN_Online_Chat_Engine::$lastDocs === [['text'=>'display log']], 'only current attachments reach the answer');
+verify_step(array_column(LISUN_Chat_Context::for_order($history, $as::get_state('test')), 'id') === [13], 'next turn cannot retrieve the previous issue');
+$before = LISUN_Online_Chat_Email::$sent;
+$answers = LISUN_Online_Chat_Engine::$n;
+$planner::$plan = ['action'=>'search_manual','continuation'=>true,'step_failed'=>false];
+foreach (['Where is the indicator?', 'Which color?', 'What does blinking mean?'] as $question) turn($question);
+verify_step($as::get_state('test')['flow']['attempts'] === 1 && LISUN_Online_Chat_Engine::$n === $answers + 3, 'explanations use the manual without spending attempts');
+$planner::$plan['step_failed'] = true;
+turn('It still fails'); turn('Tried that too, still broken');
+$planner::$plan['step_failed'] = false;
+turn('How long do I wait?');
+verify_step($as::get_state('test')['flow']['attempts'] === 3 && LISUN_Online_Chat_Email::$sent === $before && LISUN_Online_Chat_Engine::$n === $answers + 6, 'explanation at the limit still gets an answer');
+$planner::$plan['step_failed'] = true;
+turn('That failed too');
+verify_step(LISUN_Online_Chat_Email::$sent === $before + 1 && $as::get_state('test')['flow']['stage'] === 'handoff', 'failed final step still hands off');

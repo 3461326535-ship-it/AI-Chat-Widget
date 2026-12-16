@@ -401,10 +401,16 @@ class LISUN_Online_Chat_API {
             ];
         }
 
-        [$choice, $closing] = LISUN_Chat_Preference::turn($query, $profile['chatPreference'] ?? '');
+        $last_reply = '';
+        if (($consult_type ?: ($profile['consultationType'] ?? '')) === 'pre_sale') {
+            $recent = LISUN_Online_Chat_Session::get_recent_history($sid, 1);
+            $last = end($recent);
+            if (($last['role'] ?? '') === 'assistant') $last_reply = mb_substr($last['content'] ?? '', -600);
+        }
+        [$choice, $closing] = LISUN_Chat_Preference::turn($query, $profile['chatPreference'] ?? '', $last_reply);
         if ($choice !== ($profile['chatPreference'] ?? '')) {
             if (!isset($profile['chatPreference'])) LISUN_Online_Chat_Session::save_profile($sid, $profile);
-            if (!LISUN_Online_Chat_Session::set_chat_preference($sid, $choice)
+            if (!LISUN_Online_Chat_Session::set_chat_preference($sid, $choice, $profile['chatPreference'] ?? '')
                 || (LISUN_Online_Chat_Session::get_profile($sid)['chatPreference'] ?? null) !== $choice) {
                 return new WP_REST_Response(['response' => 'Please retry your request.', 'sources' => [], 'source' => 'fallback'], 503);
             }
@@ -732,7 +738,11 @@ class LISUN_Online_Chat_API {
         if ($message) {
             [$choice] = LISUN_Chat_Preference::turn($message, $profile['chatPreference'] ?? '');
             if ($choice !== ($profile['chatPreference'] ?? '')) {
-                LISUN_Online_Chat_Session::set_chat_preference($sid, $choice);
+                if (!LISUN_Online_Chat_Session::set_chat_preference($sid, $choice, $profile['chatPreference'] ?? '')
+                    || (LISUN_Online_Chat_Session::get_profile($sid)['chatPreference'] ?? null) !== $choice) {
+                    return new WP_REST_Response(['ok' => false, 'response' => 'Please retry your request.'], 503);
+                }
+                $profile['chatPreference'] = $choice;
             }
         }
         LISUN_Lead_Attribution::record($sid, 'widget');
