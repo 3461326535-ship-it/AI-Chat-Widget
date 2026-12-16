@@ -255,6 +255,16 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
   `pi-location-invoice.png` / `pi-location-warranty.png`；其它文件仍按 7 天删。
   探针：同名的 8 天旧文件保留、普通旧文件删除、原图仍在。
 
+## 2026-12-16（review 第九轮 2 条）
+
+- **等多设备选择时也保留附件**：`start_from_form_text` 多设备分支（form_pending）同时把
+  `pending_attachments` 存下；设备选中分支在 `reset_flow_keeping_boundary` 前 capture、
+  reset 后恢复，使选中 + 确认后 planner/engine 都能拿到原图/文档。
+- **after-sale prompt 迁移只认完整旧默认**：`is_legacy_aftersale_default()` 比较
+  whitespace-normalized md5（完整旧默认 1723 字符，git 5877985^）才替换为新 default 并
+  update_option；管理员定制过、还带 “Be patient and thorough” 的 prompt 不动。
+  新增 `tests/reg_after_sale_prompt_migration.php`（legacy fixture `legacy_aftersale_prompt.txt`）。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。
