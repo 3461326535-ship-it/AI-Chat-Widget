@@ -488,3 +488,41 @@ $r = turn('PILS20210314 and PILS20250297');
 verify_step((string) ($as::get_state('test')['pi_number'] ?? '') === 'PILS20210314', 'replacement PI verified from the two-PI message');
 verify_step(empty($as::get_state('test')['flow']['form_pending']), 'secondary PI is stripped and not stored as a symptom');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'choose_device', 'two-PI message leaves a clean device-selection state');
+
+// Review: failed PI switch must not make the next verification "initial" again.
+$wpdb->row = null; $profile = ['application' => 'display is black']; $lookup = $one;
+$r = turn('PILS333333');
+verify_step(($as::get_state('test')['pi_number'] ?? '') === 'PILS333333', 'switch-fail setup: order A verified');
+$lookup = ['ok' => true, 'found' => false];
+$r = turn('PILS999999');
+verify_step($as::get_state('test') === null, 'failed PI switch invalidates the old verification');
+$b = $one; $b['order']['code'] = 'PILS777777'; $lookup = $b;
+$r = turn('PILS777777');
+verify_step(($as::get_state('test')['pi_number'] ?? '') === 'PILS777777', 'correct PI B verified after a failed switch');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'describe', 'order B starts in describe without the old form confirmation');
+verify_step(empty($as::get_state('test')['flow']['summary']) && empty($as::get_state('test')['flow']['confirmation']), 'old form description is not carried into order B');
+
+// Review: an active device switch drops the previous device's evidence.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+turn('PILS111111'); turn('AA-1');
+$img8 = 'https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_evidence8.png';
+$doc8 = ['filename' => 'diag8.txt', 'mime' => 'text/plain', 'text' => 'ERROR 8 device A evidence'];
+$r = $as::handle('test', 'screen is black', $profile, 'after_sale', [], [$img8], [$doc8]);
+verify_step((($as::get_state('test')['flow']['pending_attachments']['images'] ?? []) === [$img8]), 'switch-device setup: device A evidence pending');
+$r = turn('AA-12 fan is noisy');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12', 'active switch to device B selected');
+verify_step(LISUN_Online_Chat_LLM_Failover::$lastImages === [] && strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'ERROR 8') === false, 'device A evidence is not sent to the planner after an active switch');
+verify_step(empty($as::get_state('test')['flow']['pending_attachments']), 'device A pending attachments are cleared on active switch');
+
+// Review: an image uploaded together with the device selection is kept.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+turn('PILS111111');
+$img9 = 'https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_evidence9.png';
+$doc9 = ['filename' => 'diag9.txt', 'mime' => 'text/plain', 'text' => 'ERROR 9 selection turn upload'];
+$r = $as::handle('test', '2', $profile, 'after_sale', [], [$img9], [$doc9]);
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12', 'selection+upload: device chosen');
+verify_step((($as::get_state('test')['flow']['pending_attachments']['images'] ?? []) === [$img9]), 'selection+upload: evidence saved before the ack returns');
+verify_step(count($as::get_state('test')['flow']['pending_attachments']['documents'] ?? []) === 1, 'selection+upload: document saved too');
+$r = turn('It does not start');
+verify_step(LISUN_Online_Chat_LLM_Failover::$lastImages === [$img9] && strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'ERROR 9') !== false, 'selection+upload: next planner turn receives the evidence');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'selection+upload: next description proceeds to confirmation');

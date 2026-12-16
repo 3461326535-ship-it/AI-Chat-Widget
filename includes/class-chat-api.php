@@ -1059,6 +1059,11 @@ class LISUN_Online_Chat_API {
                 }
                 LISUN_Online_Chat_Session::save_profile($sid, $profile);
             }
+            if ($sent && class_exists('LISUN_Online_Chat_After_Sale')) {
+                // Close delivery succeeded for a handoff_pending case: promote it,
+                // otherwise the background retry worker would send it again.
+                LISUN_Online_Chat_After_Sale::mark_handoff_delivered($sid);
+            }
             if (!$sent) {
                 error_log('[lisun online chat] Lead email FAILED for session ' . $sid);
             }

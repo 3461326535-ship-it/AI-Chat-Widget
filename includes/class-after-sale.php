@@ -81,6 +81,35 @@ class LISUN_Online_Chat_After_Sale {
         return $data;
     }
 
+    /** True once a verified order has consumed the pre-chat form description. */
+    private static function form_description_used($sid) {
+        global $wpdb;
+        $row = $wpdb->get_row($wpdb->prepare(
+            "SELECT data FROM " . self::table() . " WHERE session_id = %s", $sid
+        ), ARRAY_A);
+        if (!$row) return false;
+        $data = json_decode((string) ($row['data'] ?? ''), true);
+        return is_array($data) && !empty($data['form_used']);
+    }
+
+    /**
+     * Replace a verified state with a small tombstone after a failed PI switch.
+     * It is not a valid verification (get_state() returns null) but remembers
+     * that the pre-chat form description was already used, so the next PI
+     * attempt must not inherit the old order's problem.
+     */
+    private static function invalidate_verification($sid) {
+        global $wpdb;
+        return $wpdb->replace(self::table(), [
+            'session_id' => $sid,
+            'pi_number' => '',
+            'order_id' => '',
+            'data' => wp_json_encode(['form_used' => 1]),
+            'verified_at' => null,
+            'updated_at' => current_time('mysql'),
+        ]);
+    }
+
     private static function save_verified($sid, array $res) {
         global $wpdb;
         $state = [
@@ -90,6 +119,7 @@ class LISUN_Online_Chat_After_Sale {
             'order'      => $res['order'],
             'warranty'   => $res['warranty'],
             'checked_at' => $res['checked_at'] ?? gmdate('Y-m-d H:i:s'),
+            'form_used'  => 1,
         ];
         $items = $state['order']['items'] ?? [];
         // Conversation flow state machine (v1):
@@ -145,11 +175,12 @@ class LISUN_Online_Chat_After_Sale {
         $state = self::get_state($sid);
         $verified = $state !== null && !empty($state['verified']);
         if ($verified) $history = self::history_for_order($history, $state);
+        $form_used_before = $verified || self::form_description_used($sid);
 
         $pi = self::extract_pi($query, !$verified);
         if ($pi !== '' && (!$verified || strcasecmp($state['pi_number'], $pi) !== 0)) {
             // Once a replacement PI is requested, never silently resume the old one.
-            if ($verified && $wpdb->delete(self::table(), ['session_id' => $sid]) === false) {
+            if ($verified && self::invalidate_verification($sid) === false) {
                 return self::reply(self::unavailable_text());
             }
             $res = LISUN_Online_Chat_ERP::lookup_pi($pi);
@@ -184,8 +215,9 @@ class LISUN_Online_Chat_After_Sale {
                 $form = $msg_desc;
             } else {
                 // Initial verification: use the description supplied with the PI
-                // first; fall back to the pre-chat form description.
-                $form = $msg_desc !== '' ? $msg_desc : self::form_problem_text($profile);
+                // first; fall back to the pre-chat form description only if it
+                // was never consumed by an earlier verified order.
+                $form = $msg_desc !== '' ? $msg_desc : ($form_used_before ? '' : self::form_problem_text($profile));
             }
             if ($form !== '') {
                 $followup = self::start_from_form_text($sid, $state, $profile, $history, $form);
@@ -236,9 +268,13 @@ class LISUN_Online_Chat_After_Sale {
             $state['selected_product_code'] = $focus[0];
             // another device → start the clarification over (keep the verify boundary)
             $state = self::reset_flow_keeping_boundary($state, 'describe');
-            if ($pending !== '') $state['flow']['form_pending'] = $pending;
-            // Evidence uploaded while waiting for the device choice follows it.
-            if (!empty($pending_att)) $state['flow']['pending_attachments'] = $pending_att;
+            if (!$has_device) {
+                // First selection of this order: inherit what was said/uploaded
+                // while the device was still unknown.
+                if ($pending !== '') $state['flow']['form_pending'] = $pending;
+                if (!empty($pending_att)) $state['flow']['pending_attachments'] = $pending_att;
+            }
+            // An active switch from device A to device B drops A's evidence.
             self::persist_state($sid, $state);
             $stage = 'describe';
         }
@@ -298,6 +334,13 @@ class LISUN_Online_Chat_After_Sale {
 
         // A message that only names the device → acknowledge and ask what's wrong.
         if ($stage === 'describe' && $selection_only) {
+            if (!empty(self::$attachments['images']) || !empty(self::$attachments['documents'])) {
+                // Device selection + upload in the same turn: keep this evidence
+                // for the description that follows.
+                self::restore_pending_attachments($state);
+                $state['flow']['pending_attachments'] = self::$attachments;
+                self::persist_state($sid, $state);
+            }
             $sel = self::selected_device($state);
             $profile['piData'] = $state;
             return self::reply('Got it — the ' . ($sel['name'] ?? $state['selected_product_code'])

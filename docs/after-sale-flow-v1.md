@@ -333,6 +333,19 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
    `llm_text` 改写成英文，失败走英文 fallback；应用于 describe/confirm/guide 回复、engine_answer、
    greeting ack。
 
+## 2026-12-16 下午（新发现 4 条）
+
+1. **换单输错 PI 后不再复用旧表单描述**：`save_verified()` 写 `form_used=1`；换单时不再 delete state，
+   而写一个只有 `{form_used:1}` 的 tombstone（`invalidate_verification()`，get_state 仍返回 null）。
+   下次正确 PI 走 initial 分支时，若 `form_description_used($sid)` 为真则**不用表单描述**。
+2. **主动切换设备清旧附件**：focus switch 分支里只有 `!$has_device`（首次选择）才恢复
+   `form_pending` / `pending_attachments`；已选设备后的主动切换让 reset 清掉旧设备的 pending 附件。
+3. **选设备同轮上传的附件不丢**：selection-only ack 返回前 `restore_pending_attachments()` 合并本轮附件
+   到 `state.flow.pending_attachments` 并 persist → 下一轮 describe planner 能收到图/文档。
+4. **close 发送成功后同步 handoff 状态**：`handle_close` shutdown 成功发 lead 邮件时调用
+   `After_Sale::mark_handoff_delivered($sid)` → stage handoff，避免 flush cron 再当 handoff_pending 重发。
+   probe-review17 验证：handoff_pending → handle_close → stage handoff、不再 pending。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。
