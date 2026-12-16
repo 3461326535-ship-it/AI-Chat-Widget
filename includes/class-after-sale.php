@@ -613,7 +613,9 @@ class LISUN_Online_Chat_After_Sale {
              . "Return ONLY JSON: {\"decision\":\"confirm|correct|unclear\", \"symptoms\":[\"...\"], \"goal\":\"...\", \"message\":\"...\"}.\n"
              . "If correct: give corrected symptoms/goal and a fresh natural confirmation question in message. "
              . "If unclear: message = a short clarifying question. Write in the customer's language.\n";
-        $j = self::llm_json($sys, "Customer replied: {$query}");
+        $j = self::llm_json($sys,
+            "Customer replied: {$query}" . self::planner_documents_text(),
+            self::$attachments['images']);
 
         if (!$j) {
             if (self::looks_affirmative($query)) {

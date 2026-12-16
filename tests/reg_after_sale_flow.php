@@ -335,6 +335,8 @@ verify_step((($as::get_state('test')['flow']['pending_attachments']['images'] ??
 $r = turn('yes');
 verify_step(LISUN_Online_Chat_Engine::$lastImages === $imgs2, 'attachments restored for the confirmed answer (images)');
 verify_step(LISUN_Online_Chat_Engine::$lastDocs === $docs2, 'attachments restored for the confirmed answer (documents)');
+verify_step(LISUN_Online_Chat_LLM_Failover::$lastImages === $imgs2, 'confirmation planner receives the evidence images');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'ERROR E99') !== false, 'confirmation planner receives the extracted document text');
 verify_step(empty($as::get_state('test')['flow']['pending_attachments']), 'pending attachments cleared after the confirmed answer');
 
 // Review: clarify (ready=false) then immediate clear answer must also restore the evidence.

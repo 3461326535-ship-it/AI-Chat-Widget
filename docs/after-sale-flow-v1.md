@@ -304,6 +304,12 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
 - 单删 / 批量删 lead 时也 `delete_option('lisun_uploads_'.md5($sid))`。
 - probe-review14：新 entry 保留、过期 entry 删、orphan option 删、hook 已注册。
 
+## 2026-12-16（review 第十五轮 1 条）
+
+- **确认 planner 也看证据**：`flow_confirm()` 的 `llm_json` 调用现在 append
+  `planner_documents_text()` 并传 `self::$attachments['images']` → 客户纠正 summary 时
+  带截图/文档也能被确认 planner 读到（之前只有 flow_describe 有）。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。
