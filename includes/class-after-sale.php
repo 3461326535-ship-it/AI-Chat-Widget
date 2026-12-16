@@ -195,7 +195,7 @@ class LISUN_Online_Chat_After_Sale {
                 return self::reply(self::not_found_text($pi));
             }
             if (empty($res['order']['items'])) {
-                return self::reply('I found the order, but there are no products listed on it. Could you double-check the PI number?');
+                return self::reply(self::fixed_text('no_products_text', 'I found the order, but there are no products listed on it. Could you double-check the PI number?'));
             }
             $res['warranty'] = LISUN_Online_Chat_ERP::warranty_for($res['order']);
             $state = self::save_verified($sid, $res);
@@ -253,7 +253,7 @@ class LISUN_Online_Chat_After_Sale {
         $numeric_ok = !$has_device || $stage === 'choose_device';
         $focus = self::focus_codes($query, $items, $has_device ? 2 : 1, $numeric_ok);
         if (!$focus && $numeric_ok && preg_match('/^\s*(?:#|no\.?\s*)?\d{1,2}[.)]?\s*$/i', $query)) {
-            return self::reply("I don't see a number like that on your order. Which instrument is it? The model name or a quick description is fine.");
+            return self::reply(self::fixed_text('invalid_number_text', "I don't see a number like that on your order. Which instrument is it? The model name or a quick description is fine."));
         }
         if (count($focus) > 1) {
             $names = [];
@@ -304,7 +304,7 @@ class LISUN_Online_Chat_After_Sale {
                     self::persist_state($sid, $state);
                 }
                 $profile['piData'] = $state;
-                return self::reply('Which instrument are you having trouble with? You can tell me the model, or just describe what it looks like.');
+                return self::reply(self::fixed_text('which_device_text', 'Which instrument are you having trouble with? You can tell me the model, or just describe what it looks like.'));
             }
         }
 
@@ -640,8 +640,9 @@ class LISUN_Online_Chat_After_Sale {
 
         if (empty($j['ready'])) {
             $q = trim((string) ($j['question'] ?? ''));
-            if ($q === '') $q = "Could you tell me a little more about what's happening with it?";
-            $q = self::enforce_reply_language($q, $history, $query, "Could you tell me a little more about what's happening with it?");
+            $clarify = self::fixed_text('clarify_text', "Could you tell me a little more about what's happening with it?");
+            if ($q === '') $q = $clarify;
+            $q = self::enforce_reply_language($q, $history, $query, $clarify);
             $pending = trim($pending_desc !== '' ? $pending_desc . ' ' . $query : $query);
             if ($pending !== '') $state['flow']['pending_description'] = $pending;
             if (!empty(self::$attachments['images']) || !empty(self::$attachments['documents'])) {
@@ -729,8 +730,9 @@ class LISUN_Online_Chat_After_Sale {
             return self::reply($msg);
         }
         $msg = trim((string) ($j['message'] ?? ''));
-        if ($msg === '') $msg = 'Sorry — could you confirm whether what I described is right?';
-        $msg = self::enforce_reply_language($msg, $history, $query, 'Sorry — could you confirm whether what I described is right?');
+        $confirm_unclear = self::fixed_text('confirm_unclear_text', 'Sorry — could you confirm whether what I described is right?');
+        if ($msg === '') $msg = $confirm_unclear;
+        $msg = self::enforce_reply_language($msg, $history, $query, $confirm_unclear);
         $profile['piData'] = $state;
         return self::reply($msg);
     }
@@ -771,7 +773,7 @@ class LISUN_Online_Chat_After_Sale {
 
     private static function engine_answer($sid, array $state, &$profile, $query, $history) {
         if (!class_exists('LISUN_Online_Chat_Engine') || !class_exists('LISUN_Online_Chat_Session')) {
-            return self::reply("Sorry — the manual lookup isn't available right now.");
+            return self::reply(self::fixed_text('manual_unavailable_text', "Sorry — the manual lookup isn't available right now."));
         }
         $profile['piData'] = $state;
         $res = LISUN_Online_Chat_Engine::generate_response(
@@ -783,7 +785,7 @@ class LISUN_Online_Chat_After_Sale {
         if ($text === '' || strpos($text, '[[HANDOFF]]') !== false) {
             return self::handoff($sid, $state, $profile, 'manual_cannot_answer');
         }
-        $text = self::enforce_reply_language($text, $history, $query, "Sorry — could you tell me a little more about what's happening with it?");
+        $text = self::enforce_reply_language($text, $history, $query, self::fixed_text('clarify_text', "Could you tell me a little more about what's happening with it?"));
         $state['flow']['last_answer'] = $text;
         self::persist_state($sid, $state);
         $profile['piData'] = $state;
@@ -823,7 +825,7 @@ class LISUN_Online_Chat_After_Sale {
             $state = self::reset_flow_keeping_boundary($state, 'describe');
             self::persist_state($sid, $state);
             $profile['piData'] = $state;
-            return self::reply('Great — glad that sorted it. If anything else comes up, just message me here.');
+            return self::reply(self::fixed_text('solved_text', 'Great — glad that sorted it. If anything else comes up, just message me here.'));
         }
 
         if ($outcome === 'new') {
@@ -860,18 +862,25 @@ class LISUN_Online_Chat_After_Sale {
         }
 
         $msg = trim((string) ($j['message'] ?? ''));
-        if ($msg === '') $msg = 'Sorry — what happened when you tried it? Did it help or not?';
-        $msg = self::enforce_reply_language($msg, $history, $query, 'Sorry — what happened when you tried it? Did it help or not?');
+        $guide_unclear = self::fixed_text('guide_unclear_text', 'Sorry — what happened when you tried it? Did it help or not?');
+        if ($msg === '') $msg = $guide_unclear;
+        $msg = self::enforce_reply_language($msg, $history, $query, $guide_unclear);
         $profile['piData'] = $state;
         return self::reply($msg);
     }
 
+    /** Configurable fixed after-sale copy (admin: 挂件内容 → 售后固定文案). */
+    private static function fixed_text($key, $default) {
+        $v = get_option('lisun_online_aftersale_' . $key, null);
+        return (is_string($v) && trim($v) !== '') ? $v : $default;
+    }
+
     public static function handoff_text() {
-        return "Thanks for the details — I've passed this to our after-sales team. A specialist will contact you shortly.";
+        return self::fixed_text('handoff_text', "Thanks — I've passed this to our after-sales team.");
     }
 
     public static function handoff_pending_text() {
-        return "Thanks for the details — I've saved your case for our after-sales team. I'm still trying to notify them.";
+        return self::fixed_text('handoff_pending_text', "Thanks — I've saved your case and I'm still trying to notify our after-sales team.");
     }
 
     /** 转人工：先置 handoff_pending，邮件发送成功后才进入正式 handoff；失败保留重试。 */
@@ -956,16 +965,17 @@ class LISUN_Online_Chat_After_Sale {
     /* ── messages ───────────────────────────────────────────── */
 
     public static function ask_pi_text() {
-        return "Could you send me the PI number from your Warranty Card?\n\nIt starts with PILS — I'll use it to pull up your order.";
+        return self::fixed_text('ask_pi_text', "Could you send me the PI number from your Warranty Card?\n\nIt starts with PILS — I'll use it to pull up your order.");
     }
 
     public static function not_found_text($pi) {
-        return "I couldn't find an order with that PI number ({$pi}).\n\nCould you check it again on your Warranty Card? It usually starts with PILS.";
+        $text = self::fixed_text('not_found_text', "I couldn't find an order with that PI number ({pi}).\n\nCould you check it again on your Warranty Card? It usually starts with PILS.");
+        return str_replace('{pi}', (string) $pi, $text);
     }
 
     public static function unavailable_text() {
-        return "Sorry, I can't reach our order system right now.\n\nPlease try again in a few minutes — "
-             . 'if it still doesn\'t work, email our service team at Sales@Lisungroup.com.';
+        return self::fixed_text('unavailable_text', "Sorry, I can't reach our order system right now.\n\nPlease try again in a few minutes — "
+             . 'if it still doesn\'t work, email our service team at Sales@Lisungroup.com.');
     }
 
     /**

@@ -4,7 +4,14 @@ require_once dirname(__DIR__) . '/includes/class-after-sale.php';
 require_once dirname(__DIR__) . '/includes/class-erp.php';
 define('ARRAY_A', 'ARRAY_A');
 define('LISUN_ONLINE_CHAT_DIR', dirname(__DIR__) . '/');
-function get_option($key, $default = '') { return 'mock'; }
+$GLOBALS['as_options'] = [
+    'lisun_online_erp_url' => 'mock',
+    'lisun_online_erp_user' => 'mock',
+    'lisun_online_erp_pass' => 'mock',
+];
+function get_option($key, $default = '') {
+    return array_key_exists($key, $GLOBALS['as_options']) ? $GLOBALS['as_options'][$key] : $default;
+}
 function current_time($type) { return gmdate('Y-m-d H:i:s'); }
 function wp_json_encode($v) { return json_encode($v); }
 function get_transient($key) { return $GLOBALS['lookup']; }
@@ -131,7 +138,7 @@ turn('still not working');
 verify_step((int) $as::get_state('test')['flow']['attempts'] === 3, 'still → attempts=3');
 $r = turn('still not working');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff', 'manual steps exhausted → handoff');
-verify_step(stripos($r['response'], 'specialist') !== false, 'customer told specialist will contact');
+verify_step(stripos($r['response'], "I've passed this to our after-sales team") !== false, 'customer told handoff passed to after-sales team');
 verify_step(LISUN_Online_Chat_Email::$sent === 1, 'handoff email sent once');
 $n = LISUN_Online_Chat_Engine::$n;
 turn('hello again');
@@ -526,3 +533,13 @@ verify_step(count($as::get_state('test')['flow']['pending_attachments']['documen
 $r = turn('It does not start');
 verify_step(LISUN_Online_Chat_LLM_Failover::$lastImages === [$img9] && strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'ERROR 9') !== false, 'selection+upload: next planner turn receives the evidence');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'selection+upload: next description proceeds to confirmation');
+
+// Review: fixed after-sale copy is configurable; default handoff text is one short sentence.
+verify_step($as::handoff_text() === "Thanks — I've passed this to our after-sales team.", 'default handoff text is a single short sentence');
+$GLOBALS['as_options']['lisun_online_aftersale_handoff_text'] = 'Custom handoff copy.';
+verify_step($as::handoff_text() === 'Custom handoff copy.', 'handoff text config option is honored');
+unset($GLOBALS['as_options']['lisun_online_aftersale_handoff_text']);
+$GLOBALS['as_options']['lisun_online_aftersale_handoff_pending_text'] = 'Custom pending copy.';
+verify_step($as::handoff_pending_text() === 'Custom pending copy.', 'handoff pending text config option is honored');
+unset($GLOBALS['as_options']['lisun_online_aftersale_handoff_pending_text']);
+verify_step(strpos($as::handoff_text(), 'specialist') === false && substr_count(trim($as::handoff_text()), '.') === 1, 'handoff text has no specialist/contact follow-up sentence');

@@ -271,6 +271,20 @@ class LISUN_Online_Chat_Settings {
         self::add_field('lisun_online_widget_close_msg', '关闭消息', 'widget_content', 'textarea', ['rows' => '3']);
         self::add_field('lisun_online_widget_nudge_msg_aftersale', '提醒消息（售后）', 'widget_content', 'textarea', ['rows' => '2']);
         self::add_field('lisun_online_widget_close_msg_aftersale', '关闭消息（售后）', 'widget_content', 'textarea', ['rows' => '3']);
+        self::add_field('lisun_online_fallback_msg', '接口失败兜底（小窗）', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_handoff_text', '售后转人工成功文案', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_handoff_pending_text', '售后转人工等待文案', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_ask_pi_text', '售后 — 询问 PI', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_not_found_text', '售后 — 找不到订单（{pi} 占位）', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_unavailable_text', '售后 — 订单系统不可用', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_no_products_text', '售后 — 订单无产品', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_invalid_number_text', '售后 — 无效设备编号', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_which_device_text', '售后 — 询问哪台设备', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_clarify_text', '售后 — 请求补充说明', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_confirm_unclear_text', '售后 — 确认失败兜底', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_guide_unclear_text', '售后 — 故障分类不明兜底', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_solved_text', '售后 — 已解决文案', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_manual_unavailable_text', '售后 — 说明书不可用', 'widget_content', 'textarea', ['rows' => '2']);
 
         // 挂件外观
         add_settings_section('lisun_online_widget_appearance', '挂件外观', null, 'lisun-online-chat');

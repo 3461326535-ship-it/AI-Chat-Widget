@@ -60,6 +60,14 @@ class LISUN_Online_Chat_API {
             'permission_callback' => '__return_true',
         ]);
 
+        // POST /wp-json/lisun/v1/chat/transcript — record a client-rendered
+        // assistant text (nudge / close fallback / API-failure fallback).
+        register_rest_route('lisun/v1', '/chat/transcript', [
+            'methods'             => 'POST',
+            'callback'            => [__CLASS__, 'handle_transcript_note'],
+            'permission_callback' => '__return_true',
+        ]);
+
         // GET /wp-json/lisun/v1/health
         register_rest_route('lisun/v1', '/health', [
             'methods'             => 'GET',
@@ -942,6 +950,32 @@ class LISUN_Online_Chat_API {
 
     /* ── POST /chat/close ── */
 
+    /** Record a client-rendered assistant text so admin + emails include it. */
+    public static function handle_transcript_note($request) {
+        $sid = LISUN_Online_Chat_Session::get_or_create_session_id('chat');
+        $params = $request->get_json_params();
+        $kind = sanitize_key((string) ($params['kind'] ?? ''));
+        $content = trim(wp_strip_all_tags((string) ($params['content'] ?? '')));
+        if ($content === '' || mb_strlen($content) > 4000 || !in_array($kind, ['nudge', 'close', 'fallback'], true)) {
+            return new WP_REST_Response(['ok' => false], 400);
+        }
+        self::record_visible_message($sid, $content);
+        return new WP_REST_Response(['ok' => true], 200);
+    }
+
+    /** Add an assistant message unless it is already the last stored message. */
+    private static function record_visible_message($sid, $content) {
+        $content = trim((string) $content);
+        if ($sid === '' || $content === '') return false;
+        $messages = LISUN_Online_Chat_Session::get_messages($sid);
+        $last = (is_array($messages) && $messages) ? end($messages) : null;
+        if ($last && ($last['role'] ?? '') === 'assistant' && trim((string) ($last['content'] ?? '')) === $content) {
+            return false;
+        }
+        LISUN_Online_Chat_Session::add_message($sid, 'assistant', $content);
+        return true;
+    }
+
     private static function close_text_for($consult_type) {
         if ($consult_type === 'after_sale') {
             $msg = get_option('lisun_online_widget_close_msg_aftersale', '');
@@ -989,6 +1023,7 @@ class LISUN_Online_Chat_API {
         }
         $has_contact = !empty($profile['email']) || !empty($profile['name']) || !empty($profile['phone']);
         if (!$has_user_msg && !$has_contact) {
+            self::record_visible_message($sid, $close_msg);
             return new WP_REST_Response([
                 'ok'       => true,
                 'response' => $close_msg,
@@ -1007,6 +1042,8 @@ class LISUN_Online_Chat_API {
                 // The internal notification is already handled, but a handoff
                 // leaves the customer recap unsent (it only sends the internal
                 // mail). Don't skip the recap just because dedupe matched.
+                self::record_visible_message($sid, $dup_close_msg);
+                $messages = LISUN_Online_Chat_Session::get_messages($sid);
                 if (!empty($profile['email']) && empty($profile['customerEmailSent'])) {
                     self::defer_customer_recap($sid, $profile, $messages);
                 }
@@ -1016,6 +1053,12 @@ class LISUN_Online_Chat_API {
                 ], 200);
             }
         }
+
+        // The close message is shown in the widget too — store it and include it
+        // in the transcripts sent by the shutdown email worker.
+        self::record_visible_message($sid, $close_msg);
+        $messages = LISUN_Online_Chat_Session::get_messages($sid);
+        $msg_count = LISUN_Online_Chat_Session::get_message_count($sid);
 
         // Update tracking immediately (prevent resend)
         if ($profile) {

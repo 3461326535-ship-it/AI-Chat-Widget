@@ -346,6 +346,21 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
    `After_Sale::mark_handoff_delivered($sid)` → stage handoff，避免 flush cron 再当 handoff_pending 重发。
    probe-review17 验证：handoff_pending → handle_close → stage handoff、不再 pending。
 
+## 2026-12-16 傍晚（文案配置化 + 小窗文字同步 transcript）
+
+- **转人工长 fallback 移除**：`/chat` fail 时不再调用旧 `chatEngine` 的 `.*` sales 话术；改用配置
+  `lisun_online_fallback_msg`（`fallbackMsg`，默认一句 "Sorry, I'm having a temporary connection issue — please try again in a moment."）。
+- **固定文案抽配置**：`After_Sale::fixed_text()` 读 `lisun_online_aftersale_*` options；handoff / handoff_pending
+  默认缩短为一句；ask_pi / not_found({pi}) / unavailable / no_products / invalid_number / which_device /
+  clarify / confirm_unclear / guide_unclear / solved / manual_unavailable 均可后台改。字段加在
+  「挂件内容」区。
+- **小窗出现的文字同步后台+邮件**：新增 `POST /lisun/v1/chat/transcript` + JS `lisunSyncTranscript()`：
+  nudge、fallback、close fallback 显示即落库（dedupe last same）。`handle_close` 把 close / dup_close 文案也
+  add_message，并刷新 `$messages` 让 shutdown 邮件读到 → 邮件与后台记录包含结束语。
+  JS 版本 `.25`→`.26`。
+- probe-review18：14 个 options seeded；transcript 接受 nudge 且不重复；close reply 已入 transcript 且
+  emailMsgCount 含它。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。

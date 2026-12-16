@@ -29,7 +29,7 @@ check('status is rendered as a normal bubble (no special status style)', strpos(
 
 echo "\n[3] cache-busting version for the chat script\n";
 $embed = file_get_contents($root . '/includes/class-embed.php');
-check('chat script version has .25 suffix', preg_match("/wp_enqueue_script\('lisun-online-chat'[^;]+\\\$js_ver\s*\.\s*'\.25'/", $embed) === 1);
+check('chat script version has .26 suffix', preg_match("/wp_enqueue_script\('lisun-online-chat'[^;]+\\\$js_ver\s*\.\s*'\.26'/", $embed) === 1);
 
 $upload = file_get_contents($root . '/assets/js/lisun-upload.js');
 check('image lightbox exists (click thumb to enlarge)', strpos($upload, 'lisun-img-lightbox') !== false && strpos($upload, "classList.contains('lisun-img-thumb')") !== false);
@@ -42,6 +42,11 @@ check('greeting bubbles use the awaited chunk delay loop', strpos($js, 'const gs
 check('nudge reads after-sale copy from config', strpos($js, 'B.aftersaleNudgeMsg') !== false);
 check('close fallback reads after-sale copy from config', strpos($js, 'B.aftersaleCloseMsg') !== false);
 check('embed passes after-sale nudge/close config', strpos($embed, "'aftersaleNudgeMsg'") !== false && strpos($embed, "'aftersaleCloseMsg'") !== false);
+check('API failure uses the configured short fallback, not the old regex rules', strpos($js, 'B.fallbackMsg') !== false && strpos($js, 'lv(ee)') === false);
+check('client-visible text sync helper exists', strpos($js, 'lisunSyncTranscript') !== false && strpos($js, '/chat/transcript') !== false);
+check('nudge is reported to the transcript', strpos($js, 'lisunSyncTranscript("nudge"') !== false);
+check('fallback is reported to the transcript', strpos($js, 'lisunSyncTranscript("fallback"') !== false);
+check('close fallback is reported to the transcript', strpos($js, 'lisunSyncTranscript("close"') !== false);
 
 if (trim((string) shell_exec('node -v 2>NUL')) !== '') {
     echo "\n[3] node syntax check\n";
