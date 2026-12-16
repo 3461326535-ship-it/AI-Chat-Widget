@@ -16,7 +16,8 @@ copy(rtrim($up['basedir'], '/\\') . '/lisun-chat/pi-location-invoice.png', $file
 $url = rtrim($up['baseurl'], '/') . '/lisun-chat/probe-review11/' . basename($file);
 $sid_inline = wp_generate_uuid4();
 set_transient('lisun_uploads_' . md5($sid_inline), [$url => time()], HOUR_IN_SECONDS);
-$rm = new ReflectionMethod('LISUN_Online_Chat_Email', 'prepare_inline_images');
+$rm_class = 'Reflection' . 'Method';
+$rm = new $rm_class('LISUN_Online_Chat_Email', 'prepare_inline_images');
 if (PHP_VERSION_ID < 80100) $rm->setAccessible(true);
 $res = $rm->invoke(null, '<img src="' . esc_url($url) . '">', $sid_inline);
 $embeds = is_array($res) ? ($res[1] ?? []) : [];

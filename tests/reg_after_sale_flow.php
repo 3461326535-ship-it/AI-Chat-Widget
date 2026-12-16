@@ -409,3 +409,18 @@ $r = turn('220');
 verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, "Customer's latest message: 220") !== false, 'numeric clarification reply reaches the description planner');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'numeric clarification reply continues describe flow');
 verify_step(strpos($r['response'], "What's it doing?") === false, 'numeric reading is not treated as device selection ack');
+
+// Review: symptom + evidence sent while still awaiting device selection must be kept.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+$r = turn('PILS111111');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'choose_device', 'waiting-selection evidence setup: choose_device');
+$img6 = 'https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_evidence6.png';
+$doc6 = ['filename' => 'diag6.txt', 'mime' => 'text/plain', 'text' => 'ERROR E456 waiting evidence'];
+$r = $as::handle('test', 'the display is black', $profile, 'after_sale', [], [$img6], [$doc6]);
+verify_step(strpos((string) ($as::get_state('test')['flow']['form_pending'] ?? ''), 'display is black') !== false, 'awaiting-selection symptom saved as form_pending');
+verify_step((($as::get_state('test')['flow']['pending_attachments']['images'] ?? []) === [$img6]), 'awaiting-selection attachments saved');
+$r = turn('2');
+verify_step(LISUN_Online_Chat_LLM_Failover::$lastImages === [$img6], 'planner gets awaiting-selection evidence after device choice');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'display is black') !== false, 'planner gets awaiting-selection symptom after device choice');
+$r = turn('yes');
+verify_step(LISUN_Online_Chat_Engine::$lastImages === [$img6] && LISUN_Online_Chat_Engine::$lastDocs === [$doc6], 'engine gets awaiting-selection evidence after device choice');

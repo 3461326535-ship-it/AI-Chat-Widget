@@ -248,6 +248,19 @@ class LISUN_Online_Chat_After_Sale {
                 $state = self::ensure_flow($state);
                 $stage = $state['flow']['stage'] ?? 'describe';
             } else {
+                // They wrote a symptom / uploaded evidence before picking a
+                // device: keep both until the selection turn.
+                $has_att = !empty(self::$attachments['images']) || !empty(self::$attachments['documents']);
+                $pending_text = self::form_problem_text(['application' => $query]);
+                $generic = ['help','support','assist','hello','hi','hey','thanks','thank','ok','okay','please','test'];
+                $keep_text = $pending_text !== '' && ($has_att
+                    || (!in_array(mb_strtolower(trim($pending_text)), $generic, true)
+                        && (count(preg_split('/\s+/u', trim($pending_text))) >= 2 || mb_strlen(trim($pending_text)) >= 5)));
+                if ($keep_text) $state['flow']['form_pending'] = $pending_text;
+                if ($has_att) $state['flow']['pending_attachments'] = self::$attachments;
+                if (!empty($state['flow']['form_pending']) || !empty($state['flow']['pending_attachments'])) {
+                    self::persist_state($sid, $state);
+                }
                 $profile['piData'] = $state;
                 return self::reply('Which instrument are you having trouble with? You can tell me the model, or just describe what it looks like.');
             }
@@ -823,8 +836,15 @@ class LISUN_Online_Chat_After_Sale {
      * pending handoff notification -> promote so the worker stops selecting it.
      */
     public static function mark_handoff_delivered($sid) {
-        $state = self::get_state($sid);
-        if (!$state || ($state['flow']['stage'] ?? '') !== 'handoff_pending') return;
+        global $wpdb;
+        // Read the stored row directly: get_state() applies the 24h verification
+        // TTL, but a delayed delivery must still be recorded after it expires.
+        $row = $wpdb->get_row($wpdb->prepare(
+            "SELECT data FROM " . self::table() . " WHERE session_id = %s", $sid
+        ), ARRAY_A);
+        if (!$row) return;
+        $state = json_decode((string) $row['data'], true);
+        if (!is_array($state) || ($state['flow']['stage'] ?? '') !== 'handoff_pending') return;
         $state['flow']['stage'] = 'handoff';
         $state['flow']['handoff_sent_at'] = current_time('mysql');
         self::persist_state($sid, $state);
