@@ -842,6 +842,17 @@ class LISUN_Online_Chat_Engine {
     private static function sanitise_unverified_models($answer, array $badModels, $query = '') {
         if (!$badModels) return $answer;
         $given = array_intersect(self::extract_model_numbers(strtoupper($query)), $badModels);
+        // Preserve an independent opening statement about a catalogue SKU.
+        // Never keep a trailing spec that could refer to a rejected code.
+        if (!$given) {
+            $parts = preg_split('/[;；]|(?<=[。.!?])\s+/u', $answer, 2);
+            $first = trim($parts[0]);
+            if (count($parts) === 2 && self::extract_model_numbers($first)
+                && !self::find_unverified_models($first)
+                && !preg_match('/(?:\b(?:and|or|but|either|both)|[:,，])$/iu', $first)) {
+                return preg_match('/[。.!?]$/u', $first) ? $first : $first . '.';
+            }
+        }
         $sku = $given ? ' ' . reset($given) : '';
         if (preg_match('/\p{Han}/u', $query)) return "暂时无法核实型号{$sku}，能否提供设备铭牌照片？";
         $subject = $sku !== '' ? trim($sku) : 'the model';

@@ -32,7 +32,10 @@ const branch = src.slice(start, end);
 let messages = [];
 let chatCalls = 0;
 let typing = [];
+let cancelled = false;
 const stubs = {
+  lisunQuiet: { current: false },
+  ue: () => { cancelled = true; },
   f: (u) => { messages = typeof u === 'function' ? u(messages) : u; },
   z: (v) => typing.push(v),
   F: (v) => typing.push('F' + v),
@@ -74,6 +77,11 @@ const checks = [
   ['追加了 AI 回复', hasAi],
   ['没有再显示固定开场白', noCanned],
 ];
+
+stubs.Je = 'No follow-up, please.';
+stubs.av = async () => ({ response: 'Understood.', quiet: true });
+await run(...names.map((n) => stubs[n]));
+checks.push(['首轮拒绝跟进后停止提醒', cancelled && stubs.lisunQuiet.current]);
 
 let failed = 0;
 for (const [label, ok] of checks) {

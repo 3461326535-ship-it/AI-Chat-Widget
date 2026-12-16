@@ -33,7 +33,7 @@ echo str_repeat('=', 74), "\n\n";
 
 $cases = [
     ['We recommend the LSG-5060 for your lab.',        ['LSG-5060']],
-    // 变体回退：ESD61000-2A 无独立 SKU，应落到真实主型号 ESD61000-2
+    // 模拟未核实的变体，不得把参数套到主型号上
     ['For calibration, our ESD61000-2A works.',        ['ESD61000-2A']],
     ['The ZRS-3HN is a glow wire tester.',             ['ZRS-3HN']],
     ['LSG-6800 would suit you.',                       ['LSG-6800']],
