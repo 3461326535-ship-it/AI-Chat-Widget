@@ -232,6 +232,14 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
 - 测试断言：`new problem vague` → store pending → `It does not start` → lastUser 含
   “Earlier description from the customer: new problem vague” → ready 后字段清空。
 
+## 2026-12-16 上午（review 第六轮 2 条）
+
+- **初始 PI 消息里的症状**：初始验证优先 `description_from_pi_message($query,$pi)`，没有才 fallback
+  `form_problem_text($profile)`；replacement PI 仍只用当条消息描述。
+- **附件跨确认轮**：`flow_describe`（ready=false 及 summary/确认处）把 `self::$attachments`
+  存为 `flow.pending_attachments`；`flow_confirm` 入口在当轮无附件时恢复 images/documents；
+  `answer_confirmed_issue` 设 guide 时清掉 pending。→ yes-only 确认轮 engine 仍拿到原截图/文档。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。
