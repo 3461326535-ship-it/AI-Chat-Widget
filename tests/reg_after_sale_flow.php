@@ -398,3 +398,14 @@ verify_step(count($as::get_state('test')['flow']['pending_attachments']['documen
 $r = turn('yes');
 verify_step(LISUN_Online_Chat_Engine::$lastImages === [$imgA, $imgB], 'engine receives both images after clarification merge');
 verify_step(count(LISUN_Online_Chat_Engine::$lastDocs ?? []) === 2, 'engine receives both documents after clarification merge');
+
+// Review: a numeric diagnostic reading is not a device-selection reply.
+$wpdb->row = null; $profile = []; $lookup = $one;
+$r = turn('PILS333333');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'describe', 'numeric reading setup: describe');
+$r = turn('vague noise');
+verify_step(strpos($r['response'], 'What exactly is happening?') !== false, 'numeric reading setup: planner asks clarification');
+$r = turn('220');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, "Customer's latest message: 220") !== false, 'numeric clarification reply reaches the description planner');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'numeric clarification reply continues describe flow');
+verify_step(strpos($r['response'], "What's it doing?") === false, 'numeric reading is not treated as device selection ack');

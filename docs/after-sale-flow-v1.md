@@ -274,6 +274,18 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
   images 合并去重后 cap 3；documents 按 json md5 去重合并；`flow_confirm` 把合并集写回
   `state.flow.pending_attachments` 并 persist。
 
+## 2026-12-16（review 第十一轮 3 条）
+
+- **inline-image closure 捕获 session_id**：`prepare_inline_images()` 的
+  `<img>` callback `use` 加 `$session_id` → 本会话上传的图通过 ownership 校验并嵌 CID；
+  其他 session 的图仍不嵌。
+- **数字澄清回复送 planner**：`is_device_selection_only(..., $allow_numeric)`；
+  已选设备后 `$numeric_ok=false` → “220” 不再当设备选择 ack，走 `flow_describe()`。
+- **失败 handoff 背景重试**：`flush_unsent_leads()` join `lisun_pi_checks`，select
+  JSON `flow.stage='handoff_pending'`（即使 email_sent=1），跳过 emailSent dedupe；
+  成功发送后调用 `After_Sale::mark_handoff_delivered($sid)` → stage=handoff（避免每轮重发）。
+  线上 probe 用真实 flush 发 QQ 验证：sent=1 → stage handoff、不再 pending。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。

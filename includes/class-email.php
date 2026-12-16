@@ -1106,7 +1106,7 @@ PROMPT;
         $embeds = [];
         $seen = [];
         if (stripos($html, '<img') === false) return [$html, $embeds];
-        $html = preg_replace_callback('/<img\b[^>]*>/i', function ($m) use (&$embeds, &$seen) {
+        $html = preg_replace_callback('/<img\b[^>]*>/i', function ($m) use (&$embeds, &$seen, $session_id) {
             $tag = $m[0];
             if (!preg_match('/\bsrc=(["\'])(.*?)\1/i', $tag, $sm)) return $tag;
             $url = html_entity_decode($sm[2], ENT_QUOTES, 'UTF-8');
@@ -1619,16 +1619,20 @@ TRACKING;
 
         // Candidates: chat sessions with ≥1 user message, never emailed, whose
         // last message is old enough to be considered abandoned.
+        $t_checks = $wpdb->prefix . 'lisun_pi_checks';
+        $pending_cond = "pc.session_id IS NOT NULL AND JSON_UNQUOTE(JSON_EXTRACT(pc.data, '$.flow.stage')) = 'handoff_pending'";
         $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT s.id,
                     COUNT(m.id) AS msg_cnt,
                     SUM(CASE WHEN m.role = 'user' THEN 1 ELSE 0 END) AS user_cnt,
-                    MAX(m.created_at) AS last_msg
+                    MAX(m.created_at) AS last_msg,
+                    MAX(CASE WHEN {$pending_cond} THEN 1 ELSE 0 END) AS handoff_pending
              FROM {$t_sessions} s
              INNER JOIN {$t_messages} m ON m.session_id = s.id
              LEFT JOIN {$t_profiles} p ON p.session_id = s.id
+             LEFT JOIN {$t_checks} pc ON pc.session_id = s.id
              WHERE s.source = 'chat'
-               AND (p.email_sent = 0 OR p.email_sent IS NULL)
+               AND ((p.email_sent = 0 OR p.email_sent IS NULL) OR ({$pending_cond}))
              GROUP BY s.id
              HAVING user_cnt > 0
                 AND last_msg < DATE_SUB(NOW(), INTERVAL %d MINUTE)
@@ -1646,11 +1650,14 @@ TRACKING;
             $profile   = LISUN_Online_Chat_Session::get_profile($sid);
             if (!$profile) $profile = [];
             $messages  = LISUN_Online_Chat_Session::get_messages($sid);
+            $is_handoff_pending = !empty($r['handoff_pending']);
 
             // Re-check dedup in case a manual resend won the race. Only a
             // *successful* send (emailSent=1) counts — a failed attempt leaves
             // email_msg_count equal to msg_count and used to block retries forever.
-            if (!empty($profile['emailSent']) && (int) ($profile['emailMsgCount'] ?? 0) >= $msg_count) {
+            // A handoff that failed after an earlier notification was sent is
+            // still pending: keep retrying it regardless of emailSent.
+            if (!$is_handoff_pending && !empty($profile['emailSent']) && (int) ($profile['emailMsgCount'] ?? 0) >= $msg_count) {
                 continue;
             }
 
@@ -1676,6 +1683,9 @@ TRACKING;
             }
 
             LISUN_Online_Chat_Session::save_profile($sid, $profile);
+            if ($ok && $is_handoff_pending && class_exists('LISUN_Online_Chat_After_Sale')) {
+                LISUN_Online_Chat_After_Sale::mark_handoff_delivered($sid);
+            }
 
             if ($ok) {
                 $sent++;

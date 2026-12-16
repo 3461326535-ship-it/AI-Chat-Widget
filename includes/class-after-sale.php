@@ -258,7 +258,7 @@ class LISUN_Online_Chat_After_Sale {
         // also adds new symptom details — combine them instead of dropping the
         // earlier description.
         $pending = trim((string) ($state['flow']['form_pending'] ?? ''));
-        $selection_only = self::is_device_selection_only($query, $items, [$state['selected_product_code']]);
+        $selection_only = self::is_device_selection_only($query, $items, [$state['selected_product_code']], $numeric_ok);
         if ($stage === 'describe' && $pending !== '') {
             $sel = self::selected_device($state);
             $desc = $selection_only ? $pending : trim($pending . "\n" . $query);
@@ -818,6 +818,18 @@ class LISUN_Online_Chat_After_Sale {
         return self::reply($sent ? self::handoff_text() : self::handoff_pending_text());
     }
 
+    /**
+     * Called by the background resend worker after it successfully delivers a
+     * pending handoff notification -> promote so the worker stops selecting it.
+     */
+    public static function mark_handoff_delivered($sid) {
+        $state = self::get_state($sid);
+        if (!$state || ($state['flow']['stage'] ?? '') !== 'handoff_pending') return;
+        $state['flow']['stage'] = 'handoff';
+        $state['flow']['handoff_sent_at'] = current_time('mysql');
+        self::persist_state($sid, $state);
+    }
+
     private static function reply($text, $sources = [], $messages = null) {
         if ($messages === null) $messages = self::text_to_messages($text);
         return ['response' => $text, 'source' => 'after_sale', 'sources' => $sources, 'messages' => $messages];
@@ -1126,7 +1138,7 @@ class LISUN_Online_Chat_After_Sale {
      * "Glow-Wire Test Apparatus", "ZRS-3H", "the first one", "2", "about it".
      * In that case we just confirm the device and ask what is wrong.
      */
-    public static function is_device_selection_only($query, array $items, array $focus_codes) {
+    public static function is_device_selection_only($query, array $items, array $focus_codes, $allow_numeric = true) {
         if (empty($focus_codes)) return false;
         $q = mb_strtolower((string) $query);
         foreach ($items as $it) {
@@ -1148,7 +1160,12 @@ class LISUN_Online_Chat_After_Sale {
             'for','about','on','of','and','or','to','do','you','can','tell','me','model',
             'device','instrument','machine','unit','tester','equipment','apparatus','then','also'];
         foreach ($words as $w) {
-            if ($w === '' || is_numeric($w)) continue;
+            if ($w === '') continue;
+            if (is_numeric($w)) {
+                // A reading like "220" is not a device choice once a device is fixed.
+                if (!$allow_numeric) return false;
+                continue;
+            }
             if (in_array($w, $allowed, true)) continue;
             return false;
         }
