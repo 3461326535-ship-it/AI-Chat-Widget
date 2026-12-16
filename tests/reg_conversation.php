@@ -44,3 +44,7 @@ foreach ($probes as $action => $groups) {
     foreach ($groups as $group) $count += count($group);
 }
 check($count === 96, 'synthetic fixture count (not a model evaluation)');
+$response = '{"action":"request_support"}';
+check($o::preview('after_sale', 'Please call me')['action'] === 'request_support', 'preview only proposes a handoff with no session, ERP or email service');
+check($o::preview('pre_sale', 'Please call me') === null, 'preview enforces channel policy');
+check($o::decide('after_sale', $ctx, $state) === null, 'preview leaves actual routing disabled');

@@ -11,6 +11,7 @@ class LISUN_Online_Chat_Settings {
         add_action('admin_menu', [__CLASS__, 'add_menu']);
         add_action('admin_init', [__CLASS__, 'register_settings']);
         add_filter('plugin_action_links_' . plugin_basename(LISUN_ONLINE_CHAT_DIR . 'lisun-online-chat.php'), [__CLASS__, 'add_settings_link']);
+        add_action('wp_ajax_lisun_preview_route', [__CLASS__, 'ajax_preview_route']);
         add_action('wp_ajax_lisun_test_email', [__CLASS__, 'ajax_test_email']);
         add_action('wp_ajax_lisun_test_deepseek', [__CLASS__, 'ajax_test_deepseek']);
         add_action('wp_ajax_lisun_test_openai', [__CLASS__, 'ajax_test_openai']);
@@ -570,16 +571,28 @@ class LISUN_Online_Chat_Settings {
                 <div style="display:flex;gap:8px;flex-wrap:wrap">
                     <button type="button" id="lisun-trigger-crawl-btn" class="button">立即爬取</button>
                     <button type="button" id="lisun-test-email-btn-top" class="button button-secondary">测试邮件</button>
-                    <button type="button" id="lisun-test-chat-btn" class="button button-secondary">测试对话</button>
+                    <button type="button" id="lisun-test-chat-btn" class="button button-secondary">测试模型连接</button>
                     <span id="lisun-crawl-result" style="font-weight:600;align-self:center"></span>
                 </div>
             </div>
         </div>
-        <div class="card" style="margin-top:16px">
-            <h3 class="card-title" style="margin-bottom:8px">REST API</h3>
+        <div class="card">
+            <h3 class="card-title">对话决策预览</h3>
+            <p>用一条模拟消息查看新流程建议。使用已保存的模型配置，可能产生调用费。不会查询真实订单、创建线索或发送邮件。请勿输入客户隐私。</p>
+            <label for="lisun-preview-channel">场景</label>
+            <select id="lisun-preview-channel">
+                <option value="pre_sale">售前咨询</option>
+                <option value="after_sale">售后 · 已验证模拟设备</option>
+            </select>
+            <p><label for="lisun-preview-message">客户消息</label></p>
+            <textarea id="lisun-preview-message" rows="2" maxlength="800" class="large-text" placeholder="例如：软件已经安装，但打不开。"></textarea>
+            <p><button type="button" class="button" id="lisun-preview">预览下一步</button>
+            <output id="lisun-preview-result" aria-live="polite"></output></p>
+        </div>
+        <details class="card"><summary>接口与版本</summary>
             <div style="font-family:Consolas,Monaco,monospace;background:#f6f7f7;padding:10px 12px;border-radius:3px;font-size:12px;color:#2271b1;word-break:break-all"><?php echo esc_html(rest_url('lisun/v1')); ?></div>
             <div style="margin-top:8px;font-size:12px;color:#646970">插件版本: <?php echo esc_html(LISUN_ONLINE_CHAT_VERSION); ?></div>
-        </div>
+        </details>
         <?php
     }
 
@@ -1235,6 +1248,24 @@ class LISUN_Online_Chat_Settings {
             });
         })();
 
+        document.getElementById('lisun-preview').addEventListener('click', async function() {
+            const output = document.getElementById('lisun-preview-result');
+            const query = document.getElementById('lisun-preview-message').value.trim();
+            if (!query) { output.textContent = '请输入一条模拟消息。'; return; }
+            this.disabled = true;
+            output.textContent = '正在判断…';
+            try {
+                const body = new URLSearchParams({
+                    action: 'lisun_preview_route', _ajax_nonce: '<?php echo wp_create_nonce('lisun_preview_route'); ?>',
+                    channel: document.getElementById('lisun-preview-channel').value, query
+                });
+                const response = await fetch(ajaxurl, {method:'POST', body});
+                const result = await response.json();
+                output.textContent = result.data || '无法预览，请检查模型连接。';
+            } catch (_) { output.textContent = '请求失败，请稍后重试。'; }
+            finally { this.disabled = false; }
+        });
+
         // Overview test chat button
         (function(){
             var btn = document.getElementById('lisun-test-chat-btn');
@@ -1251,7 +1282,7 @@ class LISUN_Online_Chat_Settings {
                     alert(d.success ? (d.data || '连接成功！') : ('错误：' + (d.data || '未知错误')));
                 })
                 .catch(function(e){ alert('请求失败：' + e.message); })
-                .finally(function(){ btn.disabled = false; btn.textContent = '测试对话'; });
+                .finally(function(){ btn.disabled = false; btn.textContent = '测试模型连接'; });
             });
         })();
 
@@ -1317,6 +1348,23 @@ class LISUN_Online_Chat_Settings {
     }
 
     /* ── AJAX Handlers ── */
+
+    public static function ajax_preview_route() {
+        check_ajax_referer('lisun_preview_route');
+        if (!current_user_can('manage_options')) wp_send_json_error('权限不足。', 403);
+        $channel = sanitize_key($_POST['channel'] ?? '');
+        $query = mb_substr(sanitize_text_field(wp_unslash($_POST['query'] ?? '')), 0, 800);
+        if ($query === '') wp_send_json_error('请输入消息。', 400);
+        $labels = [
+            'search_knowledge' => '检索知识库', 'search_products' => '查找产品资料',
+            'conversation' => '直接交流', 'search_manual' => '查阅已验证设备的说明书',
+            'get_download_links' => '获取软件下载链接', 'warranty' => '读取保修状态',
+            'clarify' => '补充询问', 'resolved' => '结束当前问题', 'request_support' => '建议转人工',
+        ];
+        $plan = LISUN_Chat_Orchestrator::preview($channel, $query);
+        if (!$plan) wp_send_json_error('没有获得有效决策，实际接待将沿用原流程。');
+        wp_send_json_success($labels[$plan['action']] . ' ' . ($plan['question'] ?? ''));
+    }
 
     public static function ajax_test_email() {
         check_ajax_referer('lisun_test_email');
