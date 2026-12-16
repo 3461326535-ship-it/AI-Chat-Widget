@@ -178,9 +178,15 @@ class LISUN_Online_Chat_After_Sale {
             // for the INITIAL verification. On a replacement PI the form message
             // belongs to the old order: use only the text of this message (after
             // the new PI number) or ask for a fresh description.
-            $form = $verified
-                ? self::description_from_pi_message($query, $pi)
-                : self::form_problem_text($profile);
+            $msg_desc = self::description_from_pi_message($query, $pi);
+            if ($verified) {
+                // Replacement PI: the old form application is not this order's problem.
+                $form = $msg_desc;
+            } else {
+                // Initial verification: use the description supplied with the PI
+                // first; fall back to the pre-chat form description.
+                $form = $msg_desc !== '' ? $msg_desc : self::form_problem_text($profile);
+            }
             if ($form !== '') {
                 $followup = self::start_from_form_text($sid, $state, $profile, $history, $form);
                 if ($followup !== null) return self::merge_verified_followup($state, $followup);
@@ -478,6 +484,9 @@ class LISUN_Online_Chat_After_Sale {
             if ($q === '') $q = "Could you tell me a little more about what's happening with it?";
             $pending = trim($pending_desc !== '' ? $pending_desc . ' ' . $query : $query);
             if ($pending !== '') $state['flow']['pending_description'] = $pending;
+            if (!empty(self::$attachments['images']) || !empty(self::$attachments['documents'])) {
+                $state['flow']['pending_attachments'] = self::$attachments;
+            }
             self::persist_state($sid, $state);
             $profile['piData'] = $state;
             return self::reply($q);
@@ -487,6 +496,11 @@ class LISUN_Online_Chat_After_Sale {
         if (!$symptoms) $symptoms = [$query];
         $state['flow']['summary'] = ['symptoms' => $symptoms, 'goal' => trim((string) ($j['goal'] ?? ''))];
         if (isset($state['flow']['pending_description'])) unset($state['flow']['pending_description']);
+        if (!empty(self::$attachments['images']) || !empty(self::$attachments['documents'])) {
+            // Keep the uploaded evidence for the confirmation turn (it usually
+            // has no attachments of its own).
+            $state['flow']['pending_attachments'] = self::$attachments;
+        }
         $profile['piData'] = $state;
 
         // 用户 2026-12-15：「说清楚了不需要问，不清楚才确认」
@@ -507,6 +521,17 @@ class LISUN_Online_Chat_After_Sale {
     /** confirm → 只有客户确认“对”才回答；纠正就更新归纳再确认。 */
     private static function flow_confirm($sid, $query, array $state, &$profile, $history) {
         $flow = $state['flow'];
+        // Bring back evidence uploaded while describing the problem: the
+        // confirmation turn itself usually carries no new attachments.
+        if (!empty($flow['pending_attachments'])) {
+            $pa = $flow['pending_attachments'];
+            if (empty(self::$attachments['images']) && !empty($pa['images'])) {
+                self::$attachments['images'] = array_values((array) $pa['images']);
+            }
+            if (empty(self::$attachments['documents']) && !empty($pa['documents'])) {
+                self::$attachments['documents'] = array_values((array) $pa['documents']);
+            }
+        }
         $sys = "You are the after-sales dialogue planner for LISUN.\n"
              . "The assistant sent this message asking the customer to confirm its understanding:\n<<<\n"
              . ($flow['confirmation'] ?? '') . "\n>>>\n"
@@ -574,6 +599,8 @@ class LISUN_Online_Chat_After_Sale {
         $state['flow']['stage'] = 'guide';
         $state['flow']['attempts'] = 1;
         $state['flow']['last_query'] = $q;
+        // Consumed: self::$attachments still holds them for this answer call.
+        unset($state['flow']['pending_attachments']);
         self::persist_state($sid, $state);
         $profile['piData'] = $state;
         return self::engine_answer($sid, $state, $profile, $q, $history);

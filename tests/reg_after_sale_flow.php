@@ -303,3 +303,29 @@ verify_step((int) ($as::get_state('test')['flow']['attempts'] ?? 0) === 1, 'boun
 turn('new problem about sensor');
 verify_step((int) ($as::get_state('test')['flow']['verify_msg_id'] ?? 0) === 800, 'flow reset for a new problem keeps verify_msg_id');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'new problem reaches planner confirmation');
+
+// Review: a symptom supplied with the initial PI message is used (form is fallback).
+$wpdb->row = null; $profile = ['application' => 'THE OLD FORM PROBLEM display is black']; $lookup = $one;
+$r = turn('PILS333333 has a broken fan');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'has a broken fan') !== false, 'initial PI message description consumed');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'THE OLD FORM PROBLEM') === false, 'initial PI message description preferred over older form text');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'initial message description → confirmation');
+$wpdb->row = null; $profile = []; $lookup = $one;
+$r = turn('PILS333333 has a broken fan');
+verify_step(stripos($r['response'], "What's going on with it?") === false, 'blank form + PI message symptom does not ask what is going on');
+
+// Review: attachments uploaded while describing survive the confirmation turn.
+$wpdb->row = null; $profile = ['application' => 'It does not start']; $lookup = $one;
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+$imgs2 = ['https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_evidence.png'];
+$docs2 = [['filename' => 'diag2.txt', 'mime' => 'text/plain', 'text' => 'ERROR E99 fan locked']];
+$r = $as::handle('test', 'PILS333333', $profile, 'after_sale', [], $imgs2, $docs2);
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'attachments setup: describe → confirm');
+verify_step((($as::get_state('test')['flow']['pending_attachments']['images'] ?? []) === $imgs2), 'pending attachments stored across confirmation');
+$r = turn('yes');
+verify_step(LISUN_Online_Chat_Engine::$lastImages === $imgs2, 'attachments restored for the confirmed answer (images)');
+verify_step(LISUN_Online_Chat_Engine::$lastDocs === $docs2, 'attachments restored for the confirmed answer (documents)');
+verify_step(empty($as::get_state('test')['flow']['pending_attachments']), 'pending attachments cleared after the confirmed answer');
