@@ -13,6 +13,7 @@ expect_chat($choice === 'no_followup' && $text && !str_contains($text, 'quote'),
 expect_chat(LISUN_Chat_Preference::turn('What is ZRS-3H?', $choice) === ['no_followup', null], 'continue answering without resubscribing');
 expect_chat(LISUN_Chat_Preference::turn('不用报价了，谢谢。')[0] === 'no_quote', 'decline quote');
 expect_chat(LISUN_Chat_Preference::turn('不用报价了，重量是多少？')[1] === null, 'mixed request');
+expect_chat(LISUN_Chat_Preference::turn('No follow-up yet, please contact me.')[0] === '', 'missing follow-up is not refusal');
 expect_chat(LISUN_Chat_Preference::turn('No follow-up questions please.')[0] === '', 'style preference');
 expect_chat(LISUN_Chat_Preference::turn('Thanks, that is all.')[0] === 'closed', 'goodbye preserves requested outreach');
 expect_chat(!LISUN_Online_Chat_Email::send_lead_notification('sid', [], []), 'queued lead');

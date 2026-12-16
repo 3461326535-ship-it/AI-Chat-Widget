@@ -4,8 +4,8 @@ final class LISUN_Chat_Preference {
     public static function turn($query, $previous = '') {
         $zh = preg_match('/\p{Han}/u', $query);
         $text = str_replace('’', "'", trim($query));
-        $stop = "/\b(?:no follow[ -]?up(?! questions?)|(?:do not|don't|stop) (?:contact(?:ing)?|email(?:ing)?|call(?:ing)?) me|(?:do not|don't) follow up)\b|(?:不用|不要|无需|别)(?:再)?(?:跟进|联系我)/iu";
-        $decline = "/\b(?:no (?:quote|quotation)(?: needed)?|(?:don't|do not) need a quote)\b|(?:不用|不要|无需|不需要)(?:再)?报价了?/iu";
+        $stop = "/\b(?:no follow[ -]?up(?! questions?|s? (?:yet|from you))|(?:do not|don't|stop) (?:contact(?:ing)?|email(?:ing)?|call(?:ing)?) me|(?:do not|don't) follow up)\b|(?:不用|不要|无需|别)(?:再)?(?:跟进|联系我)/iu";
+        $decline = "/\b(?:no (?:quote|quotation)(?! (?:yet|received|from|has|was))(?: needed)?|(?:don't|do not) need a quote)\b|(?:不用|不要|无需|不需要)(?:再)?报价了?/iu";
         $refused = preg_match($stop, $text);
         $declined = preg_match($decline, $text);
         $rest = preg_replace([$stop, $decline], '', $text);

@@ -940,7 +940,7 @@ class LISUN_Online_Chat_Engine {
                 if (($turn['role'] ?? '') === 'assistant') { $has_assistant = true; break; }
             }
             if (!$has_assistant) {
-                $prompt .= "\n- This is your FIRST reply after the pre-chat form. Introduce yourself"
+                $prompt .= "\n- This is your FIRST reply. For open-ended selection requests only, introduce yourself"
                          . " briefly as {agent_name} at LISUN, then directly address the customer's"
                          . " request and give a grounded product direction before asking at most"
                          . " ONE category-specific question. Do not quote the form text verbatim.";
@@ -997,16 +997,9 @@ class LISUN_Online_Chat_Engine {
                          . "\n\nRules for asking:"
                          . "\n1. Ask at most ONE of these per chat reply — conversational, not a questionnaire."
                          . "\n2. Skip anything the customer already told you in this conversation."
-                         . "\n3. Never ask for name, email, phone or company — the form already collected them."
-                         . "\n4. Always give a preliminary recommendation first, then ask."
-                         . "\n5. Once these are answered, recommend a concrete model and stop asking."
-                         . "\n6. IF THE CUSTOMER IGNORES A QUESTION, do not stall and do not go silent on it."
-                         . " State the typical requirement above, recommend on that basis, and invite"
-                         . " correction in one short sentence (e.g. \"Most customers need X — does that fit,"
-                         . " or do you need something larger?\"). This keeps the conversation moving while"
-                         . " still giving the customer an easy way to correct you."
-                         . "\n7. Never leave a required field simply unaddressed: either get the answer,"
-                         . " or state the assumption you are proceeding with so the sales engineer can confirm it later.";
+                         . "\n3. Never ask for name, email, phone or company."
+                         . "\n4. Apply these questions only to product selection. For direct factual requests, skip discovery."
+                         . "\n5. If selection details are missing, state any necessary assumptions briefly.";
 
                 // Hard guard against repeating a question already put to the customer.
                 $asked = self::asked_questions(self::$current_history);

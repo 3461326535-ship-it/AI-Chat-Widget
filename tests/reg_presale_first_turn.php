@@ -44,6 +44,7 @@ $askQuestion = function (string $query, string $category): array {
 // ── 1. 核心信息已够（EUT + 参数）但还没问过任何问题 → 仍要问决定型号的那一条 ──
 echo "[1] 环境箱：核心信息齐备但未提问，应补问样品尺寸\n";
 [$stage, $instr] = $askQuestion('I need a temperature humidity test chamber', 'Environmental Test Chamber');
+check('阶段说明不假定已留联', !str_contains($instr, 'on file') && !str_contains($instr, 'already captured contact'));
 check('阶段分析器按核心阈值锁定', !empty($stage['locked']), "core={$stage['core_count']} asked={$stage['questions_asked']}");
 check('引擎补回样品尺寸问题', strpos($instr, 'DUT dimensions and weight') !== false);
 check('不问通用 EUT', strpos($instr, 'product(s) do you need to test') === false);
