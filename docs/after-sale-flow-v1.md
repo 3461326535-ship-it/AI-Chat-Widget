@@ -265,6 +265,15 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
   update_option；管理员定制过、还带 “Be patient and thorough” 的 prompt 不动。
   新增 `tests/reg_after_sale_prompt_migration.php`（legacy fixture `legacy_aftersale_prompt.txt`）。
 
+## 2026-12-16（review 第十轮 2 条）
+
+- **混合选设备回复也消费 form_pending**：`stage=describe` 且有 form_pending 时，
+  selection-only 用 pending；mixed（“AA-12, only during startup”）用 `pending + "\n" + query`
+  合并后送 planner；form_pending 清掉。
+- **澄清时新附件与 pending 合并**：`restore_pending_attachments()` 不再仅空时恢复 →
+  images 合并去重后 cap 3；documents 按 json md5 去重合并；`flow_confirm` 把合并集写回
+  `state.flow.pending_attachments` 并 persist。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。
