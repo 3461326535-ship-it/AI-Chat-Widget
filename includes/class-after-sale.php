@@ -758,7 +758,7 @@ class LISUN_Online_Chat_After_Sale {
         if ($q === '') $q = 'the reported problem';
         $profile['piData'] = $state;
         $ctx = self::manual_context($profile, $q, $history);
-        if (empty($ctx['sources'])) {
+        if (!self::manual_context_can_answer($ctx, $q, $history)) {
             return self::handoff($sid, $state, $profile, 'no_manual_guidance');
         }
         $state['flow']['stage'] = 'guide';
@@ -775,7 +775,13 @@ class LISUN_Online_Chat_After_Sale {
         if (!class_exists('LISUN_Online_Chat_Engine') || !class_exists('LISUN_Online_Chat_Session')) {
             return self::reply(self::fixed_text('manual_unavailable_text', "Sorry — the manual lookup isn't available right now."));
         }
+        // Shared gate for the first answer and follow-up steps: without a manual
+        // body excerpt (or an explicit download request with a link), no steps.
         $profile['piData'] = $state;
+        $ctx = self::manual_context($profile, $query, $history);
+        if (!self::manual_context_can_answer($ctx, $query, $history)) {
+            return self::handoff($sid, $state, $profile, 'manual_cannot_answer');
+        }
         $res = LISUN_Online_Chat_Engine::generate_response(
             $query, $history,
             LISUN_Online_Chat_Session::build_profile_context($profile),
@@ -1413,6 +1419,33 @@ class LISUN_Online_Chat_After_Sale {
      *                       has no keywords on its own.
      * @return array{context:string,sources:array}
      */
+    /** Explicit software download/install request (not a fault description). */
+    private static function is_software_download_request($query, array $history = []) {
+        $text = (string) $query;
+        $n = 0;
+        for ($i = count($history) - 1; $i >= 0 && $n < 4; $i--) {
+            if (($history[$i]['role'] ?? '') !== 'user') continue;
+            $text .= ' ' . (string) ($history[$i]['content'] ?? '');
+            $n++;
+        }
+        return (bool) preg_match('/\b(?:software|download|downloading|install|installation|installer|setup|driver|program)\b|软件|下载|安装|驱动程序/u', mb_strtolower($text));
+    }
+
+    /** True when the context has an actual manual excerpt (not just links/outline). */
+    private static function manual_context_has_body(array $ctx) {
+        return strpos((string) ($ctx['context'] ?? ''), '<manual_excerpt') !== false;
+    }
+
+    /**
+     * Shared answer gate: a manual body excerpt may support guidance; a bare
+     * software link is accepted only for an explicit download request.
+     */
+    private static function manual_context_can_answer(array $ctx, $query, array $history = []) {
+        if (self::manual_context_has_body($ctx)) return true;
+        return strpos((string) ($ctx['context'] ?? ''), '<manual_software_links>') !== false
+            && self::is_software_download_request($query, $history);
+    }
+
     public static function manual_context($profile, $query, $history = []) {
         $state = is_array($profile) ? ($profile['piData'] ?? null) : null;
         if (empty($state['verified'])) return ['context' => '', 'sources' => []];
@@ -1448,6 +1481,9 @@ class LISUN_Online_Chat_After_Sale {
         // manual page) — they belong to the manual and must be given verbatim.
         $links = method_exists('LISUN_Online_Chat_Manual_Index', 'software_links')
             ? LISUN_Online_Chat_Manual_Index::software_links($search_codes) : [];
+        // A bare download link is not troubleshooting evidence; include it only
+        // for an explicit software download/install request.
+        if (!self::is_software_download_request($query, $history)) $links = [];
 
         if (!$chunks) {
             // No keyword hit: give the model the manual's outline so it can ask

@@ -361,6 +361,17 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
 - probe-review18：14 个 options seeded；transcript 接受 nudge 且不重复；close reply 已入 transcript 且
   emailMsgCount 含它。
 
+## 2026-12-16 晚（手册正文 gate）
+
+- **共用答案门**：`engine_answer()`（首答和 still/question 追问都走）在调模型前调
+  `manual_context($profile,$query,$history)`，用 `manual_context_can_answer()` 判定：
+  有 `<manual_excerpt>` → 放行；没有 excerpt 且只有链接 → 仅当 `is_software_download_request()`（software/download/install 等）才放行；
+  否则 `handoff(... 'manual_cannot_answer')`，不调用排障模型。
+- `answer_confirmed_issue()` 的原 `empty($ctx['sources'])` 判定也改用同一个 predicate。
+- `manual_context()` 现在仅对明确下载请求附 `<manual_software_links>`（非下载请求即使 links 存在也不进 context/sources）。
+- 修复：gate 前先 `$profile['piData']=$state`（handle() 开头 unset 过，flow_guide still 分支以前靠 engine_answer 内部 set，gate 挪前要自己 set）。
+- 测试：无 chunk + links + 非下载 → handoff 且 Engine 未调用；still + hits=[] → handoff 且 Engine 未调用；software 明确请求仍 guide。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。

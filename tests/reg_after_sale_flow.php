@@ -55,6 +55,10 @@ class LISUN_Online_Chat_LLM_Failover {
                 return ['response' => json_encode(['ready' => false, 'question' => 'What exactly is happening?'])];
             }
             if (strpos($latest, 'clear case') !== false) {
+                if (strpos($latest, 'software') !== false) {
+                    return ['response' => json_encode(['ready' => true, 'need_confirm' => false,
+                        'symptoms' => ['where is the software download link'], 'goal' => 'get the software download link'])];
+                }
                 return ['response' => json_encode(['ready' => true, 'need_confirm' => false,
                     'symptoms' => ['It does not start'], 'goal' => 'get it running'])];
             }
@@ -283,6 +287,37 @@ verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide', 'no chu
 verify_step(strpos($r['response'], 'Step') !== false, 'link-backed manual request reaches engine answer');
 $ctx = $as::manual_context($profile, 'where is the software download link');
 verify_step(strpos($ctx['context'] ?? '', 'manual_software_links') !== false && !empty($ctx['sources']), 'manual_context returns software link + source without chunks');
+LISUN_Online_Chat_Manual_Index::$software = [];
+
+// Review: link-only context must NOT support a troubleshooting answer.
+$wpdb->row = null; $profile = ['application' => 'CLEAR CASE: it will not start']; $lookup = $one;
+LISUN_Online_Chat_Manual_Index::$hits = [];
+LISUN_Online_Chat_Manual_Index::$software = ['- LMS-6000: https://example.test/lms-software'];
+$before = LISUN_Online_Chat_Engine::$n;
+$r = $as::handle('test', 'PILS333333', $profile, 'after_sale');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff', 'no excerpt + non-download request → handoff (not steps)');
+verify_step(LISUN_Online_Chat_Engine::$n === $before, 'link-only non-download request never calls the answer model');
+verify_step(empty($as::get_state('test')['flow']['attempts'] ?? null), 'link-only non-download does not enter guide');
+$ctx = $as::manual_context($profile, 'It does not start');
+verify_step(strpos($ctx['context'] ?? '', 'manual_software_links') === false && empty($ctx['sources']), 'manual_context omits software links for a non-download query');
+
+// Review: still follow-up without manual body must not call the answer model.
+$wpdb->row = null; $profile = []; $lookup = $one;
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+LISUN_Online_Chat_Manual_Index::$software = [];
+LISUN_Online_Chat_Email::$ok = true;
+turn('PILS333333'); turn('It does not start'); turn('yes');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide', 'still gate setup: guide');
+$before = LISUN_Online_Chat_Engine::$n;
+LISUN_Online_Chat_Manual_Index::$hits = [];
+LISUN_Online_Chat_Manual_Index::$software = ['- LMS-6000: https://example.test/lms-software'];
+$r = turn('still not working');
+verify_step(LISUN_Online_Chat_Engine::$n === $before, 'still follow-up with no manual excerpt does not call the answer model');
+verify_step(in_array($as::get_state('test')['flow']['stage'] ?? '', ['handoff', 'handoff_pending'], true), 'still follow-up with no manual excerpt hands off');
+verify_step(strpos($r['response'], 'passed this') !== false || strpos($r['response'], 'trying to notify') !== false, 'still follow-up without evidence returns handoff text');
 LISUN_Online_Chat_Manual_Index::$software = [];
 
 // Review: stored verification boundary keeps current-order history after marker leaves the window.
