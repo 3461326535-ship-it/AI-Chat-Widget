@@ -460,7 +460,11 @@ class LISUN_Online_Chat_After_Sale {
              . "When need_confirm=true: confirmation = a SHORT natural message restating the device/symptom/goal and asking whether you understood correctly. Keep it brief; don't repeat the PI or warranty details. "
              . "Do NOT give advice or next steps. Write in the customer's language. Do not invent anything. "
              . "If not ready, ask a short question in 'question'.\n";
+        // Description collected before a clarification question (usually the
+        // pre-chat form text) must survive into the next planner call.
+        $pending_desc = trim((string) ($state['flow']['pending_description'] ?? ''));
         $j = self::llm_json($sys, "Conversation:\n" . self::planner_history($history)
+            . ($pending_desc !== '' ? "\n\nEarlier description from the customer: {$pending_desc}" : '')
             . "\n\nCustomer's latest message: {$query}" . self::planner_documents_text(),
             self::$attachments['images']);
 
@@ -472,6 +476,9 @@ class LISUN_Online_Chat_After_Sale {
         if (empty($j['ready'])) {
             $q = trim((string) ($j['question'] ?? ''));
             if ($q === '') $q = "Could you tell me a little more about what's happening with it?";
+            $pending = trim($pending_desc !== '' ? $pending_desc . ' ' . $query : $query);
+            if ($pending !== '') $state['flow']['pending_description'] = $pending;
+            self::persist_state($sid, $state);
             $profile['piData'] = $state;
             return self::reply($q);
         }
@@ -479,6 +486,7 @@ class LISUN_Online_Chat_After_Sale {
         $symptoms = array_values(array_filter(array_map('trim', (array) ($j['symptoms'] ?? [$query])), 'strlen'));
         if (!$symptoms) $symptoms = [$query];
         $state['flow']['summary'] = ['symptoms' => $symptoms, 'goal' => trim((string) ($j['goal'] ?? ''))];
+        if (isset($state['flow']['pending_description'])) unset($state['flow']['pending_description']);
         $profile['piData'] = $state;
 
         // 用户 2026-12-15：「说清楚了不需要问，不清楚才确认」

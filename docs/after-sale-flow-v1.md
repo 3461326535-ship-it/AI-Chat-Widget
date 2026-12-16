@@ -220,6 +220,18 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
   把客户刚描述的新问题挤出历史。）
 - 测试：`reg_after_sale_flow` 增加 assertion（new 重置后 verify_msg_id 仍 800）；probe-review4。
 
+## 2026-12-16 上午（review 第五轮 2 条）
+
+- **澄清期间保留表单描述**：`flow_describe()` 在 `ready=false` 时把本轮描述累计存进
+  `state.flow.pending_description`（并 persist）；下一次 planner prompt 里带
+  “Earlier description from the customer: …”；ready 后清掉。避免表单描述只在第一轮出现、
+  下一轮“Only when starting.”时丢失原症状。
+- **embedding 失败批也要重排**：`cron_embed_pending()` 现在只要 `left > 0` 就 schedule；
+  `$done=0` 时 fail_count 累加（cap 8），延迟 `30 * 2^(n-1)` 秒（cap 3600）；有进展重置失败计数。
+  `index_manual()` 新排队时也 reset fail count。
+- 测试断言：`new problem vague` → store pending → `It does not start` → lastUser 含
+  “Earlier description from the customer: new problem vague” → ready 后字段清空。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。

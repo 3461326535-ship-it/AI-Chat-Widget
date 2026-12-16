@@ -143,6 +143,7 @@ class LISUN_Online_Chat_Manual_Index {
         // Changed/new chunks get their vectors in the background (cron batch).
         if ($pending > 0 && function_exists('wp_schedule_single_event')
             && !wp_next_scheduled('lisun_manual_embed_cron')) {
+            update_option('lisun_manual_embed_fail_count', 0, false);
             wp_schedule_single_event(time() + 20, 'lisun_manual_embed_cron');
         }
         return count($chunks);
@@ -169,8 +170,16 @@ class LISUN_Online_Chat_Manual_Index {
             $done++;
         }
         $left = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$t} WHERE embedding_bin IS NULL");
-        if ($done > 0 && $left > 0) {
-            wp_schedule_single_event(time() + 30, 'lisun_manual_embed_cron');
+        if ($left > 0) {
+            // Always retry while work remains — including an all-failed batch.
+            // Consecutive no-progress batches back off exponentially (cap 1h).
+            $fails = (int) get_option('lisun_manual_embed_fail_count', 0);
+            $fails = ($done > 0) ? 0 : min(8, $fails + 1);
+            update_option('lisun_manual_embed_fail_count', $fails, false);
+            $delay = $fails > 0 ? (int) min(3600, 30 * pow(2, $fails - 1)) : 30;
+            wp_schedule_single_event(time() + $delay, 'lisun_manual_embed_cron');
+        } else {
+            update_option('lisun_manual_embed_fail_count', 0, false);
         }
     }
 

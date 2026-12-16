@@ -38,11 +38,13 @@ class LISUN_Online_Chat_LLM_Failover {
         self::$lastImages = $images;
         self::$lastUser = (string) ($messages[0]['content'] ?? '');
         $u = strtolower(self::$lastUser);
+        $lp = strpos($u, "customer's latest message:");
+        $latest = $lp === false ? $u : substr($u, $lp);
         if (strpos($system, '"ready"') !== false) {
-            if (strpos($u, 'vague') !== false) {
+            if (strpos($latest, 'vague') !== false) {
                 return ['response' => json_encode(['ready' => false, 'question' => 'What exactly is happening?'])];
             }
-            if (strpos($u, 'clear case') !== false) {
+            if (strpos($latest, 'clear case') !== false) {
                 return ['response' => json_encode(['ready' => true, 'need_confirm' => false,
                     'symptoms' => ['It does not start'], 'goal' => 'get it running'])];
             }
@@ -191,8 +193,11 @@ $profile = [];
 $r = turn('new problem vague');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'describe', 'guide → new problem → persisted describe stage');
 verify_step(strpos($r['response'], 'What exactly is happening?') !== false, 'new problem planner question returned');
+verify_step(strpos((string) ($as::get_state('test')['flow']['pending_description'] ?? ''), 'vague') !== false, 'pending description stored after ready=false');
 $r = turn('It does not start');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'next answer continues in describe (not old guide)');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'Earlier description from the customer: new problem vague') !== false, 'clarification turn includes the pending description in planner prompt');
+verify_step(empty($as::get_state('test')['flow']['pending_description']), 'pending description cleared once planner is ready');
 
 // Review: replacing the PI isolates the old order's history from planner/engine.
 $lookup = $one; $wpdb->row = null; $profile = ['application' => 'It does not start'];
