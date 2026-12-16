@@ -375,6 +375,11 @@ function lisun_online_chat_activate() {
         wp_schedule_event(time() + 30, 'every_2_minutes', 'lisun_image_embed_cron');
         update_option('lisun_image_embed_offset', 0);
     }
+
+    // Ensure after-sale tables (lisun_pi_checks) exist immediately after activation.
+    if (class_exists('LISUN_Online_Chat_After_Sale')) {
+        LISUN_Online_Chat_After_Sale::ensure_schema();
+    }
 }
 
 function lisun_online_chat_default_system_prompt() {
@@ -482,6 +487,9 @@ add_action('admin_init', 'lisun_online_chat_ensure_after_sale_schema');
 // New columns (bubbles, customer_email_*) are written unconditionally by chat
 // requests — migrate on front-end/REST too, not only after an admin visit.
 add_action('init', 'lisun_online_chat_ensure_columns', 1);
+// After-sale tables (lisun_pi_checks) are used directly by /chat on a verified
+// ERP lookup -> must exist before REST handling, not after an admin visit.
+add_action('init', 'lisun_online_chat_ensure_after_sale_schema', 1);
 
 function lisun_online_chat_ensure_after_sale_schema() {
     if (get_transient('lisun_online_after_sale_schema_ok')) return;

@@ -208,6 +208,18 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
   next-step 指令 → manual 检索和 answer engine 都能看到新报错（如 E42）。
 - 「embedding 丢失」上轮 `b8abb7a` 已修（hash 复用 + cron 补向量），本轮回复说明。
 
+## 2026-12-16 上午（review 第四轮 2 条）
+
+- **after-sale 表初始化前置**：`lisun_online_chat_ensure_after_sale_schema` 也挂
+  `init` 优先级 1（原来只有 admin_init）→ `/chat` REST 之前 `lisun_pi_checks` 就存在；
+  另外 `lisun_online_chat_activate()` 末尾也调 `After_Sale::ensure_schema()`。
+- **重置 flow 保留 verification boundary**：新增 `reset_flow_keeping_boundary($state,$stage)`，
+  在 device switch / start_from_form_text / guide→solved / guide→new 四处改用（都保留
+  `verify_msg_id`）。只有 `save_verified()` 换单才重新建 boundary。
+  （否则 guide→new 澄清的 assistant 消息会被 `note_verification_boundary` 当新 boundary，
+  把客户刚描述的新问题挤出历史。）
+- 测试：`reg_after_sale_flow` 增加 assertion（new 重置后 verify_msg_id 仍 800）；probe-review4。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。

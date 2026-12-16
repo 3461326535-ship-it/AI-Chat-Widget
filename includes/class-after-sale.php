@@ -227,7 +227,8 @@ class LISUN_Online_Chat_After_Sale {
         if ($focus && ($state['selected_product_code'] ?? '') !== $focus[0]) {
             $pending = $state['flow']['form_pending'] ?? '';
             $state['selected_product_code'] = $focus[0];
-            $state['flow'] = ['stage' => 'describe'];   // another device → start the clarification over
+            // another device → start the clarification over (keep the verify boundary)
+            $state = self::reset_flow_keeping_boundary($state, 'describe');
             if ($pending !== '') $state['flow']['form_pending'] = $pending;
             self::persist_state($sid, $state);
             $stage = 'describe';
@@ -306,7 +307,7 @@ class LISUN_Online_Chat_After_Sale {
                 return null;
             }
             $state['selected_product_code'] = $focus[0];
-            $state['flow'] = ['stage' => 'describe'];
+            $state = self::reset_flow_keeping_boundary($state, 'describe');
             self::persist_state($sid, $state);
         }
         $profile['piData'] = $state;
@@ -346,6 +347,14 @@ class LISUN_Online_Chat_After_Sale {
             $state['selected_product_code'] = $sel;
             $state['flow'] = ['stage' => $sel !== '' ? 'describe' : 'choose_device'];
         }
+        return $state;
+    }
+
+    /** Reset flow for a new stage while keeping this order's verification boundary. */
+    private static function reset_flow_keeping_boundary(array $state, $stage) {
+        $boundary = (int) ($state['flow']['verify_msg_id'] ?? 0);
+        $state['flow'] = ['stage' => $stage];
+        if ($boundary > 0) $state['flow']['verify_msg_id'] = $boundary;
         return $state;
     }
 
@@ -612,7 +621,7 @@ class LISUN_Online_Chat_After_Sale {
         }
 
         if ($outcome === 'solved') {
-            $state['flow'] = ['stage' => 'describe'];
+            $state = self::reset_flow_keeping_boundary($state, 'describe');
             self::persist_state($sid, $state);
             $profile['piData'] = $state;
             return self::reply('Great — glad that sorted it. If anything else comes up, just message me here.');
@@ -621,7 +630,7 @@ class LISUN_Online_Chat_After_Sale {
         if ($outcome === 'new') {
             // New problem: clear the old guide state first (also persisted) so a
             // ready=false planner reply continues in describe, not guide.
-            $state['flow'] = ['stage' => 'describe'];
+            $state = self::reset_flow_keeping_boundary($state, 'describe');
             self::persist_state($sid, $state);
             $profile['piData'] = $state;
             return self::flow_describe($sid, $query, $state, $profile, $history);

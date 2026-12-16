@@ -286,3 +286,15 @@ verify_step((string) ($as::get_state('test')['pi_number'] ?? '') === 'PILS444444
 verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'has a broken fan') !== false, 'replacement PI uses the new message description');
 verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'THE OLD FORM PROBLEM') === false, 'replacement PI does not replay the old form application');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'replacement description reaches planner confirmation');
+
+// Review: resetting flow for a new problem must preserve the verification boundary.
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+$as::note_verification_boundary('test', 800);
+turn('yes');   // confirm → manual guide attempts=1
+verify_step((int) ($as::get_state('test')['flow']['attempts'] ?? 0) === 1, 'boundary setup: guide attempts=1');
+turn('new problem about sensor');
+verify_step((int) ($as::get_state('test')['flow']['verify_msg_id'] ?? 0) === 800, 'flow reset for a new problem keeps verify_msg_id');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'new problem reaches planner confirmation');
