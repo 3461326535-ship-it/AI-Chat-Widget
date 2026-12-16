@@ -329,3 +329,19 @@ $r = turn('yes');
 verify_step(LISUN_Online_Chat_Engine::$lastImages === $imgs2, 'attachments restored for the confirmed answer (images)');
 verify_step(LISUN_Online_Chat_Engine::$lastDocs === $docs2, 'attachments restored for the confirmed answer (documents)');
 verify_step(empty($as::get_state('test')['flow']['pending_attachments']), 'pending attachments cleared after the confirmed answer');
+
+// Review: clarify (ready=false) then immediate clear answer must also restore the evidence.
+$wpdb->row = null; $profile = []; $lookup = $one;
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+$imgs3 = ['https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_evidence3.png'];
+$docs3 = [['filename' => 'diag3.txt', 'mime' => 'text/plain', 'text' => 'ERROR E123 fan stuck']];
+$r = $as::handle('test', 'PILS333333 vague noise coming from rear', $profile, 'after_sale', [], $imgs3, $docs3);
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'describe', 'attachments+ready=false stays describe');
+verify_step((($as::get_state('test')['flow']['pending_attachments']['images'] ?? []) === $imgs3), 'pending attachments stored after ready=false');
+$r = turn('CLEAR CASE: it does not start');
+verify_step(LISUN_Online_Chat_Engine::$lastImages === $imgs3, 'evidence restored in describe path (images)');
+verify_step(LISUN_Online_Chat_Engine::$lastDocs === $docs3, 'evidence restored in describe path (documents)');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide', 'clarification → clear answer reaches guide');

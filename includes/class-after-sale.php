@@ -356,6 +356,18 @@ class LISUN_Online_Chat_After_Sale {
         return $state;
     }
 
+    /** Restore evidence saved from the description turn when this turn carries none. */
+    private static function restore_pending_attachments(array $state) {
+        if (empty($state['flow']['pending_attachments'])) return;
+        $pa = $state['flow']['pending_attachments'];
+        if (empty(self::$attachments['images']) && !empty($pa['images'])) {
+            self::$attachments['images'] = array_values((array) $pa['images']);
+        }
+        if (empty(self::$attachments['documents']) && !empty($pa['documents'])) {
+            self::$attachments['documents'] = array_values((array) $pa['documents']);
+        }
+    }
+
     /** Reset flow for a new stage while keeping this order's verification boundary. */
     private static function reset_flow_keeping_boundary(array $state, $stage) {
         $boundary = (int) ($state['flow']['verify_msg_id'] ?? 0);
@@ -454,6 +466,7 @@ class LISUN_Online_Chat_After_Sale {
 
     /** describe → 从客户零散的话里归纳 {symptoms,goal}，然后必须反问确认。 */
     private static function flow_describe($sid, $query, array $state, &$profile, $history) {
+        self::restore_pending_attachments($state);
         $device = self::selected_device($state);
         $dev = $device ? ($device['name'] . ' (' . $device['code'] . ')') : '';
         $sys = "You are the after-sales dialogue planner for LISUN. The customer's device is: {$dev}.\n"
@@ -523,15 +536,7 @@ class LISUN_Online_Chat_After_Sale {
         $flow = $state['flow'];
         // Bring back evidence uploaded while describing the problem: the
         // confirmation turn itself usually carries no new attachments.
-        if (!empty($flow['pending_attachments'])) {
-            $pa = $flow['pending_attachments'];
-            if (empty(self::$attachments['images']) && !empty($pa['images'])) {
-                self::$attachments['images'] = array_values((array) $pa['images']);
-            }
-            if (empty(self::$attachments['documents']) && !empty($pa['documents'])) {
-                self::$attachments['documents'] = array_values((array) $pa['documents']);
-            }
-        }
+        self::restore_pending_attachments($state);
         $sys = "You are the after-sales dialogue planner for LISUN.\n"
              . "The assistant sent this message asking the customer to confirm its understanding:\n<<<\n"
              . ($flow['confirmation'] ?? '') . "\n>>>\n"
@@ -589,6 +594,7 @@ class LISUN_Online_Chat_After_Sale {
 
     /** 客户已确认真实问题 → 先查手册：没有对症指引就直接转人工；有才回答。 */
     private static function answer_confirmed_issue($sid, array $state, &$profile, $history) {
+        self::restore_pending_attachments($state);
         $q = self::summary_query($state['flow']['summary'] ?? []);
         if ($q === '') $q = 'the reported problem';
         $profile['piData'] = $state;
