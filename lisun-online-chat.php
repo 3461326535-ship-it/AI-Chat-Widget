@@ -18,11 +18,15 @@ function lisun_online_cleanup_images() {
     $lisun_dir = $upload_dir['basedir'] . '/lisun-chat/';
     if (!is_dir($lisun_dir)) return;
     $cutoff = time() - 7 * DAY_IN_SECONDS;
+    // Permanent after-sale greeting assets (pi_help_images()); never expire them.
+    $keep = ['pi-location-invoice.png', 'pi-location-warranty.png'];
     $files = new RecursiveIteratorIterator(
         new RecursiveDirectoryIterator($lisun_dir, RecursiveDirectoryIterator::SKIP_DOTS),
         RecursiveIteratorIterator::CHILD_FIRST);
     foreach ($files as $file) {
-        if ($file->isFile() && $file->getMTime() < $cutoff) @unlink($file->getPathname());
+        if ($file->isFile() && !in_array($file->getFilename(), $keep, true) && $file->getMTime() < $cutoff) {
+            @unlink($file->getPathname());
+        }
     }
     foreach (new RecursiveIteratorIterator(
         new RecursiveDirectoryIterator($lisun_dir, RecursiveDirectoryIterator::SKIP_DOTS),

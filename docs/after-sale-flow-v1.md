@@ -246,6 +246,15 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
   answer_confirmed_issue 都调用：附件在 describe 轮保存，ready=false 澄清（纯文本）之后直接
   need_confirm=false 回答的路径（不走 flow_confirm）也能在 planner 和 engine 拿到原附件。
 
+## 2026-12-16（review 第八轮 2 条）
+
+- **PI-only 套话回退表单**：`description_from_pi_message()` 剩余文本若只是填充词
+  （here/is/my/pi/number/please/see/photo…）→ `is_pi_boilerplate()` 判为 ''；
+  初始验证会 fallback 到 `profile.application`，不会把 “Here is my” 当症状。
+- **两张 PI 示意图豁免 7 天清理**：`lisun_online_cleanup_images()` 的 keep 列表加
+  `pi-location-invoice.png` / `pi-location-warranty.png`；其它文件仍按 7 天删。
+  探针：同名的 8 天旧文件保留、普通旧文件删除、原图仍在。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。

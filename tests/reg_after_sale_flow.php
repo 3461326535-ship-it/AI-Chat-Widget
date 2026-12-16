@@ -345,3 +345,10 @@ $r = turn('CLEAR CASE: it does not start');
 verify_step(LISUN_Online_Chat_Engine::$lastImages === $imgs3, 'evidence restored in describe path (images)');
 verify_step(LISUN_Online_Chat_Engine::$lastDocs === $docs3, 'evidence restored in describe path (documents)');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide', 'clarification → clear answer reaches guide');
+
+// Review: PI-only boilerplate must fall back to the form description.
+$wpdb->row = null; $profile = ['application' => 'display is black']; $lookup = $one;
+$r = turn('Here is my PI number: PILS333333');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'display is black') !== false, 'PI-only boilerplate falls back to form description');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'Here is my') === false, 'boilerplate leftover not used as the symptom');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'boilerplate PI message → form description → confirmation');

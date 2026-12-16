@@ -296,7 +296,30 @@ class LISUN_Online_Chat_After_Sale {
         $q = preg_replace('/' . preg_quote((string) $pi, '/') . '/i', ' ', (string) $query);
         $q = preg_replace('/\b(?:P\.?\s*I\.?)(?:\s*(?:NO\.?|NUMBER|#))?\s*[:#-]?\s*/i', ' ', $q);
         $q = trim(preg_replace('/\s+/u', ' ', $q));
+        if (self::is_pi_boilerplate($q)) return '';
         return self::form_problem_text(['application' => $q]);
+    }
+
+    /** True when the leftover text is just PI/order intro filler, not a symptom. */
+    private static function is_pi_boilerplate($q) {
+        $q = trim(mb_strtolower((string) $q));
+        if ($q === '') return true;
+        if (preg_match('/\p{Han}/u', $q)) {
+            $zh = preg_replace('/[^\p{Han}]/u', '', $q);
+            $free = str_replace(['这是我的', '我的', '这个', '就是', '订单', '发票', '保修卡', '号码', '编号', '请', '帮我', '查一下', '看一下', '是', '的', '号'], '', $zh);
+            return $free === '';
+        }
+        $tokens = preg_split('/[^a-z0-9]+/i', $q, -1, PREG_SPLIT_NO_EMPTY);
+        $boiler = ['here','is','are','was','this','that','it','its','my','the','a','an','of','for','to','on','in','from','at','with','and','or',
+            'pi','p','i','number','no','order','invoice','warranty','card','please','see','find','check','look','below','attached',
+            'photo','picture','screenshot','thanks','thank','you','hi','hello','im','can','could','help','your','me','mine','have','has',
+            'got','sent','send','note','as','about','regarding','am','new','old'];
+        $content = 0;
+        foreach ($tokens as $t) {
+            if (in_array($t, $boiler, true)) continue;
+            if (strlen($t) >= 2) $content++;
+        }
+        return $content === 0;
     }
 
     /** Feed the form message into the normal planner path straight after PI verification. */
