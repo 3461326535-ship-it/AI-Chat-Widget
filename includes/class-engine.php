@@ -1250,10 +1250,11 @@ class LISUN_Online_Chat_Engine {
         }
         if ($consult_type === 'after_sale') {
             $prompt = get_option('lisun_online_system_prompt_aftersale', '');
-            // The old default prompt ("Be patient and thorough" / "Diagnose step
-            // by step") fights the short, human tone. If the saved prompt is still
-            // that untouched legacy default, use the new short default instead.
-            if (empty($prompt) || strpos($prompt, 'Be patient and thorough') !== false) {
+            // Only the untouched legacy default is auto-migrated to the new short
+            // default. A prompt edited by the administrator must be preserved even
+            // if it still happens to contain an old phrase like "Be patient and
+            // thorough".
+            if (empty($prompt) || self::is_legacy_aftersale_default($prompt)) {
                 $prompt = lisun_online_chat_default_prompt_aftersale();
                 if (function_exists('update_option')) {
                     update_option('lisun_online_system_prompt_aftersale', $prompt);   // keep Settings in sync
@@ -1265,6 +1266,17 @@ class LISUN_Online_Chat_Engine {
         $prompt = get_option('lisun_online_system_prompt_presale', '');
         if (empty($prompt)) $prompt = lisun_online_chat_default_prompt_presale();
         return self::replace_agent_placeholders(self::normalise_presale_prompt($prompt), 'pre_sale');
+    }
+
+    /**
+     * True only for the complete, untouched pre-2026-12 after-sale default text.
+     * Normalized whitespace + md5 of the legacy default from git 5877985^ (1723 bytes).
+     * Never use a substring check here: admins may have customized the prompt but
+     * kept an old phrase.
+     */
+    private static function is_legacy_aftersale_default($prompt) {
+        $norm = trim(preg_replace('/\s+/', ' ', (string) $prompt));
+        return $norm !== '' && md5($norm) === '0c75446d1e7241f343b8fc359555429d';
     }
 
     /**

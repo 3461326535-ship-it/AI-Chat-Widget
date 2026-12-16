@@ -232,10 +232,13 @@ class LISUN_Online_Chat_After_Sale {
         }
         if ($focus && ($state['selected_product_code'] ?? '') !== $focus[0]) {
             $pending = $state['flow']['form_pending'] ?? '';
+            $pending_att = $state['flow']['pending_attachments'] ?? null;
             $state['selected_product_code'] = $focus[0];
             // another device → start the clarification over (keep the verify boundary)
             $state = self::reset_flow_keeping_boundary($state, 'describe');
             if ($pending !== '') $state['flow']['form_pending'] = $pending;
+            // Evidence uploaded while waiting for the device choice follows it.
+            if (!empty($pending_att)) $state['flow']['pending_attachments'] = $pending_att;
             self::persist_state($sid, $state);
             $stage = 'describe';
         }
@@ -331,6 +334,9 @@ class LISUN_Online_Chat_After_Sale {
                 // Device not clear from the form → still ask which device, but
                 // remember the description so selecting it doesn't re-ask.
                 $state['flow']['form_pending'] = $form;
+                if (!empty(self::$attachments['images']) || !empty(self::$attachments['documents'])) {
+                    $state['flow']['pending_attachments'] = self::$attachments;
+                }
                 self::persist_state($sid, $state);
                 $profile['piData'] = $state;
                 return null;

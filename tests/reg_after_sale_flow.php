@@ -352,3 +352,21 @@ $r = turn('Here is my PI number: PILS333333');
 verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'display is black') !== false, 'PI-only boilerplate falls back to form description');
 verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'Here is my') === false, 'boilerplate leftover not used as the symptom');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'boilerplate PI message → form description → confirmation');
+
+// Review: evidence survives waiting for device selection on multi-device orders.
+$wpdb->row = null; $profile = ['application' => 'It does not start']; $lookup = $valid;
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+$imgs4 = ['https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_evidence4.png'];
+$docs4 = [['filename' => 'diag4.txt', 'mime' => 'text/plain', 'text' => 'ERROR E321 fan locked']];
+$r = $as::handle('test', 'PILS111111', $profile, 'after_sale', [], $imgs4, $docs4);
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'choose_device', 'multi-device + evidence → choose_device');
+verify_step((($as::get_state('test')['flow']['pending_attachments']['images'] ?? []) === $imgs4), 'evidence stored while awaiting device selection');
+$r = turn('2');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12', 'device 2 selected');
+verify_step(LISUN_Online_Chat_LLM_Failover::$lastImages === $imgs4, 'planner receives evidence after device selection');
+$r = turn('yes');
+verify_step(LISUN_Online_Chat_Engine::$lastImages === $imgs4 && LISUN_Online_Chat_Engine::$lastDocs === $docs4, 'engine receives evidence after device selection + confirmation');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide', 'device selection → confirmation → guide');
