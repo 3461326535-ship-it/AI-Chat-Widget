@@ -21,6 +21,8 @@ class LISUN_Online_Chat_After_Sale {
 
     /** Attachments for the current handle() turn (images = URLs, documents = arrays). */
     private static $attachments = ['images' => [], 'documents' => []];
+    private static $current_query = '';
+    private static $current_history = [];
 
     /** Generic words in product names that must not drive device matching. */
     const NAME_STOPWORDS = [
@@ -166,6 +168,8 @@ class LISUN_Online_Chat_After_Sale {
      */
     public static function handle($sid, $query, &$profile, $consult_type = '', $history = [], $images = [], $documents = []) {
         if ($consult_type !== 'after_sale') return null;
+        self::$current_query = (string) $query;
+        self::$current_history = is_array($history) ? $history : [];
 
         self::$attachments = [
             'images'    => is_array($images) ? array_values($images) : [],
@@ -177,6 +181,7 @@ class LISUN_Online_Chat_After_Sale {
         $state = self::get_state($sid);
         $verified = $state !== null && !empty($state['verified']);
         if ($verified) $history = self::history_for_order($history, $state);
+        self::$current_history = $history;
         $form_used_before = $verified || self::form_description_used($sid);
 
         $pi = self::extract_pi($query, !$verified);
@@ -207,6 +212,7 @@ class LISUN_Online_Chat_After_Sale {
             // A replacement PI starts a new order — never let the planner/engine
             // see symptoms or advice from the previous order.
             $history = self::history_for_order($history, $state);
+            self::$current_history = $history;
 
             // The pre-chat form often already describes the problem. Use it only
             // for the INITIAL verification. On a replacement PI the form message
@@ -413,7 +419,7 @@ class LISUN_Online_Chat_After_Sale {
             case 'warranty':
                 return self::reply(self::warranty_text($current['warranty']));
             case 'request_support':
-                return self::handoff($sid, $state, $profile, 'customer_requested');
+                return self::request_support($sid, $state, $profile, $history, $query);
             case 'get_download_links':
                 return self::software_links_reply($sid, $state, $profile, $history)
                     ?? self::handoff($sid, $state, $profile, 'no_manual_guidance');
@@ -661,7 +667,19 @@ class LISUN_Online_Chat_After_Sale {
     /** If the customer writes English but the reply contains Chinese, rewrite it in English. */
     private static function enforce_reply_language($text, array $history, $query = '', $fallback = '') {
         $text = (string) $text;
-        if ($text === '' || !preg_match('/\p{Han}/u', $text)) return $text;
+        if ($text === '') return $text;
+        if ($query === '') $query = self::$current_query;
+        $query = (string) $query;
+        $reply_has_han = (bool) preg_match('/\p{Han}/u', $text);
+        if (preg_match('/\p{Han}/u', $query) && !$reply_has_han) {
+            $translated = self::llm_text(
+                'Translate the customer-service message below into the language of the customer\'s latest message. Keep URLs, model numbers, links and line breaks exactly unchanged. Output only the translated message, no notes.',
+                "Customer's latest message:\n{$query}\n\nMessage:\n{$text}"
+            );
+            if ($translated !== '' && preg_match('/\p{Han}/u', $translated)) return trim($translated, " \t\n\r\0\x0B\"'");
+            return $fallback !== '' ? $fallback : $text;
+        }
+        if (!$reply_has_han) return $text;
         if (!self::customer_language_is_english($history, $query)) return $text;
         $translated = self::llm_text(
             'Rewrite the following message in natural English. Keep the same meaning, tone and brevity. Output only the rewritten message, no quotes, no notes.',
@@ -1047,6 +1065,36 @@ class LISUN_Online_Chat_After_Sale {
         return self::fixed_text('handoff_text', "Thanks — I've passed this to our after-sales team.");
     }
 
+    /**
+     * Explicit staff handoff. The customer can still ask for a technician after
+     * declining marketing email; that does not cancel service. We always notify
+     * the internal team here, and explain (without a fixed script) that detailed
+     * technical support usually works by email or phone.
+     */
+    private static function request_support($sid, array $state, &$profile, $history, $query) {
+        $result = self::handoff($sid, $state, $profile, 'customer_requested');
+        $fresh = self::get_state($sid);
+        if (($fresh['flow']['stage'] ?? '') !== 'handoff') return $result;
+
+        $system = 'You are the LISUN after-sales support assistant. The customer explicitly asked for a technical specialist, and the request has been passed to the after-sales team. '
+            . 'Reply in the customer\'s language, in one or two short natural sentences. '
+            . 'Say the request has been passed to the technical team. Explain that our technical specialists usually prefer email or phone for detailed technical questions, so a specialist may follow up through those channels. '
+            . 'If the customer previously declined email or phone, acknowledge that wish briefly but still explain how the specialist team generally works. '
+            . 'Never promise an immediate reply or a response time, never give technical advice, and do not call yourself an AI. Output only the customer-facing reply.';
+        $input = json_encode([
+            'customer_preference' => (string) ($profile['chatPreference'] ?? ''),
+            'customer_message' => $query,
+            'conversation' => self::planner_history($history, 6),
+        ], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        $text = trim(self::llm_text($system, (string) $input));
+        if ($text === '') return $result;
+        if (mb_strlen($text) > 600) $text = mb_substr($text, 0, 600);
+        $fresh['flow']['last_answer'] = $text;
+        self::persist_state($sid, $fresh);
+        $profile['piData'] = $fresh;
+        return self::reply($text);
+    }
+
     public static function handoff_pending_text() {
         return LISUN_Chat_Reply::message('aftersale_handoff_pending_text');
     }
@@ -1078,7 +1126,7 @@ class LISUN_Online_Chat_After_Sale {
         $sent = false;
         if (class_exists('LISUN_Online_Chat_Email') && class_exists('LISUN_Online_Chat_Session')) {
             $messages = LISUN_Online_Chat_Session::get_messages($sid);
-            $sent = LISUN_Online_Chat_Email::send_lead_notification($sid, $profile, $messages);
+            $sent = LISUN_Online_Chat_Email::send_lead_notification($sid, $profile, $messages, true);
             if ($sent) {
                 $last_uid = 0;
                 foreach ($messages as $m) {
@@ -1126,6 +1174,7 @@ class LISUN_Online_Chat_After_Sale {
     }
 
     private static function reply($text, $sources = [], $messages = null) {
+        $text = self::enforce_reply_language($text, self::$current_history, self::$current_query, $text);
         if ($messages === null) $messages = self::text_to_messages($text);
         return ['response' => $text, 'source' => 'after_sale', 'sources' => $sources, 'messages' => $messages];
     }
@@ -1769,6 +1818,7 @@ class LISUN_Online_Chat_After_Sale {
         $lines[] = 'Ground EVERY statement ONLY in the manual excerpts / manual_software_links above. Never use general knowledge, personal experience, assumptions or typical settings that are not written there. If the excerpts do not explicitly say it, do not say it.';
         $lines[] = 'If the manual provides a software/download link and the customer asks for the software, give the link exactly as written.';
         $lines[] = 'If the manual excerpts above cannot answer the confirmed question (or there is no next step after what was already tried), reply with exactly [[HANDOFF]] and nothing else. Do not guess.';
+        $lines[] = 'Never promise to check with a colleague or to pass the case to the service team in the customer-visible reply: words alone do not create a handoff. Output [[HANDOFF]] so the system actually performs it.';
         return implode("\n", $lines);
     }
 }

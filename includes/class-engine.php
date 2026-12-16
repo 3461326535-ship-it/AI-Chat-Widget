@@ -293,10 +293,10 @@ class LISUN_Online_Chat_Engine {
 
         // Greetings / acknowledgments — always trivial
         $always_trivial = [
-            '/^(hi|hello|hey|good\s*(morning|afternoon|evening)|how\s*are\s*you|welcome)\b/i',
-            '/^(yes|no|ok|okay|yep|nope|thanks|thank\s*you|bye|goodbye)\b/i',
+            '/^(?:(?:hi|hello|hey)(?:\s+there)?|good\s*(?:morning|afternoon|evening)|how\s*are\s*you|welcome)[\s,!?~.]*$/iu',
+            '/^(?:yes|no|ok|okay|yep|nope|thanks|thank\s+you|bye|goodbye)[\s,!?~.]*$/iu',
             '/^(pre[\s-]*sale|after[\s-]*sale|pre[\s-]*sales|after[\s-]*sales)\s*(inquiry|support|help|question)?$/i',
-            '/^(what\s*is\s*this|who\s*are\s*you|what\s*do\s*you\s*do)\b/i',
+            '/^(what\s*is\s*this|who\s*are\s*you|what\s*do\s*you\s*do)[\s,!?~.]*$/iu',
         ];
         foreach ($always_trivial as $pat) {
             if (preg_match($pat, $msg)) return true;
@@ -611,6 +611,9 @@ class LISUN_Online_Chat_Engine {
                 . "For a direct question, answer only that question and stop. Respect brevity and format requests, including just a code or one sentence. "
                 . "No introduction, selection questions, recommendation or sales pitch for such requests. Never assume contact details or promise delivery, quotations or follow-up.";
             if (!empty($profile['chatPreference'])) $system_prompt .= " The customer declined outreach. Do not propose contact or a quote.";
+        } else {
+            $system_prompt .= "\nFINAL RESPONSE RULES: respond in the same language as the customer's latest message. "
+                . "Answer only what the customer asked, using the verified after-sales information above.";
         }
         $result = LISUN_Chat_Timing::measure('generation', static fn() => $failover->generate($system_prompt, $messages, $images));
 

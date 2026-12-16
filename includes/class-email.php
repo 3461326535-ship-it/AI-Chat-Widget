@@ -62,8 +62,12 @@ class LISUN_Online_Chat_Email {
      * @param array  $messages     Array of message rows [{role, content, timestamp?}]
      * @return bool Success/failure
      */
-    public static function send_lead_notification($session_id, $profile, $messages) {
-        if (self::suppressed($session_id, $profile)) return false;
+    public static function send_lead_notification($session_id, $profile, $messages, $for_handoff = false) {
+        // A customer who declined marketing follow-up can still ask for help
+        // or be transferred because the manual has no answer. The internal
+        // team notification is part of that service, not a marketing email to
+        // the customer, so do not turn it into a permanent delivery failure.
+        if (!$for_handoff && self::suppressed($session_id, $profile)) return false;
         $default_to = get_option('lisun_online_email_recipient_to', '');
         $cc         = get_option('lisun_online_email_recipient_cc', '');
         $from_name  = get_option('lisun_online_email_sender_name', 'lisun online bot');

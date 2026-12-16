@@ -62,6 +62,15 @@ class LISUN_Online_Chat_LLM_Failover {
         if (strpos($system, 'Rewrite the following message in natural English') !== false) {
             return ['response' => 'Is this the first time you have calibrated it, or was it done before?'];
         }
+        if (strpos($system, 'Translate the customer-service message below') !== false) {
+            if (strpos(self::$lastUser, 'trouble installing') !== false) {
+                return ['response' => '请问你是要下载链接，还是安装遇到问题？'];
+            }
+            return ['response' => '这是给您的回复。'];
+        }
+        if (strpos($system, 'explicitly asked for a technical specialist') !== false) {
+            return ['response' => 'I have passed your request to our technical team. Our specialists usually work by email or phone, so they may follow up that way.'];
+        }
         if (strpos($system, '"ready"') !== false) {
             if (strpos($latest, 'vague') !== false) {
                 return ['response' => json_encode(['ready' => false, 'intent' => 'troubleshoot', 'question' => 'What exactly is happening?'])];
@@ -119,7 +128,10 @@ class LISUN_Online_Chat_Session {
 }
 class LISUN_Online_Chat_Email {
     public static $sent = 0, $ok = true;
-    static function send_lead_notification($sid, $p, $m) { self::$sent++; return self::$ok; }
+    static function send_lead_notification($sid, $p, $m, $for_handoff = false) {
+        if (!$for_handoff && in_array($p['chatPreference'] ?? '', ['no_quote', 'no_followup'], true)) return false;
+        self::$sent++; return self::$ok;
+    }
 }
 class LISUN_Online_Chat_API {
     public static $deferred = 0;
@@ -323,7 +335,7 @@ verify_step(strpos($ctx['context'] ?? '', 'manual_software_links') !== false && 
 $before = LISUN_Online_Chat_Engine::$n;
 $r = $as::handle('test', '驱动呢？', $profile, 'after_sale');
 verify_step(($as::get_state('test')['flow']['intent'] ?? '') === 'unclear', '驱动呢？ → planner marks this turn unclear');
-verify_step(strpos($r['response'], 'download link') !== false && strpos($r['response'], 'trouble installing') !== false, 'unclear download vs install intent → one clarifying question');
+verify_step(strpos($r['response'], '下载链接') !== false && strpos($r['response'], '安装遇到问题') !== false, 'unclear download vs install intent → one localized clarifying question');
 verify_step(LISUN_Online_Chat_Engine::$n === $before, 'unclear download vs install intent does not call the model');
 
 // Review: after a download link, "软件打不开" is troubleshooting, not a new
@@ -332,7 +344,7 @@ $before = LISUN_Online_Chat_Engine::$n;
 $r = $as::handle('test', '软件打不开', $profile, 'after_sale');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff', '软件打不开 after download → handoff when only links');
 verify_step(LISUN_Online_Chat_Engine::$n === $before, '软件打不开 does not call the troubleshooting model without manual excerpts');
-verify_step(strpos($r['response'], 'passed this') !== false || strpos($r['response'], 'trying to notify') !== false, '软件打不开 gets handoff text');
+verify_step(preg_match('/\p{Han}/u', $r['response']) === 1, '软件打不开 gets localized handoff text');
 LISUN_Online_Chat_Manual_Index::$software = [];
 
 // Review: link-only context must NOT support a troubleshooting answer.
@@ -690,3 +702,53 @@ verify_step($as::get_state('test')['flow']['attempts'] === 3 && LISUN_Online_Cha
 $planner::$plan['step_failed'] = true;
 turn('That failed too');
 verify_step(LISUN_Online_Chat_Email::$sent === $before + 1 && $as::get_state('test')['flow']['stage'] === 'handoff', 'failed final step still hands off');
+
+// Parser ignores harmless unused planner fields.
+$wpdb->row = null; $profile = []; $lookup = $one;
+$as::handle('tol', 'PILS333333', $profile, 'after_sale');
+$planner::$plan = ['action'=>'warranty', 'question' => ''];
+$r = $as::handle('tol', 'Is it under warranty?', $profile, 'after_sale');
+verify_step($r['response'] === $as::warranty_text($as::get_state('tol')['warranty']), 'empty extra question field does not discard warranty action');
+$planner::$plan = ['action'=>'get_download_links', 'question' => '', 'continuation' => false];
+LISUN_Online_Chat_Manual_Index::$hits = [];
+LISUN_Online_Chat_Manual_Index::$software = ['- LMS-6000: https://example.test/lms-software'];
+$before = LISUN_Online_Chat_Engine::$n;
+$r = $as::handle('tol', 'Where can I download the software?', $profile, 'after_sale');
+verify_step(str_contains($r['response'], 'example.test/lms-software') && LISUN_Online_Chat_Engine::$n === $before, 'stray download metadata does not invalidate the direct link branch');
+LISUN_Online_Chat_Manual_Index::$software = [];
+
+// A clarifying question about the current guidance is not a new issue.
+$wpdb->row = null; $profile = []; $lookup = $one;
+$as::handle('clr', 'PILS333333', $profile, 'after_sale');
+$planner::$plan = ['action'=>'search_manual', 'continuation'=>true, 'step_failed'=>false];
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title'=>'Test manual','section'=>'Power','content'=>'Check the power indicator.',
+    'codes'=>['AA-12'],'manual_url'=>'','score'=>0.9,
+]];
+$as::handle('clr', 'The fan rattles.', $profile, 'after_sale');
+$before_flow = $as::get_state('clr')['flow'];
+$planner::$plan = ['action'=>'clarify', 'continuation'=>false, 'question'=>'Which button do you mean?'];
+$r = $as::handle('clr', 'Which button do you mean?', $profile, 'after_sale');
+$after_flow = $as::get_state('clr')['flow'];
+verify_step($after_flow['stage'] === 'guide' && (int) $after_flow['attempts'] === 1 && $after_flow['summary'] === $before_flow['summary'], 'clarifying question keeps the current issue and attempt count');
+verify_step($r['response'] === 'Which button do you mean?', 'planner clarification is delivered unchanged');
+LISUN_Online_Chat_Manual_Index::$hits = [];
+
+// A customer who refused outreach can still request a technician; the internal notification must not be suppressed.
+$wpdb->row = null; $profile = []; $lookup = $one;
+$as::handle('sup', 'PILS333333', $profile, 'after_sale');
+$profile['chatPreference'] = 'no_followup';
+$planner::$plan = ['action'=>'request_support'];
+$before = LISUN_Online_Chat_Email::$sent;
+$r = $as::handle('sup', 'Do not email me or call me. I want to speak with a technician here.', $profile, 'after_sale');
+verify_step(LISUN_Online_Chat_Email::$sent === $before + 1 && $as::get_state('sup')['flow']['stage'] === 'handoff', 'explicit technician request is handed off despite no_followup');
+verify_step(str_contains($r['response'], 'technical team') && str_contains($r['response'], 'email or phone'), 'handoff reply explains how technical specialists follow up');
+
+// The unified reply path translates an English template for a Chinese customer.
+$wpdb->row = null; $profile = []; $lookup = $one;
+$as::handle('zhlink', 'PILS333333', $profile, 'after_sale');
+$planner::$plan = ['action'=>'get_download_links'];
+LISUN_Online_Chat_Manual_Index::$software = ['- LMS-6000: https://example.test/lms-software'];
+$r = $as::handle('zhlink', '我要下载链接', $profile, 'after_sale');
+verify_step(preg_match('/\p{Han}/u', $r['response']) === 1, 'fixed download text is localized for a Chinese customer');
+LISUN_Online_Chat_Manual_Index::$software = [];

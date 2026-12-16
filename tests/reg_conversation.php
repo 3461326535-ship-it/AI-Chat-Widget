@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/_bootstrap.php';
 require_once dirname(__DIR__) . '/includes/class-conversation.php';
+require_once dirname(__DIR__) . '/includes/class-engine.php';
 function get_option($key, $default = '') { return $GLOBALS['opts'][$key] ?? $default; }
 function check($value, $name) {
     if (!$value) throw new RuntimeException($name);
@@ -22,16 +23,25 @@ check(array_column(LISUN_Chat_Context::for_order([['id'=>2],['id'=>12],['id'=>13
 check(!$o::actions(['verified'=>1,'selected_product_code'=>'Y'] + $state), 'no out-of-order device');
 check(!$o::actions(['verified'=>0] + $state), 'no unverified device');
 $opts = ['lisun_online_routing_pre_sale'=>'active'];
-foreach (['not json','{"action":"request_support"}','{"action":"search_products","pi":"123"}'] as $response) {
+foreach (['not json','{"action":"request_support"}'] as $response) {
     check($o::decide('pre_sale', $ctx) === null, 'invalid or unauthorized decision falls back');
 }
+$response = '{"action":"search_products","pi":"123","device":"X"}';
+$sp = $o::decide('pre_sale', $ctx);
+check($sp['action'] === 'search_products' && !array_key_exists('pi', $sp) && !array_key_exists('device', $sp), 'extra planner annotations are discarded, never executed');
 $response = '{"action":"search_products"}';
 check($o::decide('pre_sale', $ctx)['action'] === 'search_products', 'valid presales route');
 check(!$o::parse('{"action":"clarify","question":"https://example.org?"}', ['clarify']), 'no planner-supplied link');
 check(!$o::parse('{"action":"search_manual","step_failed":"false"}', ['search_manual']), 'failure flag must be boolean');
 check(!$o::parse('{"action":"search_manual","continuation":false,"step_failed":true}', ['search_manual']), 'new issue cannot fail a previous step');
-check(!$o::parse('{"action":"warranty","step_failed":true}', ['warranty']), 'failure flag scoped to manual lookup');
-check($o::parse('{"action":"clarify","continuation":false,"question":"What changed?"}', ['clarify'])['continuation'] === false, 'clarification can start a new issue');
+check($o::parse('{"action":"warranty","question":"","step_failed":true}', ['warranty'])['action'] === 'warranty', 'irrelevant optional fields are ignored');
+check($o::parse('{"action":"get_download_links","continuation":false,"question":""}', ['get_download_links'])['continuation'] === true, 'download cannot reset the issue state');
+check($o::parse('{"action":"search_manual","continuation":true,"step_failed":false,"question":"Which button?"}', ['search_manual'])['action'] === 'search_manual', 'stray planner question does not invalidate manual search');
+check($o::parse('{"action":"clarify","continuation":false,"question":"What changed?"}', ['clarify'])['continuation'] === true, 'clarification never resets the current issue on a model hint');
+check(!LISUN_Online_Chat_Engine::is_trivial_query('Hello, what is the power supply of ZRS-3H?'), 'greeting plus a technical question is not trivial');
+check(!LISUN_Online_Chat_Engine::is_trivial_query('Thanks, which IEC standards apply to ZRS-3H?'), 'thanks plus a technical question is not trivial');
+check(!LISUN_Online_Chat_Engine::is_trivial_query('No, but which model measures luminous flux?'), 'no plus a question is not trivial');
+check(LISUN_Online_Chat_Engine::is_trivial_query('Hello!') && LISUN_Online_Chat_Engine::is_trivial_query('Thanks.'), 'plain greetings remain trivial');
 $opts['lisun_online_routing_pre_sale'] = 'shadow';
 check($o::decide('pre_sale', $ctx) === null, 'shadow does not replace stage selection');
 check(LISUN_Chat_Tools::read('send_email', function () { throw new Exception(); })['status'] === 'denied', 'write excluded from reads');

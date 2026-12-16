@@ -9,16 +9,20 @@ final class LISUN_Chat_Preference {
             . 'Use the last assistant reply only to interpret short answers. Return only a JSON object with string choice and boolean end. '
             . 'choice: no_followup for explicit refusal of future contact (highest priority), no_quote for declining a quotation, '
             . 'request_quote only for an explicit request to prepare a quote, otherwise none. Missing replies or quotes, price questions and requests not to ask questions are not refusals. '
-            . 'Independently set end=true ONLY for a goodbye or refusal with no remaining request. If the customer also asks a question, keep the refusal but set end=false.';
+            . 'Independently set end=true ONLY for a goodbye or refusal with no remaining request. If the customer also asks a question, keep the refusal but set end=false. '
+            . 'Also include "reply": a short natural acknowledgement in the customer\'s language when end=true (empty string otherwise).';
         try {
             $llm = new LISUN_Online_Chat_LLM_Failover();
             if (!$llm->has_providers()) return null;
             $input = json_encode(['last_reply' => $last_reply, 'latest' => $query], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
             $out = LISUN_Chat_Timing::measure('preference', static fn() => $llm->generate_plan($rules, [['role'=>'user','content'=>$input]], []));
             $p = json_decode($out['response'] ?? '', true, 4);
-            if (!is_array($p) || count($p) !== 2 || !is_bool($p['end'] ?? null)
+            if (!is_array($p) || array_diff(array_keys($p), ['choice', 'end', 'reply'])
+                || !is_bool($p['end'] ?? null)
                 || !in_array($p['choice'] ?? null, ['none','no_quote','no_followup','request_quote'], true)
                 || ($p['choice'] === 'request_quote' && $p['end'])) return null;
+            $reply = is_string($p['reply'] ?? null) ? trim($p['reply']) : '';
+            $p = ['choice' => $p['choice'], 'end' => $p['end'], 'reply' => mb_substr($reply, 0, 300)];
             return $p;
         } catch (Throwable $ignored) {
             return null;
@@ -35,9 +39,12 @@ final class LISUN_Chat_Preference {
         $choice = $end ? 'closed' : '';
         if ($refused || $previous === 'no_followup') $choice = 'no_followup';
         elseif ($declined || ($previous === 'no_quote' && $p['choice'] !== 'request_quote')) $choice = 'no_quote';
-        $reply = $zh ? '好的，感谢咨询。' : 'Thanks for getting in touch.';
-        if ($refused) $reply = $zh ? '好的，不再跟进。' : 'Understood. We won’t follow up.';
-        elseif ($declined) $reply = $zh ? '好的，不安排报价。' : 'Understood. No quote needed.';
+        $reply = $p['reply'] ?? '';
+        if ($reply === '') {
+            $reply = $zh ? '好的，感谢咨询。' : 'Thanks for getting in touch.';
+            if ($refused) $reply = $zh ? '好的，不再跟进。' : 'Understood. We won’t follow up.';
+            elseif ($declined) $reply = $zh ? '好的，不安排报价。' : 'Understood. No quote needed.';
+        }
         return [$choice, $end ? $reply : null];
     }
 
@@ -153,15 +160,27 @@ final class LISUN_Chat_Orchestrator {
 
     public static function parse($text, array $allowed) {
         $p = json_decode(trim($text), true, 8);
+        if (!is_array($p) && preg_match('/\{.*\}/s', (string) $text, $m)) $p = json_decode($m[0], true, 8);
         if (!is_array($p) || !in_array($p['action'] ?? null, $allowed, true)) return null;
         $action = $p['action'];
-        if (array_diff(array_keys($p), ['action', 'question', 'continuation', 'step_failed'])) return null;
-        if (array_key_exists('continuation', $p) && (!is_bool($p['continuation']) || !in_array($action, ['search_manual', 'clarify'], true))) return null;
-        if (array_key_exists('question', $p) && $action !== 'clarify') return null;
-        $plan = ['action' => $action, 'continuation' => $p['continuation'] ?? true];
-        if (array_key_exists('step_failed', $p) && ($action !== 'search_manual' || !is_bool($p['step_failed'])
-            || ($p['step_failed'] && !$plan['continuation']))) return null;
-        if ($action === 'search_manual') $plan['step_failed'] = $p['step_failed'] ?? false;
+        // Extra model annotations (e.g. device) are never read or executed:
+        // only the whitelisted action and validated routing flags below survive.
+        $plan = ['action' => $action, 'continuation' => true];
+        // Models sometimes fill unused optional slots (question:"" or
+        // continuation:false on warranty/download). Only fields that govern
+        // this action are interpreted; unrelated values cannot alter the route.
+        if ($action === 'search_manual') {
+            if (array_key_exists('continuation', $p)) {
+                if (!is_bool($p['continuation'])) return null;
+                $plan['continuation'] = $p['continuation'];
+            }
+            if (array_key_exists('step_failed', $p)) {
+                if (!is_bool($p['step_failed'])
+                    || ($p['step_failed'] && !$plan['continuation'])) return null;
+                $plan['step_failed'] = $p['step_failed'];
+            }
+            if (!isset($plan['step_failed'])) $plan['step_failed'] = false;
+        }
         if ($action === 'clarify') {
             $q = is_string($p['question'] ?? null) ? trim($p['question']) : '';
             if ($q === '' || mb_strlen($q) > 220 || !preg_match('/^[^<>\r\n?!？！。;；@\[\]]+[?？]$/u', $q)
@@ -196,7 +215,8 @@ final class LISUN_Chat_Orchestrator {
             . 'Return only a JSON object with action from ' . json_encode($allowed) . '. ';
         if ($state) {
             $instructions .= 'Use warranty for coverage, get_download_links only for an explicit file request, search_manual for technical questions or symptoms. '
-                . 'For search_manual and clarify add boolean continuation (false only when replacing an earlier issue, including a pending one). '
+                . 'If the customer only mentions a noun such as "the driver" and context does not make clear whether they want a download link or help installing it, use clarify with one short either/or question. '
+                . 'For search_manual add boolean continuation: false ONLY when the customer explicitly abandons the previous issue and introduces a genuinely different problem. Questions about the previous instruction, a pronoun or a detail ("which one?", "what do you mean?") are the SAME issue: continuation=true. '
                 . 'For search_manual also add boolean step_failed: true only when the customer reports that the previous guidance did not solve the same issue. False for explanations, extra details, first requests or new issues. '
                 . 'Use clarify only if missing information matters. Include question: one short question about the observed symptom in the customer language. '
                 . 'Never give advice, request contact details, report system state or repeat known information in a question. '

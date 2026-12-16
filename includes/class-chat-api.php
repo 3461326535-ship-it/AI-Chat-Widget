@@ -507,9 +507,11 @@ class LISUN_Online_Chat_API {
             $context = LISUN_Chat_Context::turn($effective_query, $history, []);
             $context['request'] = mb_substr((string) ($profile['application'] ?? ''), 0, 1200);
             $context['has_attachment'] = !empty($documents) || !empty($images);
-            $simple = !$context['has_attachment'] && LISUN_Online_Chat_Engine::is_trivial_query($effective_query, $history);
-            $plan = $simple && LISUN_Chat_Orchestrator::mode('pre_sale') === 'active'
-                ? ['action' => 'conversation'] : LISUN_Chat_Orchestrator::decide('pre_sale', $context);
+            // Greetings and acknowledgements can carry a real request
+            // ("Hello, what is the power supply?"). Let the existing planner
+            // read the whole latest message and decide the route instead of
+            // short-circuiting on the opening word.
+            $plan = LISUN_Chat_Orchestrator::decide('pre_sale', $context);
             if ($plan) $stage_result = ['route' => $plan['action']];
         }
         if (!$stage_result) {

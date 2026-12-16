@@ -28,6 +28,8 @@ expect_chat(LISUN_Chat_Preference::turn('Nein, danke.', '', 'Angebot erstellen?'
 $model::$response = '{"choice":"no_quote","end":false}';
 expect_chat(LISUN_Chat_Preference::turn('不用报价了，重量是多少？') === ['no_quote', null], 'mixed request');
 expect_chat(LISUN_Chat_Preference::turn('Sin presupuesto, ¿cuánto pesa?', 'no_followup') === ['no_followup', null], 'stronger refusal remains');
+$model::$response = '{"choice":"no_followup","end":true,"reply":"Entendido. No volveremos a contactarle."}';
+expect_chat(LISUN_Chat_Preference::turn('No me contacten más, gracias.') === ['no_followup', 'Entendido. No volveremos a contactarle.'], 'model writes the refusal acknowledgement in the customer language');
 $model::$response = '{"choice":"none","end":false}';
 expect_chat(LISUN_Chat_Preference::turn('And the size?', 'no_quote') === ['no_quote', null], 'ordinary follow-up retains no_quote');
 expect_chat(LISUN_Chat_Preference::turn('No follow-up yet, please contact me.')[0] === '', 'missing follow-up is not refusal');
