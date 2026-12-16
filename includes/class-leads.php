@@ -1092,6 +1092,7 @@ class LISUN_Online_Chat_Leads {
                 // Delete messages, profile, session, corrections
                 $wpdb->delete($wpdb->prefix . 'lisun_messages', ['session_id' => $sid], ['%s']);
                 $wpdb->delete($wpdb->prefix . 'lisun_corrections', ['session_id' => $sid], ['%s']);
+                $wpdb->delete($wpdb->prefix . 'lisun_pi_checks', ['session_id' => $sid], ['%s']);
                 $wpdb->delete($wpdb->prefix . 'lisun_profiles', ['session_id' => $sid], ['%s']);
                 $wpdb->delete($wpdb->prefix . 'lisun_sessions', ['id' => $sid], ['%s']);
                 $count++;
@@ -1129,6 +1130,7 @@ class LISUN_Online_Chat_Leads {
         global $wpdb;
         $wpdb->delete($wpdb->prefix . 'lisun_messages', ['session_id' => $sid], ['%s']);
         $wpdb->delete($wpdb->prefix . 'lisun_corrections', ['session_id' => $sid], ['%s']);
+        $wpdb->delete($wpdb->prefix . 'lisun_pi_checks', ['session_id' => $sid], ['%s']);
         $wpdb->delete($wpdb->prefix . 'lisun_profiles', ['session_id' => $sid], ['%s']);
         $wpdb->delete($wpdb->prefix . 'lisun_sessions', ['id' => $sid], ['%s']);
 

@@ -144,7 +144,7 @@ class LISUN_Online_Chat_After_Sale {
         unset($profile['piData']);
         $state = self::get_state($sid);
         $verified = $state !== null && !empty($state['verified']);
-        if ($verified) $history = self::history_for_order($history, $state['pi_number']);
+        if ($verified) $history = self::history_for_order($history, $state);
 
         $pi = self::extract_pi($query, !$verified);
         if ($pi !== '' && (!$verified || strcasecmp($state['pi_number'], $pi) !== 0)) {
@@ -172,12 +172,15 @@ class LISUN_Online_Chat_After_Sale {
             $profile['piData'] = $state;
             // A replacement PI starts a new order — never let the planner/engine
             // see symptoms or advice from the previous order.
-            $history = self::history_for_order($history, $state['pi_number']);
+            $history = self::history_for_order($history, $state);
 
-            // The pre-chat form often already describes the problem. In that
-            // case use it straight away (planner → confirm / answer) instead of
-            // asking "What's going on with it?" again. Ask only when blank.
-            $form = self::form_problem_text($profile);
+            // The pre-chat form often already describes the problem. Use it only
+            // for the INITIAL verification. On a replacement PI the form message
+            // belongs to the old order: use only the text of this message (after
+            // the new PI number) or ask for a fresh description.
+            $form = $verified
+                ? self::description_from_pi_message($query, $pi)
+                : self::form_problem_text($profile);
             if ($form !== '') {
                 $followup = self::start_from_form_text($sid, $state, $profile, $history, $form);
                 if ($followup !== null) return self::merge_verified_followup($state, $followup);
@@ -281,6 +284,14 @@ class LISUN_Online_Chat_After_Sale {
         return $form;
     }
 
+    /** Text of a PI-switch message with the PI number removed ('' if no real description). */
+    private static function description_from_pi_message($query, $pi) {
+        $q = preg_replace('/' . preg_quote((string) $pi, '/') . '/i', ' ', (string) $query);
+        $q = preg_replace('/\b(?:P\.?\s*I\.?)(?:\s*(?:NO\.?|NUMBER|#))?\s*[:#-]?\s*/i', ' ', $q);
+        $q = trim(preg_replace('/\s+/u', ' ', $q));
+        return self::form_problem_text(['application' => $q]);
+    }
+
     /** Feed the form message into the normal planner path straight after PI verification. */
     private static function start_from_form_text($sid, array $state, &$profile, $history, $form) {
         $items = $state['order']['items'] ?? [];
@@ -338,15 +349,36 @@ class LISUN_Online_Chat_After_Sale {
         return $state;
     }
 
-    /** Drop history from a previous order: start at this PI's verification marker. */
-    private static function history_for_order(array $history, $pi_number) {
-        $marker = self::verification_marker($pi_number);
+    /**
+     * Keep only the current order's history. Prefer the stored verification
+     * boundary message id (works after the marker leaves the 20-message window);
+     * legacy sessions without it fall back to marker search.
+     */
+    private static function history_for_order(array $history, array $state) {
+        $boundary = (int) ($state['flow']['verify_msg_id'] ?? 0);
+        if ($boundary > 0) {
+            $out = [];
+            foreach ($history as $turn) {
+                if (isset($turn['id']) && (int) $turn['id'] >= $boundary) $out[] = $turn;
+            }
+            return $out;
+        }
+        $marker = self::verification_marker($state['pi_number'] ?? '');
         foreach (array_reverse($history, true) as $index => $turn) {
             if (($turn['role'] ?? '') === 'assistant' && strpos((string) ($turn['content'] ?? ''), $marker) === 0) {
                 return array_slice($history, $index);
             }
         }
         return [];
+    }
+
+    /** Record the assistant message id that starts this verified order's segment. */
+    public static function note_verification_boundary($sid, $message_id) {
+        $state = self::get_state($sid);
+        if (!$state || empty($state['verified']) || (int) $message_id <= 0) return;
+        if (!empty($state['flow']['verify_msg_id'])) return;
+        $state['flow']['verify_msg_id'] = (int) $message_id;
+        self::persist_state($sid, $state);
     }
 
     private static function selected_device(array $state) {
@@ -610,6 +642,10 @@ class LISUN_Online_Chat_After_Sale {
             $state['flow']['stage'] = 'guide';
             self::persist_state($sid, $state);
             $q = self::summary_query($state['flow']['summary'] ?? []);
+            // Keep the customer's actual new details (error code, reading, what
+            // happened next): generate_response() replaces the last user message
+            // with this synthetic query, so it must be included here.
+            $q .= "\nCustomer's latest reply: " . $query;
             $q .= "\n(The customer tried your previous suggestion and it did not work. Give the next step from the manual excerpts only. "
                 . "Do not repeat what they already tried. If the manual has no further step, reply exactly [[HANDOFF]] and nothing else.)";
             return self::engine_answer($sid, $state, $profile, $q, $history);
@@ -1157,15 +1193,31 @@ class LISUN_Online_Chat_After_Sale {
                 $chunks = self::search_manual_chunks($prev . ' ' . $query, $search_codes, $items);
             }
         }
+        // Software links come from the manual's own software meta (shown on the
+        // manual page) — they belong to the manual and must be given verbatim.
+        $links = method_exists('LISUN_Online_Chat_Manual_Index', 'software_links')
+            ? LISUN_Online_Chat_Manual_Index::software_links($search_codes) : [];
+
         if (!$chunks) {
             // No keyword hit: give the model the manual's outline so it can ask
             // a targeted question instead of guessing.
             $outline = LISUN_Online_Chat_Manual_Index::outline($search_codes, 30);
-            if ($outline) {
-                $ctx = "<manual_outline>\n" . implode("\n", $outline) . "\n</manual_outline>\n\n";
-                return ['context' => $ctx, 'sources' => []];
+            $ctx = $outline ? "<manual_outline>\n" . implode("\n", $outline) . "\n</manual_outline>\n\n" : '';
+            if ($links) {
+                // A manual software link is authoritative manual content even
+                // when no chunk matched. Let it through the answer gate.
+                $ctx .= "<manual_software_links>\n" . implode("\n", $links) . "\n</manual_software_links>\n";
+                $link_url = '';
+                if (preg_match('#https?://[^\s)]+#', implode(' ', $links), $lm)) $link_url = $lm[0];
+                return ['context' => $ctx, 'sources' => [[
+                    'nameEn'       => 'Manual: ' . ($search_codes[0] ?? '') . ' — Software download link',
+                    'code'         => $search_codes[0] ?? '',
+                    'categoryName' => 'Manual',
+                    'score'        => 1.0,
+                    'url'          => $link_url,
+                ]]];
             }
-            return ['context' => '', 'sources' => []];
+            return ['context' => $ctx, 'sources' => []];
         }
 
         $ctx = "<context type=\"after_sales_manual\">\n";
@@ -1182,10 +1234,6 @@ class LISUN_Online_Chat_After_Sale {
             ];
         }
         $ctx .= "</context>\n";
-        // Software links come from the manual's own software meta (shown on the
-        // manual page) — they belong to the manual and must be given verbatim.
-        $links = method_exists('LISUN_Online_Chat_Manual_Index', 'software_links')
-            ? LISUN_Online_Chat_Manual_Index::software_links($search_codes) : [];
         if ($links) {
             $ctx .= "\n<manual_software_links>\n" . implode("\n", $links) . "\n</manual_software_links>\n";
         }

@@ -49,6 +49,16 @@ function lisun_online_chat_cleanup() {
         $cutoff
     ));
 
+    // PI verification state (PI, products, problem summary, guidance) is
+    // session-scoped too — remove leftovers whose session no longer exists
+    // (also cleans up records orphaned by manual lead deletion).
+    $pc_table = $wpdb->prefix . 'lisun_pi_checks';
+    if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $pc_table)) === $pc_table) {
+        $wpdb->query("DELETE pc FROM {$pc_table} pc
+                      LEFT JOIN {$wpdb->prefix}lisun_sessions s ON s.id = pc.session_id
+                      WHERE s.id IS NULL");
+    }
+
     // Keep converted leads but anonymize personal data
     $wpdb->update(
         "{$wpdb->prefix}lisun_profiles",

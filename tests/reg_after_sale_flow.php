@@ -26,9 +26,10 @@ $wpdb = new class {
     }
 };
 class LISUN_Online_Chat_Manual_Index {
-    public static $hits = [];
+    public static $hits = [], $software = [];
     static function search($q, $codes, $limit) { return self::$hits; }
     static function outline($codes, $limit) { return []; }
+    static function software_links($codes) { return self::$software; }
 }
 class LISUN_Online_Chat_LLM_Failover {
     public static $lastImages = [], $lastUser = '';
@@ -248,3 +249,40 @@ turn('PILS111111'); turn('2'); turn('It does not start'); turn('yes');   // guid
 $r = turn("It won't work.");
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide' && (int) $as::get_state('test')['flow']['attempts'] === 2, 'fallback "won\'t work" → still, next manual step (not solved)');
 verify_step(stripos($r['response'], 'glad that sorted') === false, 'ambiguous negative is not answered with solved text');
+
+// Review: software links are usable even when no manual chunk matched.
+$wpdb->row = null; $profile = ['application' => 'CLEAR CASE: where is the software download link'];
+$lookup = $one;
+LISUN_Online_Chat_Manual_Index::$hits = [];
+LISUN_Online_Chat_Manual_Index::$software = ['- LMS-6000: https://example.test/lms-software'];
+$r = $as::handle('test', 'PILS333333', $profile, 'after_sale');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide', 'no chunks but manual software link → answer allowed (guide)');
+verify_step(strpos($r['response'], 'Step') !== false, 'link-backed manual request reaches engine answer');
+$ctx = $as::manual_context($profile, 'where is the software download link');
+verify_step(strpos($ctx['context'] ?? '', 'manual_software_links') !== false && !empty($ctx['sources']), 'manual_context returns software link + source without chunks');
+LISUN_Online_Chat_Manual_Index::$software = [];
+
+// Review: stored verification boundary keeps current-order history after marker leaves the window.
+$wpdb->row = null; $profile = []; $lookup = $one;
+turn('PILS333333');                                   // verified, no form text → flow describe
+$as::note_verification_boundary('test', 500);
+verify_step((int) ($as::get_state('test')['flow']['verify_msg_id'] ?? 0) === 500, 'verification boundary message id stored');
+$hist = [
+    ['id' => 505, 'role' => 'assistant', 'content' => 'Previous assistant context about the current order'],
+    ['id' => 506, 'role' => 'user', 'content' => 'Earlier detail should stay in context'],
+    ['id' => 507, 'role' => 'user', 'content' => 'It does not start'],
+];
+$r = $as::handle('test', 'It does not start', $profile, 'after_sale', $hist);
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'Earlier detail should stay in context') !== false, 'history with id >= boundary is kept when no marker is in the window');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'boundary-filtered history → planner confirmation');
+
+// Review: replacement PI must not replay the old form application — use the new message description.
+$wpdb->row = null; $profile = ['application' => 'THE OLD FORM PROBLEM display is black']; $lookup = $one;
+turn('PILS333333');                                   // initial verification uses form application
+$lookup = ['ok' => true, 'found' => true, 'order' => ['code' => 'PILS444444', 'id' => '4', 'shipped' => true,
+    'contract_date' => '2020-01-01', 'items' => [['code' => 'AA-12', 'name' => 'Second', 'quantity' => 1]]]];
+$r = turn('PILS444444 has a broken fan');
+verify_step((string) ($as::get_state('test')['pi_number'] ?? '') === 'PILS444444', 'replacement PI verified');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'has a broken fan') !== false, 'replacement PI uses the new message description');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'THE OLD FORM PROBLEM') === false, 'replacement PI does not replay the old form application');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'replacement description reaches planner confirmation');

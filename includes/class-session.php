@@ -457,6 +457,7 @@ class LISUN_Online_Chat_Session {
             ],
             ['%s', '%s', '%s', '%s', '%s', '%s', '%d']
         );
+        $inserted_id = (int) $wpdb->insert_id;
 
         // Prune: keep only last 200 messages per session
         $wpdb->query($wpdb->prepare(
@@ -468,6 +469,7 @@ class LISUN_Online_Chat_Session {
             $session_id,
             $session_id
         ));
+        return $inserted_id;
     }
 
     /**
@@ -484,7 +486,7 @@ class LISUN_Online_Chat_Session {
         // 之前是 ORDER BY id ASC LIMIT 20：会话超过 20 条以后，拿到的永远是
         // 开头那 20 条，最新几轮反而看不到，上下文和追问判定都会失效。
         $rows = $wpdb->get_results($wpdb->prepare(
-            "SELECT role, content, created_at FROM {$wpdb->prefix}lisun_messages
+            "SELECT id, role, content, created_at FROM {$wpdb->prefix}lisun_messages
              WHERE session_id = %s ORDER BY id DESC LIMIT %d",
             $session_id,
             $count

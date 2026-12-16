@@ -422,7 +422,10 @@ class LISUN_Online_Chat_API {
                 $reply_messages = $as_reply['messages'] ?? LISUN_Online_Chat_After_Sale::text_to_messages($as_reply['response']);
                 // Persist the bubbles too, so the emails show the same separated
                 // bubbles (incl. the 'One moment — let me pull up your order.' one).
-                LISUN_Online_Chat_Session::add_message($sid, 'assistant', $as_reply['response'], $as_reply['sources'] ?? [], $reply_messages);
+                $new_msg_id = LISUN_Online_Chat_Session::add_message($sid, 'assistant', $as_reply['response'], $as_reply['sources'] ?? [], $reply_messages);
+                // Store the message id that starts this order's verified segment,
+                // so history stays intact after its marker leaves the 20-msg window.
+                LISUN_Online_Chat_After_Sale::note_verification_boundary($sid, $new_msg_id);
                 LISUN_Online_Chat_Session::touch_session($sid);
                 return new WP_REST_Response([
                     'response' => $as_reply['response'],
@@ -974,6 +977,12 @@ class LISUN_Online_Chat_API {
                 ? ($last_user_id <= $processed_last_user)
                 : ($msg_count <= ($profile['emailMsgCount'] ?? 0));
             if ($dup) {
+                // The internal notification is already handled, but a handoff
+                // leaves the customer recap unsent (it only sends the internal
+                // mail). Don't skip the recap just because dedupe matched.
+                if (!empty($profile['email']) && empty($profile['customerEmailSent'])) {
+                    self::defer_customer_recap($sid, $profile, $messages);
+                }
                 return new WP_REST_Response([
                     'ok'       => true,
                     'response' => 'Your inquiry has already been submitted. Our sales team will contact you soon!',
@@ -1046,6 +1055,30 @@ class LISUN_Online_Chat_API {
             'ok'       => true,
             'response' => $close_msg,
         ], 200);
+    }
+
+    /** After a deduped close: still deliver an unsent customer recap (shutdown, after response flush). */
+    private static function defer_customer_recap($sid, $profile, $messages) {
+        add_action('shutdown', function() use ($sid, $profile, $messages) {
+            if (function_exists('fastcgi_finish_request')) {
+                fastcgi_finish_request();
+            }
+            while (ob_get_level() > 0) {
+                ob_end_flush();
+            }
+            if (!function_exists('fastcgi_finish_request') && function_exists('flush')) {
+                flush();
+            }
+            $cust_sent = LISUN_Online_Chat_Email::send_customer_recap($sid, $profile, $messages);
+            if ($cust_sent) {
+                $profile['customerEmailSent']   = true;
+                $profile['customerEmailSentAt'] = round(microtime(true) * 1000);
+            } else {
+                $profile['customerEmailSent']  = false;
+                $profile['customerEmailError'] = 'SMTP send failed';
+            }
+            LISUN_Online_Chat_Session::save_profile($sid, $profile);
+        });
     }
 
     /* ── GET /health ── */

@@ -31,6 +31,11 @@ try {
     $data = $res->get_data();
     echo '  response: ' . substr($data['response'] ?? '', 0, 80) . "\n";
     check('close dedupes on last-customer-id even though msg_count is larger', strpos($data['response'] ?? '', 'already been submitted') !== false);
+    $p_before = LISUN_Online_Chat_Session::get_profile($sid);
+    check('recap not sent yet before shutdown', empty($p_before['customerEmailSent']));
+    do_action('shutdown');
+    $p_after = LISUN_Online_Chat_Session::get_profile($sid);
+    check('deduped close still delivers the customer recap', !empty($p_after['customerEmailSent']));
 } finally {
     foreach (['lisun_messages'=>'session_id','lisun_profiles'=>'session_id','lisun_sessions'=>'id'] as $t=>$c) $wpdb->delete($wpdb->prefix.$t, [$c=>$sid]);
     echo "cleaned {$sid}\n";

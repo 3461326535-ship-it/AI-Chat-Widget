@@ -187,6 +187,27 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
 - 新增测试断言（reg_after_sale_flow，共 14 条）；线上探针：`probe-review2.php`、
   `probe-embed-change.php`、`probe-close-dedupe.php`；`tests/run.php` 28/28。
 
+## 2026-12-16 早（review 第三轮 7 条）
+
+- **换 PI 不重放旧表单问题**：初次验证用 `form_problem_text($profile)`；若是 replacement PI
+  （`$verified` 之前 true）用 `description_from_pi_message($query, $pi)`（去掉 PI 后的本条内容），
+  没内容就当空白 → 问 “What's going on with it?”。
+- **handoff 成功后的 close 仍补客户 recap**：dedupe 分支若 `customerEmailSent` 为空且 email 有值 →
+  `defer_customer_recap()` 在 shutdown 里只发客户 recap（不再只是 return）。
+- **删除会话清 `lisun_pi_checks`**：单删 / 批量删都加 delete；每日 retention cleanup 另外
+  `DELETE pc FROM lisun_pi_checks pc LEFT JOIN lisun_sessions s ... WHERE s.id IS NULL` 清 orphan。
+- **software links 不受 chunk 命中限制**：`manual_context()` 先算 `$links` 再判 `!$chunks`。
+  no-chunk 但 links 有 → context 附 `<manual_software_links>` 并返回 synthetic source（score 1）
+  让 answer gate 放行；engine prompt 的 prompt_block 已允许用链接。
+- **verify 边界存入 state**：`flow.verify_msg_id` = 验证那条 assistant message 的 id。
+  `Session::add_message()` 现在 return insert id（捕获于 prune 前）；handle_chat 调
+  `After_Sale::note_verification_boundary($sid, $new_msg_id)`。`get_recent_history` SELECT 加 `id`；
+  `history_for_order($history, $state)` 优先按 `id >= verify_msg_id` 过滤（窗口超出也不丢），
+  只有 legacy 没有 boundary 才 fallback marker。
+- **still 下一步带最新细节**：`$q = summary … + "\nCustomer's latest reply: " . $query` 再附
+  next-step 指令 → manual 检索和 answer engine 都能看到新报错（如 E42）。
+- 「embedding 丢失」上轮 `b8abb7a` 已修（hash 复用 + cron 补向量），本轮回复说明。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。
