@@ -388,6 +388,16 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
   `软件打不开`（前一轮刚给过下载链接）→ troubleshoot，仅链接 → handoff 且 Engine 未调用。
 - 新 options 已 seed；probe-review19 验证旧 keyword helper 不存在。
 
+## 2026-12-16 晚（引擎复用 gate 已校验的手册 context）
+
+- 入口 `engine_answer()` 校验通过的 `$ctx`（context + sources）现作为可选第 9 个参数
+  传给 `Engine::generate_response(..., $manual_context_override)`；Engine 的 after_sale 分支
+  若收到 array 就直接用，不再调 `After_Sale::manual_context()` 二次查询。其它调用方传 null →
+  保持旧行为（自动查）。
+- 这样索引在两次查询间重建导致第二次查空时，模型仍拿到已通过 gate 的同一份正文和来源。
+- 回归：mock `Manual_Index::search` 第一次有 hits、第二次返回 []；断言 Engine 收到带
+  `<manual_excerpt>` + sources 的 manual context、`manualRequery===0`、`searchCount===1`。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。

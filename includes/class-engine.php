@@ -341,7 +341,7 @@ class LISUN_Online_Chat_Engine {
         return false;
     }
 
-    public static function generate_response($query, $history, $profile_context, $consult_type = '', $images = [], $documents = [], $profile = [], $stage_result = null) {
+    public static function generate_response($query, $history, $profile_context, $consult_type = '', $images = [], $documents = [], $profile = [], $stage_result = null, $manual_context_override = null) {
         // Store for use by build_system_prompt() → stage analyzer
         self::$current_history = $history;
         self::$current_profile = $profile;
@@ -402,7 +402,12 @@ class LISUN_Online_Chat_Engine {
         // After-sales manual excerpts — only from manuals of products on the
         // verified order (see LISUN_Online_Chat_After_Sale::manual_context).
         if ($as_verified) {
-            $as_manual = LISUN_Online_Chat_After_Sale::manual_context($profile, $query, $history);
+            // The after-sales entry gate already fetched/checked this manual
+            // context. Reuse that exact result instead of querying the index a
+            // second time (it could be rebuilding and return nothing now).
+            $as_manual = is_array($manual_context_override)
+                ? $manual_context_override
+                : LISUN_Online_Chat_After_Sale::manual_context($profile, $query, $history);
             if (!empty($as_manual['context'])) {
                 $context = $as_manual['context'] . $context;
             }

@@ -33,8 +33,12 @@ $wpdb = new class {
     }
 };
 class LISUN_Online_Chat_Manual_Index {
-    public static $hits = [], $software = [];
-    static function search($q, $codes, $limit) { return self::$hits; }
+    public static $hits = [], $software = [], $searchCount = 0, $hitsOnce = false;
+    static function search($q, $codes, $limit) {
+        self::$searchCount++;
+        if (self::$hitsOnce && self::$searchCount > 1) return [];
+        return self::$hits;
+    }
     static function outline($codes, $limit) { return []; }
     static function software_links($codes) { return self::$software; }
 }
@@ -86,11 +90,17 @@ class LISUN_Online_Chat_LLM_Failover {
     }
 }
 class LISUN_Online_Chat_Engine {
-    public static $n = 0, $lastImages = [], $lastDocs = [];
-    public static function generate_response($q, $h, $ctx, $type = '', $images = [], $docs = [], $profile = [], $stage = null) {
+    public static $n = 0, $lastImages = [], $lastDocs = [], $lastManual = null, $manualRequery = 0;
+    public static function generate_response($q, $h, $ctx, $type = '', $images = [], $docs = [], $profile = [], $stage = null, $manual = null) {
         self::$n++;
         self::$lastImages = $images;
         self::$lastDocs = $docs;
+        // Simulate the old engines' second lookup when no pre-checked manual is supplied.
+        if ($manual === null && $type === 'after_sale') {
+            self::$manualRequery++;
+            $manual = LISUN_Online_Chat_After_Sale::manual_context($profile, $q, $h);
+        }
+        self::$lastManual = $manual;
         return ['response' => 'Step ' . self::$n . ': check the power switch.', 'sources' => [['nameEn' => 'Manual: test', 'categoryName' => 'Manual']]];
     }
 }
@@ -135,9 +145,17 @@ verify_step(strpos($r['response'], 'screen stays black') !== false, 'correction 
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'still confirming after correction');
 verify_step(LISUN_Online_Chat_Engine::$n === 0, 'still no answer');
 
+LISUN_Online_Chat_Manual_Index::$searchCount = 0;
+LISUN_Online_Chat_Manual_Index::$hitsOnce = true;
+LISUN_Online_Chat_Engine::$manualRequery = 0;
 $r = turn('Yes');
 verify_step(LISUN_Online_Chat_Engine::$n === 1 && strpos($r['response'], 'Step 1') !== false, 'confirmed → manual answer');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide' && (int) $as::get_state('test')['flow']['attempts'] === 1, 'stage=guide attempts=1');
+verify_step(is_array(LISUN_Online_Chat_Engine::$lastManual) && strpos((string) (LISUN_Online_Chat_Engine::$lastManual['context'] ?? ''), '<manual_excerpt') !== false && !empty(LISUN_Online_Chat_Engine::$lastManual['sources']), 'checked manual context + sources are passed to the engine');
+verify_step(LISUN_Online_Chat_Engine::$manualRequery === 0, 'engine does not re-query the manual index');
+verify_step(LISUN_Online_Chat_Manual_Index::$searchCount === 1, 'manual index is looked up only once for the answer');
+LISUN_Online_Chat_Manual_Index::$hitsOnce = false;
+LISUN_Online_Chat_Manual_Index::$searchCount = 0;
 
 turn('still not working');
 verify_step((int) $as::get_state('test')['flow']['attempts'] === 2, 'still → next manual step (attempts=2)');

@@ -856,7 +856,8 @@ class LISUN_Online_Chat_After_Sale {
         $res = LISUN_Online_Chat_Engine::generate_response(
             $query, $history,
             LISUN_Online_Chat_Session::build_profile_context($profile),
-            'after_sale', self::$attachments['images'], self::$attachments['documents'], $profile
+            'after_sale', self::$attachments['images'], self::$attachments['documents'], $profile,
+            null, $ctx
         );
         $text = (string) ($res['response'] ?? '');
         if ($text === '' || strpos($text, '[[HANDOFF]]') !== false) {
