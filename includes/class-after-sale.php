@@ -256,8 +256,14 @@ class LISUN_Online_Chat_After_Sale {
                 $keep_text = $pending_text !== '' && ($has_att
                     || (!in_array(mb_strtolower(trim($pending_text)), $generic, true)
                         && (count(preg_split('/\s+/u', trim($pending_text))) >= 2 || mb_strlen(trim($pending_text)) >= 5)));
-                if ($keep_text) $state['flow']['form_pending'] = $pending_text;
-                if ($has_att) $state['flow']['pending_attachments'] = self::$attachments;
+                if ($keep_text) {
+                    $prev = trim((string) ($state['flow']['form_pending'] ?? ''));
+                    $state['flow']['form_pending'] = $prev !== '' ? trim($prev . "\n" . $pending_text) : $pending_text;
+                }
+                if ($has_att) {
+                    self::restore_pending_attachments($state);
+                    $state['flow']['pending_attachments'] = self::$attachments;
+                }
                 if (!empty($state['flow']['form_pending']) || !empty($state['flow']['pending_attachments'])) {
                     self::persist_state($sid, $state);
                 }
@@ -271,7 +277,9 @@ class LISUN_Online_Chat_After_Sale {
         // also adds new symptom details — combine them instead of dropping the
         // earlier description.
         $pending = trim((string) ($state['flow']['form_pending'] ?? ''));
-        $selection_only = self::is_device_selection_only($query, $items, [$state['selected_product_code']], $numeric_ok);
+        // Only an actual device match in this message may take the selection-ack path;
+        // a plain "yes" answering a diagnostic question must reach the planner.
+        $selection_only = !empty($focus) && self::is_device_selection_only($query, $items, [$state['selected_product_code']], $numeric_ok);
         if ($stage === 'describe' && $pending !== '') {
             $sel = self::selected_device($state);
             $desc = $selection_only ? $pending : trim($pending . "\n" . $query);

@@ -310,6 +310,13 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
   `planner_documents_text()` 并传 `self::$attachments['images']` → 客户纠正 summary 时
   带截图/文档也能被确认 planner 读到（之前只有 flow_describe 有）。
 
+## 2026-12-16（review 第十六轮 2 条）
+
+- **预选设备阶段 intake 累积**：同一阶段再来症状时 form_pending 追加不覆盖（`\n` 连接）；
+  附件走 `restore_pending_attachments()` 合并去重后回写 pending_attachments。
+- **yes/no 澄清回复回 planner**：`$selection_only = !empty($focus) && is_device_selection_only(...)`；
+  消息没有实际设备匹配时，不会走 “Got it — … What's it doing?” 的确认 ack，而进 `flow_describe()`。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。

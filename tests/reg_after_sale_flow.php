@@ -433,3 +433,31 @@ verify_step(LISUN_Online_Chat_LLM_Failover::$lastImages === [$img6], 'planner ge
 verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'display is black') !== false, 'planner gets awaiting-selection symptom after device choice');
 $r = turn('yes');
 verify_step(LISUN_Online_Chat_Engine::$lastImages === [$img6] && LISUN_Online_Chat_Engine::$lastDocs === [$doc6], 'engine gets awaiting-selection evidence after device choice');
+
+// Review: plain yes/no clarification replies must go back to the description planner.
+$wpdb->row = null; $profile = []; $lookup = $one;
+$r = turn('PILS333333');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'describe', 'yes clarification setup: describe');
+$r = turn('vague noise');
+verify_step(strpos($r['response'], 'What exactly is happening?') !== false, 'yes clarification setup: planner asks yes/no');
+$r = turn('yes');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, "Customer's latest message: yes") !== false, 'yes clarification reply reaches the description planner');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'yes clarification reply continues describe flow');
+verify_step(strpos($r['response'], "What's it doing?") === false, 'yes reply is not treated as device-selection ack');
+
+// Review: intake details accumulate while awaiting device selection.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+$img7a = 'https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_evidence7a.png';
+$img7b = 'https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_evidence7b.png';
+$doc7a = ['filename' => 'diag7a.txt', 'mime' => 'text/plain', 'text' => 'ERROR 7A first intake'];
+$doc7b = ['filename' => 'diag7b.txt', 'mime' => 'text/plain', 'text' => 'ERROR 7B second intake'];
+$r = $as::handle('test', 'PILS111111 the display is black', $profile, 'after_sale', [], [$img7a], [$doc7a]);
+verify_step((($as::get_state('test')['flow']['pending_attachments']['images'] ?? []) === [$img7a]), 'intake setup: first image stored');
+$r = $as::handle('test', 'Only during startup', $profile, 'after_sale', [], [$img7b], [$doc7b]);
+$pend7 = (string) ($as::get_state('test')['flow']['form_pending'] ?? '');
+verify_step(strpos($pend7, 'the display is black') !== false && strpos($pend7, 'Only during startup') !== false, 'intake descriptions accumulate while awaiting device selection');
+verify_step((($as::get_state('test')['flow']['pending_attachments']['images'] ?? []) === [$img7a, $img7b]), 'intake images merge across awaiting-selection turns');
+verify_step(count($as::get_state('test')['flow']['pending_attachments']['documents'] ?? []) === 2, 'intake documents merge across awaiting-selection turns');
+$r = turn('2');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'the display is black') !== false && strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'Only during startup') !== false, 'planner sees both accumulated intake descriptions after device choice');
+verify_step(LISUN_Online_Chat_LLM_Failover::$lastImages === [$img7a, $img7b], 'planner sees merged intake images after device choice');
