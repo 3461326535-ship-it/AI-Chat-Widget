@@ -370,3 +370,31 @@ verify_step(LISUN_Online_Chat_LLM_Failover::$lastImages === $imgs4, 'planner rec
 $r = turn('yes');
 verify_step(LISUN_Online_Chat_Engine::$lastImages === $imgs4 && LISUN_Online_Chat_Engine::$lastDocs === $docs4, 'engine receives evidence after device selection + confirmation');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide', 'device selection → confirmation → guide');
+
+// Review: a mixed device-selection reply must consume the pending description too.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+$r = turn('PILS111111 the display is black');
+verify_step(strpos((string) ($as::get_state('test')['flow']['form_pending'] ?? ''), 'display is black') !== false, 'mixed setup: pending description stored');
+$r = turn('AA-12, only during startup');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'the display is black') !== false, 'mixed device-selection reply consumes pending description');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'only during startup') !== false, 'mixed reply new symptom details also reach planner');
+verify_step(empty($as::get_state('test')['flow']['form_pending']), 'pending description cleared after mixed selection');
+
+// Review: new evidence uploaded during clarification merges with pending evidence.
+$wpdb->row = null; $profile = []; $lookup = $one;
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+$imgA = 'https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_evidence5a.png';
+$imgB = 'https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_evidence5b.png';
+$docA = ['filename' => 'diag5a.txt', 'mime' => 'text/plain', 'text' => 'ERROR A first report'];
+$docB = ['filename' => 'diag5b.txt', 'mime' => 'text/plain', 'text' => 'ERROR B clarification'];
+$r = $as::handle('test', 'PILS333333 vague noise', $profile, 'after_sale', [], [$imgA], [$docA]);
+verify_step((($as::get_state('test')['flow']['pending_attachments']['images'] ?? []) === [$imgA]), 'merge setup: pending image A stored');
+$r = $as::handle('test', 'It does not start', $profile, 'after_sale', [], [$imgB], [$docB]);
+verify_step((($as::get_state('test')['flow']['pending_attachments']['images'] ?? []) === [$imgA, $imgB]), 'pending attachments merge images across clarification');
+verify_step(count($as::get_state('test')['flow']['pending_attachments']['documents'] ?? []) === 2, 'pending attachments merge documents across clarification');
+$r = turn('yes');
+verify_step(LISUN_Online_Chat_Engine::$lastImages === [$imgA, $imgB], 'engine receives both images after clarification merge');
+verify_step(count(LISUN_Online_Chat_Engine::$lastDocs ?? []) === 2, 'engine receives both documents after clarification merge');

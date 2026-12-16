@@ -253,21 +253,31 @@ class LISUN_Online_Chat_After_Sale {
             }
         }
 
-        // A message that only names the device → acknowledge and ask what's wrong.
-        if ($stage === 'describe' && self::is_device_selection_only($query, $items, [$state['selected_product_code']])) {
+        // Once a device is selected, consume any description saved while waiting
+        // for the device choice. A mixed reply ("AA-12, only during startup")
+        // also adds new symptom details — combine them instead of dropping the
+        // earlier description.
+        $pending = trim((string) ($state['flow']['form_pending'] ?? ''));
+        $selection_only = self::is_device_selection_only($query, $items, [$state['selected_product_code']]);
+        if ($stage === 'describe' && $pending !== '') {
             $sel = self::selected_device($state);
-            $pending = trim((string) ($state['flow']['form_pending'] ?? ''));
-            if ($pending !== '') {
-                // They picked the device; the problem was already written in the form.
-                unset($state['flow']['form_pending']);
-                self::persist_state($sid, $state);
-                $profile['piData'] = $state;
-                $followup = self::flow_describe($sid, $pending, $state, $profile, $history);
+            $desc = $selection_only ? $pending : trim($pending . "\n" . $query);
+            unset($state['flow']['form_pending']);
+            self::persist_state($sid, $state);
+            $profile['piData'] = $state;
+            $followup = self::flow_describe($sid, $desc, $state, $profile, $history);
+            if ($selection_only) {
                 $ack = 'Got it — the ' . ($sel['name'] ?? $state['selected_product_code'])
                      . ' (' . $state['selected_product_code'] . ').';
                 $msgs = array_merge([['type' => 'text', 'content' => $ack]], $followup['messages'] ?? self::text_to_messages((string) $followup['response']));
                 return self::reply($ack . "\n\n" . $followup['response'], $followup['sources'] ?? [], $msgs);
             }
+            return $followup;
+        }
+
+        // A message that only names the device → acknowledge and ask what's wrong.
+        if ($stage === 'describe' && $selection_only) {
+            $sel = self::selected_device($state);
             $profile['piData'] = $state;
             return self::reply('Got it — the ' . ($sel['name'] ?? $state['selected_product_code'])
                 . ' (' . $state['selected_product_code'] . "). What's it doing?");
@@ -389,12 +399,24 @@ class LISUN_Online_Chat_After_Sale {
     private static function restore_pending_attachments(array $state) {
         if (empty($state['flow']['pending_attachments'])) return;
         $pa = $state['flow']['pending_attachments'];
-        if (empty(self::$attachments['images']) && !empty($pa['images'])) {
-            self::$attachments['images'] = array_values((array) $pa['images']);
+
+        // Merge earlier evidence with what was uploaded this turn — never discard
+        // one set just because the other is non-empty (images are capped at 3).
+        $pa_imgs = array_values(array_filter((array) ($pa['images'] ?? []), 'is_string'));
+        $cur_imgs = array_values(array_filter((array) (self::$attachments['images'] ?? []), 'is_string'));
+        self::$attachments['images'] = array_slice(array_values(array_unique(array_merge($pa_imgs, $cur_imgs))), 0, 3);
+
+        $pa_docs = is_array($pa['documents'] ?? null) ? $pa['documents'] : [];
+        $cur_docs = is_array(self::$attachments['documents'] ?? null) ? self::$attachments['documents'] : [];
+        $seen = [];
+        $docs = [];
+        foreach (array_merge($pa_docs, $cur_docs) as $doc) {
+            $key = is_scalar($doc) ? (string) $doc : md5((string) json_encode($doc));
+            if (isset($seen[$key])) continue;
+            $seen[$key] = true;
+            $docs[] = $doc;
         }
-        if (empty(self::$attachments['documents']) && !empty($pa['documents'])) {
-            self::$attachments['documents'] = array_values((array) $pa['documents']);
-        }
+        self::$attachments['documents'] = $docs;
     }
 
     /** Reset flow for a new stage while keeping this order's verification boundary. */
@@ -566,6 +588,11 @@ class LISUN_Online_Chat_After_Sale {
         // Bring back evidence uploaded while describing the problem: the
         // confirmation turn itself usually carries no new attachments.
         self::restore_pending_attachments($state);
+        if (!empty(self::$attachments['images']) || !empty(self::$attachments['documents'])) {
+            // Persist the merged set (pending + newly uploaded this turn).
+            $state['flow']['pending_attachments'] = self::$attachments;
+            self::persist_state($sid, $state);
+        }
         $sys = "You are the after-sales dialogue planner for LISUN.\n"
              . "The assistant sent this message asking the customer to confirm its understanding:\n<<<\n"
              . ($flow['confirmation'] ?? '') . "\n>>>\n"
