@@ -501,13 +501,15 @@ class LISUN_Online_Chat_API {
             error_log('[lisun online chat] Rapid message merged: ' . mb_substr($last_user_msg, 0, 40) . ' + ' . mb_substr($query, 0, 40));
         }
 
-        $effective_query = $merged_query !== '' ? $merged_query : $query;
+        $effective_query = $merged_query;
         $stage_result = null;
         if ($consult_type !== 'after_sale' && LISUN_Chat_Orchestrator::mode('pre_sale') !== 'legacy') {
             $context = LISUN_Chat_Context::turn($effective_query, $history, []);
             $context['request'] = mb_substr((string) ($profile['application'] ?? ''), 0, 1200);
             $context['has_attachment'] = !empty($documents) || !empty($images);
-            $plan = LISUN_Chat_Orchestrator::decide('pre_sale', $context);
+            $simple = !$context['has_attachment'] && LISUN_Online_Chat_Engine::is_trivial_query($effective_query, $history);
+            $plan = $simple && LISUN_Chat_Orchestrator::mode('pre_sale') === 'active'
+                ? ['action' => 'conversation'] : LISUN_Chat_Orchestrator::decide('pre_sale', $context);
             if ($plan) $stage_result = ['route' => $plan['action']];
         }
         if (!$stage_result) {

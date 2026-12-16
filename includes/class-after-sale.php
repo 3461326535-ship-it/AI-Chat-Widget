@@ -378,6 +378,7 @@ class LISUN_Online_Chat_After_Sale {
         // Re-check after the network round trip. A switch/expiry invalidates this plan.
         $current = self::get_state($sid);
         if (!$current || $current['pi_number'] !== $state['pi_number']
+            || ($current['checked_at'] ?? '') !== ($state['checked_at'] ?? '')
             || ($current['selected_product_code'] ?? '') !== $state['selected_product_code']
             || ($current['flow'] ?? []) !== ($state['flow'] ?? [])) {
             return self::reply(self::unavailable_text());
@@ -1009,7 +1010,7 @@ class LISUN_Online_Chat_After_Sale {
         return self::reply($msg);
     }
 
-    /** Configurable fixed after-sale copy (admin: 挂件内容 → 售后固定文案). */
+    /** Configurable copy under 客服管理 → 售后通知与备用文案. */
     private static function fixed_text($key, $default) {
         $v = get_option('lisun_online_aftersale_' . $key, null);
         return (is_string($v) && trim($v) !== '') ? $v : $default;
@@ -1029,7 +1030,7 @@ class LISUN_Online_Chat_After_Sale {
         $state['flow']['handoff_reason'] = $reason;
         $state['flow']['handoff_at'] = current_time('mysql');
         $state['flow']['handoff_at_ms'] = round(microtime(true) * 1000);
-        self::persist_state($sid, $state);
+        if (!self::persist_state($sid, $state)) return self::reply(LISUN_Chat_Reply::fallback());
         $profile['piData'] = $state;
 
         return self::attempt_handoff_delivery($sid, $state, $profile);

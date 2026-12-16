@@ -17,6 +17,19 @@
 
 abstract class LISUN_Online_Chat_LLM_Provider {
 
+    private $deadline = null;
+
+    public function limit_planning_time($seconds) {
+        $this->deadline = microtime(true) + $seconds;
+    }
+
+    protected function request_timeout($normal) {
+        if ($this->deadline === null) return $normal;
+        $remaining = $this->deadline - microtime(true);
+        if ($remaining < 1) throw new RuntimeException('Planner deadline reached');
+        return min($normal, (int) $remaining);
+    }
+
     abstract public function get_id();
     abstract public function get_name();
     abstract public function get_option_prefix();
@@ -71,7 +84,7 @@ abstract class LISUN_Online_Chat_LLM_Provider {
                 error_log('[lisun online chat] fetch_images: local file not found at ' . $local_path . ' for URL ' . $url);
                 // Fallback: HTTP download
                 $resp = wp_remote_get($url, [
-                    'timeout'   => 20,
+                    'timeout'   => $this->request_timeout(20),
                     'sslverify' => false,
                     // limit_response_size 让 WP 在超过上限时截断，避免把大文件整个读进内存
                     'limit_response_size' => self::MAX_IMAGE_BYTES,
@@ -105,7 +118,8 @@ abstract class LISUN_Online_Chat_LLM_Provider {
     }
 
     public function get_max_tokens() {
-        return (int) get_option($this->get_option_prefix() . '_max_tokens', $this->get_default_max_tokens());
+        $max = (int) get_option($this->get_option_prefix() . '_max_tokens', $this->get_default_max_tokens());
+        return $this->deadline === null ? $max : min(320, $max);
     }
 
     /**
@@ -225,7 +239,7 @@ class LISUN_Online_Chat_DeepSeek_Provider extends LISUN_Online_Chat_LLM_Provider
         }
 
         $response = wp_remote_post($endpoint, [
-            'timeout' => $timeout_val,
+            'timeout' => $this->request_timeout($timeout_val),
             'headers' => [
                 'Content-Type'  => 'application/json',
                 'Authorization' => 'Bearer ' . $this->get_api_key(),
@@ -306,7 +320,7 @@ class LISUN_Online_Chat_Anthropic_Provider extends LISUN_Online_Chat_LLM_Provide
         ];
 
         $response = wp_remote_post('https://api.anthropic.com/v1/messages', [
-            'timeout' => 45,
+            'timeout' => $this->request_timeout(45),
             'headers' => [
                 'Content-Type'       => 'application/json',
                 'x-api-key'          => $this->get_api_key(),
@@ -376,7 +390,7 @@ class LISUN_Online_Chat_Gemini_Provider extends LISUN_Online_Chat_LLM_Provider {
         $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . urlencode($model) . ':generateContent?key=' . urlencode($this->get_api_key());
 
         $response = wp_remote_post($url, [
-            'timeout' => 45,
+            'timeout' => $this->request_timeout(45),
             'headers' => [
                 'Content-Type' => 'application/json',
             ],
@@ -500,6 +514,17 @@ class LISUN_Online_Chat_LLM_Failover {
         }
 
         error_log('[LISUN AI] Failover: total active providers=' . count($this->providers));
+    }
+
+    /** One short planning attempt. The answer path retains full failover. */
+    public function generate_plan($system, $messages, $images) {
+        foreach ($this->providers as $provider) {
+            if ($images && !$provider->supports_vision()) continue;
+            $planner = clone $provider;
+            $planner->limit_planning_time(9);
+            return ['response' => $planner->call_api($system, $messages, $images)];
+        }
+        return null;
     }
 
     /**

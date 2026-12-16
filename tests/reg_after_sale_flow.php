@@ -44,6 +44,12 @@ class LISUN_Online_Chat_Manual_Index {
 }
 class LISUN_Online_Chat_LLM_Failover {
     public static $lastImages = [], $lastUser = '';
+    public static $plan = [], $calls = 0;
+    public function generate_plan($system, $messages, $images) {
+        self::$calls++;
+        self::$lastUser = $messages[0]['content'];
+        return ['response' => json_encode(self::$plan)];
+    }
     public function has_providers() { return true; }
     public function generate($system, $messages, $images = []) {
         self::$lastImages = $images;
@@ -616,3 +622,39 @@ $GLOBALS['as_options']['lisun_online_aftersale_handoff_pending_text'] = 'Custom 
 verify_step($as::handoff_pending_text() === 'Custom pending copy.', 'handoff pending text config option is honored');
 unset($GLOBALS['as_options']['lisun_online_aftersale_handoff_pending_text']);
 verify_step(strpos($as::handoff_text(), 'specialist') === false && substr_count(trim($as::handoff_text()), '.') === 1, 'handoff text has no specialist/contact follow-up sentence');
+
+// Opt-in routing uses the same ERP, real flow persistence and email mocks.
+$planner = LISUN_Online_Chat_LLM_Failover::class;
+verify_step($planner::$calls === 0, 'legacy mode adds no planner calls');
+$wpdb->row = null; $profile = []; $lookup = $one;
+$as_options['lisun_online_routing_after_sale'] = 'active';
+$planner::$plan = ['action'=>'request_support'];
+$before = LISUN_Online_Chat_Email::$sent;
+turn('Help');
+verify_step($planner::$calls === 0 && $before === LISUN_Online_Chat_Email::$sent, 'unverified turn never plans or sends');
+turn('PILS333333');
+$as_options['lisun_online_routing_after_sale'] = 'shadow';
+turn('It does not start');
+verify_step($planner::$calls === 1 && $before === LISUN_Online_Chat_Email::$sent && $as::get_state('test')['flow']['stage'] === 'confirm', 'shadow proposal cannot transfer a case');
+$as_options['lisun_online_routing_after_sale'] = 'active';
+$planner::$plan = ['action'=>'warranty'];
+$r = turn('Is it still covered?');
+verify_step($r['response'] === $as::warranty_text($as::get_state('test')['warranty']), 'interrupt confirmation with verified warranty');
+$planner::$plan = ['action'=>'clarify','question'=>'What appears on the display?'];
+$r = turn('The display changed');
+verify_step($r['response'] === $planner::$plan['question'], 'one clarification without an extra answer call');
+$planner::$plan = ['action'=>'search_manual','continuation'=>true];
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title'=>'Test manual','section'=>'Display','content'=>'Inspect the power indicator.',
+    'codes'=>['AA-12'],'manual_url'=>'','score'=>0.9,
+]];
+$answers = LISUN_Online_Chat_Engine::$n;
+$r = turn('Black screen at startup');
+verify_step(LISUN_Online_Chat_Engine::$n === $answers + 1 && str_contains($planner::$lastUser, 'The display changed'), 'planner carries details and uses verified excerpts');
+LISUN_Online_Chat_Manual_Index::$hits = [];
+$answers = LISUN_Online_Chat_Engine::$n;
+LISUN_Online_Chat_Email::$ok = true;
+turn('It still fails');
+verify_step(LISUN_Online_Chat_Engine::$n === $answers && LISUN_Online_Chat_Email::$sent === $before + 1, 'no excerpt prevents unsupported guidance');
+turn('Hello?');
+verify_step(LISUN_Online_Chat_Email::$sent === $before + 1, 'handoff is not sent twice');
