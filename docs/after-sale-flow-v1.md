@@ -240,6 +240,12 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
   存为 `flow.pending_attachments`；`flow_confirm` 入口在当轮无附件时恢复 images/documents；
   `answer_confirmed_issue` 设 guide 时清掉 pending。→ yes-only 确认轮 engine 仍拿到原截图/文档。
 
+## 2026-12-16（review 第七轮 1 条）
+
+- `restore_pending_attachments($state)` 提取成 helper，**flow_describe 入口** / flow_confirm /
+  answer_confirmed_issue 都调用：附件在 describe 轮保存，ready=false 澄清（纯文本）之后直接
+  need_confirm=false 回答的路径（不走 flow_confirm）也能在 planner 和 engine 拿到原附件。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。
