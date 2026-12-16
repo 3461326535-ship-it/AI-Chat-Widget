@@ -60,6 +60,14 @@ class LISUN_Online_Chat_API {
             'permission_callback' => '__return_true',
         ]);
 
+        // POST /wp-json/lisun/v1/chat/transcript — record a client-rendered
+        // assistant text (nudge / close fallback / API-failure fallback).
+        register_rest_route('lisun/v1', '/chat/transcript', [
+            'methods'             => 'POST',
+            'callback'            => [__CLASS__, 'handle_transcript_note'],
+            'permission_callback' => '__return_true',
+        ]);
+
         // GET /wp-json/lisun/v1/health
         register_rest_route('lisun/v1', '/health', [
             'methods'             => 'GET',
@@ -217,7 +225,7 @@ class LISUN_Online_Chat_API {
     /**
      * 记住"这个会话上传过这张图"。
      *
-     * 存 transient 而不是数据库：上传清单只需要活一小时，过期自动清。
+     * 写 per-session option（保留 7 天，与上传附件保留期一致）+ 1 小时 transient 缓存。
      *
      * @param string $sid
      * @param string $url
@@ -226,13 +234,25 @@ class LISUN_Online_Chat_API {
     private static function remember_upload($sid, $url) {
         if ($sid === '' || $url === '') return;
         $key  = 'lisun_uploads_' . md5($sid);
-        $list = get_transient($key);
-        if (!is_array($list)) $list = [];
+        $list = self::load_upload_whitelist($key);
         $list[$url] = time();
+        // Keep ownership for the upload-retention period (files are cleaned at 7 days).
+        $cutoff = time() - 7 * DAY_IN_SECONDS;
+        foreach ($list as $u => $t) {
+            if ((int) $t < $cutoff) unset($list[$u]);
+        }
         if (count($list) > 20) {
             $list = array_slice($list, -20, null, true);
         }
+        // Persistent (DB option) for delayed email embedding/resends; transient is a cache.
+        update_option($key, $list, false);
         set_transient($key, $list, HOUR_IN_SECONDS);
+    }
+
+    private static function load_upload_whitelist($key) {
+        $list = get_transient($key);
+        if (!is_array($list) || !$list) $list = get_option($key, []);
+        return is_array($list) ? $list : [];
     }
 
     /**
@@ -244,8 +264,14 @@ class LISUN_Online_Chat_API {
      */
     private static function is_remembered_upload($sid, $url) {
         if ($sid === '' || $url === '') return false;
-        $list = get_transient('lisun_uploads_' . md5($sid));
-        return is_array($list) && isset($list[$url]);
+        $list = self::load_upload_whitelist('lisun_uploads_' . md5($sid));
+        $t = isset($list[$url]) ? (int) $list[$url] : 0;
+        return $t > 0 && $t >= time() - 7 * DAY_IN_SECONDS;
+    }
+
+    /** Public wrapper for the per-session upload whitelist (email inline validation). */
+    public static function is_session_upload($sid, $url) {
+        return self::is_remembered_upload($sid, $url);
     }
 
     /* ── POST /chat ── */
@@ -294,6 +320,24 @@ class LISUN_Online_Chat_API {
         }
 
         return $out;
+    }
+
+    /**
+     * The introduction greeting the widget shows client-side (same template the
+     * embed config passes to JS as presaleGreeting / aftersaleGreeting).
+     */
+    private static function intro_greeting_text($profile, $consult_type) {
+        if ($consult_type === 'after_sale') {
+            $template = get_option('lisun_online_aftersale_greeting', 'Hi {name}, this is {agent_name}, the {agent_title} here. To get started, could you please provide your PI number? You can find it on the Warranty Card. Thanks!');
+            $agent    = get_option('lisun_online_aftersale_agent_name', 'Jacky');
+            $title    = get_option('lisun_online_aftersale_agent_title', 'Service Support Engineer');
+        } else {
+            $template = get_option('lisun_online_presale_greeting', 'Good day {name}, this is {agent_name}, the {agent_title} here. What kind of test instruments are you looking for? Also, what specific products do you need to test?');
+            $agent    = get_option('lisun_online_presale_agent_name', 'Sam');
+            $title    = get_option('lisun_online_presale_agent_title', 'Sales Supervisor');
+        }
+        $name = trim((string) ($profile['name'] ?? ''));
+        return trim(str_replace(['{name}', '{agent_name}', '{agent_title}'], [$name, $agent, $title], $template));
     }
 
     public static function handle_chat($request) {
@@ -364,6 +408,18 @@ class LISUN_Online_Chat_API {
             LISUN_Lead_Attribution::record($sid, 'chat');
         }
 
+        // The widget shows the intro greeting client-side ("Hi …, this is Jacky…",
+        // ai:jacky_intro) right after the form/type choice; it was never stored so
+        // the email transcript lost its first message. On the very first message of
+        // a fresh after-sale session, save the same configured greeting.
+        $greet_type = $consult_type ?: (string) ($profile['consultationType'] ?? '');
+        if ($greet_type === 'after_sale' && LISUN_Online_Chat_Session::get_message_count($sid) === 0) {
+            $intro = self::intro_greeting_text($profile, 'after_sale');
+            if ($intro !== '') {
+                LISUN_Online_Chat_Session::add_message($sid, 'assistant', $intro);
+            }
+        }
+
         // Save user message
         LISUN_Online_Chat_Session::add_message($sid, 'user', $query);
 
@@ -376,6 +432,42 @@ class LISUN_Online_Chat_API {
         // Resolve consultType: prefer from request, fallback to stored profile
         if (empty($consult_type) && $profile && !empty($profile['consultationType'])) {
             $consult_type = $profile['consultationType'];
+        }
+
+        // ── After-sales gate: PI must be verified against ERP before any
+        // troubleshooting. This runs before the LLM; when it returns a response
+        // the engine is never called (no RAG, no manual, no warranty guess).
+        if ($consult_type === 'after_sale' && class_exists('LISUN_Online_Chat_After_Sale')) {
+            $as_reply = LISUN_Online_Chat_After_Sale::handle($sid, $query, $profile, $consult_type, $history, $images, $documents);
+            if (is_array($as_reply)) {
+                $reply_messages = $as_reply['messages'] ?? LISUN_Online_Chat_After_Sale::text_to_messages($as_reply['response']);
+                // Persist the bubbles too, so the emails show the same separated
+                // bubbles (incl. the 'One moment — let me pull up your order.' one).
+                $new_msg_id = LISUN_Online_Chat_Session::add_message($sid, 'assistant', $as_reply['response'], $as_reply['sources'] ?? [], $reply_messages);
+                // Store the message id that starts this order's verified segment,
+                // so history stays intact after its marker leaves the 20-msg window.
+                LISUN_Online_Chat_After_Sale::note_verification_boundary($sid, $new_msg_id);
+                LISUN_Online_Chat_Session::touch_session($sid);
+                return new WP_REST_Response([
+                    'response' => $as_reply['response'],
+                    'source'   => $as_reply['source'] ?? 'after_sale',
+                    'sources'  => $as_reply['sources'] ?? [],
+                    // One API response = several chat bubbles, rendered in order.
+                    'messages' => $reply_messages,
+                ], 200);
+            }
+        }
+
+        // Exclude previous orders from model history after a successful PI change.
+        // The database transcript stays intact for the support team.
+        if ($consult_type === 'after_sale' && !empty($profile['piData']['pi_number'])) {
+            $marker = LISUN_Online_Chat_After_Sale::verification_marker($profile['piData']['pi_number']);
+            foreach (array_reverse($history, true) as $index => $turn) {
+                if (($turn['role'] ?? '') === 'assistant' && strpos($turn['content'] ?? '', $marker) === 0) {
+                    $history = array_slice($history, $index);
+                    break;
+                }
+            }
         }
 
         // Log attachments
@@ -409,7 +501,8 @@ class LISUN_Online_Chat_API {
                 break;
             }
         }
-        if ($last_user_msg && $last_user_time && (time() - $last_user_time) <= $buffer_ms / 1000) {
+        // A rapid follow-up can refer to a different device or PI.
+        if ($consult_type !== 'after_sale' && $last_user_msg && $last_user_time && (time() - $last_user_time) <= $buffer_ms / 1000) {
             $merged_query = $last_user_msg . "\n---\n" . $query;
             error_log('[lisun online chat] Rapid message merged: ' . mb_substr($last_user_msg, 0, 40) . ' + ' . mb_substr($query, 0, 40));
         }
@@ -456,17 +549,27 @@ class LISUN_Online_Chat_API {
         // Generate response (pass stage result for stage-aware question quota)
         $result = LISUN_Online_Chat_Engine::generate_response($effective_query, $history, $profile_ctx, $consult_type, $images, $documents, $profile, $stage_result);
 
-        // Save AI response (with sources for admin review)
-        LISUN_Online_Chat_Session::add_message($sid, 'assistant', $result['response'], $result['sources']);
+        // After-sales: the reply the widget actually shows is several short bubbles.
+        $bubbles = null;
+        if ($consult_type === 'after_sale' && class_exists('LISUN_Online_Chat_After_Sale')) {
+            $bubbles = !empty($result['messages']) && is_array($result['messages'])
+                ? $result['messages']
+                : LISUN_Online_Chat_After_Sale::text_to_messages($result['response']);
+        }
+
+        // Save AI response (with sources for admin review; bubbles for the emails)
+        LISUN_Online_Chat_Session::add_message($sid, 'assistant', $result['response'], $result['sources'], $bubbles);
 
         // Touch session
         LISUN_Online_Chat_Session::touch_session($sid);
 
-        return new WP_REST_Response([
+        $resp = [
             'response' => $result['response'],
             'source'   => $result['source'],
             'sources'  => $result['sources'],
-        ], 200);
+        ];
+        if ($bubbles) $resp['messages'] = $bubbles;
+        return new WP_REST_Response($resp, 200);
     }
 
     /* ── POST /lead ── */
@@ -663,14 +766,24 @@ class LISUN_Online_Chat_API {
             $greeting_template
         );
 
-        // The customer already told us what they need in the pre-chat form.
-        // Reflect it back so the first message is not a blind "what are you
-        // looking for?" that ignores their submission (live feedback 2026-12-03).
-        if ($message && strlen($message) > 2) {
-            $quoted = mb_strlen($message) > 120 ? mb_substr($message, 0, 120) . '…' : $message;
-            $greeting .= " I can see your enquiry about \"{$quoted}\" — let me help you with that.";
+        $lead_messages = null;
+        $lead_greeting = $greeting;
+        if ($consult_type === 'after_sale' && class_exists('LISUN_Online_Chat_After_Sale')) {
+            // Semi-fixed after-sale greeting: fixed intro + LLM line based on the
+            // submitted form + PI request + the two PI-location pictures.
+            $lead_messages = LISUN_Online_Chat_After_Sale::greeting_messages($profile);
+            $lead_greeting = implode("\n\n", array_map(function ($m) { return $m['content']; }, $lead_messages));
+            LISUN_Online_Chat_Session::add_message($sid, 'assistant', $lead_greeting, null, $lead_messages);
+        } else {
+            // The customer already told us what they need in the pre-chat form.
+            // Reflect it back so the first message is not a blind "what are you
+            // looking for?" that ignores their submission (live feedback 2026-12-03).
+            if ($message && strlen($message) > 2) {
+                $quoted = mb_strlen($message) > 120 ? mb_substr($message, 0, 120) . '…' : $message;
+                $greeting .= " I can see your enquiry about \"{$quoted}\" — let me help you with that.";
+            }
+            LISUN_Online_Chat_Session::add_message($sid, 'assistant', $greeting);
         }
-        LISUN_Online_Chat_Session::add_message($sid, 'assistant', $greeting);
 
         // NOTE: user message is NOT added here. The frontend JS will
         // send it through the chat input after remount, triggering a
@@ -678,10 +791,15 @@ class LISUN_Online_Chat_API {
 
         $display_email = $email ?: 'your email';
         $display_name  = $greeting_name ?: 'valued customer';
-        return new WP_REST_Response([
+        $lead_resp = [
             'ok'       => true,
             'response' => "Thank you, {$display_name}! Your inquiry has been received. Our sales team will reach out to you at **{$display_email}** within 24 hours. Please keep an eye on your inbox!",
-        ], 200);
+        ];
+        if ($lead_messages) {
+            $lead_resp['greeting'] = $lead_greeting;
+            $lead_resp['messages'] = $lead_messages;
+        }
+        return new WP_REST_Response($lead_resp, 200);
     }
 
     /* ── POST /lead/partial ── */
@@ -832,6 +950,41 @@ class LISUN_Online_Chat_API {
 
     /* ── POST /chat/close ── */
 
+    /** Record a client-rendered assistant text so admin + emails include it. */
+    public static function handle_transcript_note($request) {
+        $sid = LISUN_Online_Chat_Session::get_or_create_session_id('chat');
+        $params = $request->get_json_params();
+        $kind = sanitize_key((string) ($params['kind'] ?? ''));
+        $content = trim(wp_strip_all_tags((string) ($params['content'] ?? '')));
+        if ($content === '' || mb_strlen($content) > 4000 || !in_array($kind, ['nudge', 'close', 'fallback'], true)) {
+            return new WP_REST_Response(['ok' => false], 400);
+        }
+        self::record_visible_message($sid, $content);
+        return new WP_REST_Response(['ok' => true], 200);
+    }
+
+    /** Add an assistant message unless it is already the last stored message. */
+    private static function record_visible_message($sid, $content) {
+        $content = trim((string) $content);
+        if ($sid === '' || $content === '') return false;
+        $messages = LISUN_Online_Chat_Session::get_messages($sid);
+        $last = (is_array($messages) && $messages) ? end($messages) : null;
+        if ($last && ($last['role'] ?? '') === 'assistant' && trim((string) ($last['content'] ?? '')) === $content) {
+            return false;
+        }
+        LISUN_Online_Chat_Session::add_message($sid, 'assistant', $content);
+        return true;
+    }
+
+    private static function close_text_for($consult_type) {
+        if ($consult_type === 'after_sale') {
+            $msg = get_option('lisun_online_widget_close_msg_aftersale', '');
+            if ($msg !== '') return $msg;
+            return 'Your inquiry has been submitted! Our service team will reach out within 24 hours. Please keep an eye on your inbox. If you have urgent questions, email Sales@Lisungroup.com directly. Have a great day!';
+        }
+        return get_option('lisun_online_widget_close_msg', 'Your inquiry has been submitted! Our sales team will reach out within 24 hours. Please keep an eye on your inbox.');
+    }
+
     public static function handle_close($request) {
         $sid = LISUN_Online_Chat_Session::get_or_create_session_id('chat');
         LISUN_Online_Chat_Session::capture_tracking_data($sid);
@@ -841,12 +994,24 @@ class LISUN_Online_Chat_API {
         $messages = LISUN_Online_Chat_Session::get_messages($sid);
         $msg_count = LISUN_Online_Chat_Session::get_message_count($sid);
 
+        // Dedupe on the last customer message id (not total msg count): an AI
+        // reply added after a sent notification must not look like new content.
+        $last_user_id = 0;
+        foreach ($messages as $m) {
+            if (($m['role'] ?? '') === 'user') $last_user_id = max($last_user_id, (int) ($m['id'] ?? 0));
+        }
+
         // Store consultation type from request if provided
         $consult_type = sanitize_text_field($params['consultType'] ?? '');
         if ($consult_type && $profile) {
             $profile['consultationType'] = $consult_type;
             LISUN_Online_Chat_Session::save_profile($sid, $profile);
         }
+        $close_ctype = $consult_type !== '' ? $consult_type : (string) ($profile['consultationType'] ?? '');
+        $close_msg = self::close_text_for($close_ctype);
+        $dup_close_msg = $close_ctype === 'after_sale'
+            ? 'Your inquiry has already been submitted. Our service team will contact you soon!'
+            : 'Your inquiry has already been submitted. Our sales team will contact you soon!';
 
         // Guard against empty submissions: if the visitor never actually chatted
         // (no user message) AND left no contact info, there is nothing to notify.
@@ -858,19 +1023,42 @@ class LISUN_Online_Chat_API {
         }
         $has_contact = !empty($profile['email']) || !empty($profile['name']) || !empty($profile['phone']);
         if (!$has_user_msg && !$has_contact) {
+            self::record_visible_message($sid, $close_msg);
             return new WP_REST_Response([
                 'ok'       => true,
-                'response' => get_option('lisun_online_widget_close_msg', 'Your inquiry has been submitted! Our sales team will reach out within 24 hours. Please keep an eye on your inbox.'),
+                'response' => $close_msg,
             ], 200);
         }
 
-        // Duplicate prevention
-        if ($profile && $msg_count <= ($profile['emailMsgCount'] ?? 0)) {
-            return new WP_REST_Response([
-                'ok'       => true,
-                'response' => 'Your inquiry has already been submitted. Our sales team will contact you soon!',
-            ], 200);
+        // Duplicate prevention — only when a notification was actually sent.
+        // Prefer the last customer message id: an assistant reply added after
+        // the notification would otherwise make msg_count look like new content.
+        if ($profile && !empty($profile['emailSent'])) {
+            $processed_last_user = (int) ($profile['emailLastUserMsgId'] ?? 0);
+            $dup = $processed_last_user > 0
+                ? ($last_user_id <= $processed_last_user)
+                : ($msg_count <= ($profile['emailMsgCount'] ?? 0));
+            if ($dup) {
+                // The internal notification is already handled, but a handoff
+                // leaves the customer recap unsent (it only sends the internal
+                // mail). Don't skip the recap just because dedupe matched.
+                self::record_visible_message($sid, $dup_close_msg);
+                $messages = LISUN_Online_Chat_Session::get_messages($sid);
+                if (!empty($profile['email']) && empty($profile['customerEmailSent'])) {
+                    self::defer_customer_recap($sid, $profile, $messages);
+                }
+                return new WP_REST_Response([
+                    'ok'       => true,
+                    'response' => $dup_close_msg,
+                ], 200);
+            }
         }
+
+        // The close message is shown in the widget too — store it and include it
+        // in the transcripts sent by the shutdown email worker.
+        self::record_visible_message($sid, $close_msg);
+        $messages = LISUN_Online_Chat_Session::get_messages($sid);
+        $msg_count = LISUN_Online_Chat_Session::get_message_count($sid);
 
         // Update tracking immediately (prevent resend)
         if ($profile) {
@@ -882,7 +1070,7 @@ class LISUN_Online_Chat_API {
         // fastcgi_finish_request() flushes the response immediately, then the
         // shutdown callback runs with the connection already closed — the user
         // sees the close message instantly regardless of SMTP speed.
-        add_action('shutdown', function() use ($sid, $profile, $messages, $msg_count) {
+        add_action('shutdown', function() use ($sid, $profile, $messages, $msg_count, $last_user_id) {
             // Flush response to client now, before slow SMTP
             if (function_exists('fastcgi_finish_request')) {
                 fastcgi_finish_request();
@@ -910,8 +1098,14 @@ class LISUN_Online_Chat_API {
                 if ($sent) {
                     $profile['emailSent']  = true;
                     $profile['emailSentAt'] = round(microtime(true) * 1000);
+                    $profile['emailLastUserMsgId'] = $last_user_id;
                 }
                 LISUN_Online_Chat_Session::save_profile($sid, $profile);
+            }
+            if ($sent && class_exists('LISUN_Online_Chat_After_Sale')) {
+                // Close delivery succeeded for a handoff_pending case: promote it,
+                // otherwise the background retry worker would send it again.
+                LISUN_Online_Chat_After_Sale::mark_handoff_delivered($sid);
             }
             if (!$sent) {
                 error_log('[lisun online chat] Lead email FAILED for session ' . $sid);
@@ -931,11 +1125,34 @@ class LISUN_Online_Chat_API {
             }
         });
 
-        $close_msg = get_option('lisun_online_widget_close_msg', 'Your inquiry has been submitted! Our sales team will reach out within 24 hours. Please keep an eye on your inbox.');
         return new WP_REST_Response([
             'ok'       => true,
             'response' => $close_msg,
         ], 200);
+    }
+
+    /** After a deduped close: still deliver an unsent customer recap (shutdown, after response flush). */
+    public static function defer_customer_recap($sid, $profile, $messages) {
+        add_action('shutdown', function() use ($sid, $profile, $messages) {
+            if (function_exists('fastcgi_finish_request')) {
+                fastcgi_finish_request();
+            }
+            while (ob_get_level() > 0) {
+                ob_end_flush();
+            }
+            if (!function_exists('fastcgi_finish_request') && function_exists('flush')) {
+                flush();
+            }
+            $cust_sent = LISUN_Online_Chat_Email::send_customer_recap($sid, $profile, $messages);
+            if ($cust_sent) {
+                $profile['customerEmailSent']   = true;
+                $profile['customerEmailSentAt'] = round(microtime(true) * 1000);
+            } else {
+                $profile['customerEmailSent']  = false;
+                $profile['customerEmailError'] = 'SMTP send failed';
+            }
+            LISUN_Online_Chat_Session::save_profile($sid, $profile);
+        });
     }
 
     /* ── GET /health ── */

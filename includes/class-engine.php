@@ -341,7 +341,7 @@ class LISUN_Online_Chat_Engine {
         return false;
     }
 
-    public static function generate_response($query, $history, $profile_context, $consult_type = '', $images = [], $documents = [], $profile = [], $stage_result = null) {
+    public static function generate_response($query, $history, $profile_context, $consult_type = '', $images = [], $documents = [], $profile = [], $stage_result = null, $manual_context_override = null) {
         // Store for use by build_system_prompt() → stage analyzer
         self::$current_history = $history;
         self::$current_profile = $profile;
@@ -355,6 +355,13 @@ class LISUN_Online_Chat_Engine {
         // so treat it as "no query text" and let the image itself carry the turn.
         $is_image_placeholder = self::is_image_placeholder_query($query);
         $use_rag = !$is_profile && !$is_trivial && !$is_image_placeholder;
+
+        // After-sales with a verified PI: answers must come from the purchased
+        // product's manual, not from the presale catalogue / cases corpus.
+        $as_verified = ($consult_type === 'after_sale' && class_exists('LISUN_Online_Chat_After_Sale')
+            && LISUN_Online_Chat_After_Sale::is_verified($profile));
+        if ($as_verified) $use_rag = false;
+
         $sources = []; $context = '';
 
         // RAG: search knowledge base + products (skip for trivial/profile queries)
@@ -392,6 +399,23 @@ class LISUN_Online_Chat_Engine {
             }
         }
 
+        // After-sales manual excerpts — only from manuals of products on the
+        // verified order (see LISUN_Online_Chat_After_Sale::manual_context).
+        if ($as_verified) {
+            // The after-sales entry gate already fetched/checked this manual
+            // context. Reuse that exact result instead of querying the index a
+            // second time (it could be rebuilding and return nothing now).
+            $as_manual = is_array($manual_context_override)
+                ? $manual_context_override
+                : LISUN_Online_Chat_After_Sale::manual_context($profile, $query, $history);
+            if (!empty($as_manual['context'])) {
+                $context = $as_manual['context'] . $context;
+            }
+            if (!empty($as_manual['sources'])) {
+                $sources = $as_manual['sources'];
+            }
+        }
+
         // Image embedding search: when user uploads a product image,
         // find matching products from our catalog.
         //
@@ -405,7 +429,8 @@ class LISUN_Online_Chat_Engine {
         $img_matches = [];
         // What identified the product, so the reply can say why it believes it.
         $img_evidence = '';
-        if (!empty($images)) {
+        // Keep the image for the vision provider; global matches are not order-scoped.
+        if (!$as_verified && !empty($images)) {
             $img_embed_result = LISUN_Online_Chat_Image_Embedding::match_user_image($images[0], 3);
             $img_matches = $img_embed_result['matches'] ?? [];
 
@@ -516,6 +541,9 @@ class LISUN_Online_Chat_Engine {
 
         // Build system prompt (includes product context + profile context)
         $system_prompt = self::build_system_prompt($context, $profile_context, $is_profile, $consult_type);
+        if ($as_verified) {
+            $system_prompt .= "\n\n" . LISUN_Online_Chat_After_Sale::prompt_block($profile);
+        }
         // Inject stage-aware instruction (three-stage state machine + follow-up quota)
         if ($stage_result && is_array($stage_result) && !empty($stage_result['stage'])) {
             // One controller for question quantity, one source for question content.
@@ -1227,13 +1255,33 @@ class LISUN_Online_Chat_Engine {
         }
         if ($consult_type === 'after_sale') {
             $prompt = get_option('lisun_online_system_prompt_aftersale', '');
-            if (empty($prompt)) $prompt = lisun_online_chat_default_prompt_aftersale();
+            // Only the untouched legacy default is auto-migrated to the new short
+            // default. A prompt edited by the administrator must be preserved even
+            // if it still happens to contain an old phrase like "Be patient and
+            // thorough".
+            if (empty($prompt) || self::is_legacy_aftersale_default($prompt)) {
+                $prompt = lisun_online_chat_default_prompt_aftersale();
+                if (function_exists('update_option')) {
+                    update_option('lisun_online_system_prompt_aftersale', $prompt);   // keep Settings in sync
+                }
+            }
             return self::replace_agent_placeholders($prompt, 'after_sale');
         }
         // Default / fallback: use pre-sale persona
         $prompt = get_option('lisun_online_system_prompt_presale', '');
         if (empty($prompt)) $prompt = lisun_online_chat_default_prompt_presale();
         return self::replace_agent_placeholders(self::normalise_presale_prompt($prompt), 'pre_sale');
+    }
+
+    /**
+     * True only for the complete, untouched pre-2026-12 after-sale default text.
+     * Normalized whitespace + md5 of the legacy default from git 5877985^ (1723 bytes).
+     * Never use a substring check here: admins may have customized the prompt but
+     * kept an old phrase.
+     */
+    private static function is_legacy_aftersale_default($prompt) {
+        $norm = trim(preg_replace('/\s+/', ' ', (string) $prompt));
+        return $norm !== '' && md5($norm) === '0c75446d1e7241f343b8fc359555429d';
     }
 
     /**

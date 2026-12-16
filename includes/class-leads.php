@@ -274,7 +274,7 @@ class LISUN_Online_Chat_Leads {
                     <div class="search-row">
                         <div class="search-input-wrap">
                             <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
-                            <input type="search" name="s" value="<?php echo esc_attr($search_query); ?>" aria-label="搜索客户" placeholder="搜索姓名、公司、邮箱、电话...">
+                            <input type="search" name="s" value="<?php echo esc_attr($search_query); ?>" aria-label="搜索客户" placeholder="搜索姓名、公司、邮箱、电话、线索 ID...">
                         </div>
 
                         <select name="consult_type" aria-label="对话类型">
@@ -498,6 +498,9 @@ class LISUN_Online_Chat_Leads {
                 if ($sent_ok && $profile) {
                     $profile['emailSent']   = true;
                     $profile['emailSentAt'] = round(microtime(true) * 1000);
+                    $last_uid = 0;
+                    foreach ($messages_data as $mm) if (($mm['role'] ?? '') === 'user') $last_uid = max($last_uid, (int) ($mm['id'] ?? 0));
+                    $profile['emailLastUserMsgId'] = $last_uid;
                     LISUN_Online_Chat_Session::save_profile($sid, $profile);
                 }
                 $msg = $sent_ok ? '通知邮件已重新发送！' : '通知邮件发送失败，请检查 SMTP 配置。';
@@ -569,7 +572,9 @@ class LISUN_Online_Chat_Leads {
                 .ld-view .ld-bubble { background:#f3f6fa; line-height:1.7; font-size:15px; border-radius:3px 13px 13px; padding:12px 16px; box-sizing:border-box; max-width:min(88%,82ch); }
                 .ld-view .ld-user .ld-bubble { background:#e7f0ff; color:#153d78; border-radius:13px 3px 13px 13px; }
                 .ld-view .ld-sources { border-top:1px solid #d6e1ef; margin-top:12px; padding-top:8px; font-size:13px; color:var(--soft); }
-                .ld-view .ld-bubble img { max-width:100%; }
+                .ld-view .ld-bubble img { max-width:100%; cursor:zoom-in; }
+                #ld-img-lightbox { position:fixed; inset:0; z-index:100000; display:none; align-items:center; justify-content:center; background:rgba(17,24,39,.82); padding:24px; cursor:zoom-out; }
+                #ld-img-lightbox img { max-width:94vw; max-height:92vh; border-radius:8px; background:#fff; box-shadow:0 12px 40px rgba(0,0,0,.45); }
                 .ld-view #lisun-correction-panel { grid-column:1/-1; scroll-margin-top:60px; }
                 @media(max-width:1050px) {
                     .ld-view .ld-grid { grid-template-columns:minmax(0,1fr); }
@@ -715,6 +720,13 @@ class LISUN_Online_Chat_Leads {
                                 $msg_id = $msg['id'] ?? 0;
                                 // created_at already uses WordPress local time.
                                 $time = !empty($msg['created_at']) ? substr($msg['created_at'], 5, 11) : '';
+                                // Split back into the same bubbles the chat showed (was one merged blob).
+                                $bubbles = [];
+                                if (!empty($msg['bubbles'])) {
+                                    $decoded_bubbles = json_decode($msg['bubbles'], true);
+                                    if (is_array($decoded_bubbles)) $bubbles = array_values(array_filter($decoded_bubbles, 'is_array'));
+                                }
+                                if (!$bubbles) $bubbles = [['type' => 'text', 'content' => (string) ($msg['content'] ?? '')]];
                             ?>
                                 <div class="ld-message<?php echo $is_user ? ' ld-user' : ''; ?>">
                                     <div class="ld-meta">
@@ -724,36 +736,52 @@ class LISUN_Online_Chat_Leads {
                                             <a href="#" class="lisun-correct-btn" data-msg-id="<?php echo (int)$msg_id; ?>" data-content="<?php echo esc_attr($msg['content']); ?>">修正回复</a>
                                         <?php endif; ?>
                                     </div>
-                                    <div class="ld-bubble">
-                                        <?php
-                                        $display_content = esc_html($msg['content']);
+                                    <?php foreach ($bubbles as $bubble):
+                                        $display_content = esc_html((string) ($bubble['content'] ?? ''));
                                         if (!$is_user && !preg_match('/\[(Image|Document)\]\(/', $display_content)) {
                                             $display_content = preg_replace('/\*\*([^*\r\n]+)\*\*/u', '<strong>$1</strong>', $display_content);
                                         }
                                         $display_content = nl2br($display_content);
-                                        echo LISUN_Online_Chat_Email::render_attachments_in_text($display_content);
+                                        $display_content = LISUN_Online_Chat_Email::render_attachments_in_text($display_content);
+                                        if (!$is_user) {
+                                            // Make plain-text URLs clickable, text nodes only (after [Image] was rendered).
+                                            $parts = preg_split('/(<[^>]+>)/', $display_content, -1, PREG_SPLIT_DELIM_CAPTURE);
+                                            foreach ($parts as $pi => $part) {
+                                                if ($part === '' || $part[0] === '<') continue;
+                                                $parts[$pi] = preg_replace_callback('#https?://[^\s<]+#iu', function ($mm) {
+                                                    $url = rtrim($mm[0], '.,;:!?)]}"\'');
+                                                    $tail = substr($mm[0], strlen($url));
+                                                    return '<a href="' . esc_url($url) . '" target="_blank" rel="noopener">' . $url . '</a>' . $tail;
+                                                }, $part);
+                                            }
+                                            $display_content = implode('', $parts);
+                                        }
+                                        echo '<div class="ld-bubble">' . $display_content . '</div>';
+                                    endforeach; ?>
+                                    <?php
+                                    // Show only sources actually referenced in the AI response (once per message)
+                                    if (!$is_user && !empty($msg['sources'])):
+                                        $sources_data = json_decode($msg['sources'], true);
+                                        if (is_array($sources_data) && !empty($sources_data)):
+                                            $ai_content = $msg['content'] ?? '';
+                                            $referenced = LISUN_Online_Chat_Email::filter_referenced_sources($sources_data, $ai_content);
+                                            if (!empty($referenced)):
+                                    ?>
+                                    <div class="ld-sources" style="max-width:88%;box-sizing:border-box;">参考资料
+                                        <?php foreach ($referenced as $src):
+                                            $s_url = $src['url'] ?? '';
+                                            $s_title = $src['nameEn'] ?? ($src['source_title'] ?? '');
+                                            // Old messages saved the Order item source without a URL — resolve its product page now.
+                                            if ($s_url === '' && !empty($src['code']) && (($src['categoryName'] ?? '') === 'Order item')) {
+                                                $s_url = LISUN_Online_Chat_After_Sale::product_url_for_code((string) $src['code']);
+                                            }
                                         ?>
-                                        <?php
-                                        // Show only sources actually referenced in the AI response
-                                        if (!$is_user && !empty($msg['sources'])):
-                                            $sources_data = json_decode($msg['sources'], true);
-                                            if (is_array($sources_data) && !empty($sources_data)):
-                                                $ai_content = $msg['content'] ?? '';
-                                                $referenced = LISUN_Online_Chat_Email::filter_referenced_sources($sources_data, $ai_content);
-                                                if (!empty($referenced)):
-                                        ?>
-                                        <div class="ld-sources">参考资料
-                                            <?php foreach ($referenced as $src):
-                                                $s_url = $src['url'] ?? '';
-                                                $s_title = $src['nameEn'] ?? ($src['source_title'] ?? '');
-                                            ?>
-                                                <div style="margin-top:3px;">
-                                                    ↗ <?php if ($s_url): ?><a href="<?php echo esc_url($s_url); ?>" target="_blank" rel="noopener"><?php echo esc_html($s_title); ?></a><?php else: echo esc_html($s_title); endif; ?>
-                                                </div>
-                                            <?php endforeach; ?>
-                                        </div>
-                                        <?php endif; endif; endif; ?>
+                                            <div style="margin-top:3px;">
+                                                ↗ <?php if ($s_url): ?><a href="<?php echo esc_url($s_url); ?>" target="_blank" rel="noopener"><?php echo esc_html($s_title); ?></a><?php else: echo esc_html($s_title); endif; ?>
+                                            </div>
+                                        <?php endforeach; ?>
                                     </div>
+                                    <?php endif; endif; endif; ?>
                                 </div>
                             <?php endforeach; ?>
                             <div id="ld-last"></div>
@@ -853,6 +881,24 @@ class LISUN_Online_Chat_Leads {
                             });
                     });
                 })();
+
+                // Image lightbox for transcript screenshots.
+                (function() {
+                    var lb = document.createElement('div');
+                    lb.id = 'ld-img-lightbox';
+                    lb.innerHTML = '<img alt="">';
+                    document.body.appendChild(lb);
+                    lb.addEventListener('click', function() { lb.style.display = 'none'; });
+                    document.addEventListener('keydown', function(e) { if (e.key === 'Escape') lb.style.display = 'none'; });
+                    document.addEventListener('click', function(e) {
+                        var t = e.target;
+                        if (t && t.tagName === 'IMG' && t.closest && t.closest('.ld-bubble')) {
+                            lb.querySelector('img').src = t.currentSrc || t.src;
+                            lb.style.display = 'flex';
+                            e.preventDefault();
+                        }
+                    });
+                })();
                 </script>
             </div>
         </div>
@@ -896,6 +942,9 @@ class LISUN_Online_Chat_Leads {
             if ($sent && $profile) {
                 $profile['emailSent']   = true;
                 $profile['emailSentAt'] = round(microtime(true) * 1000);
+                $last_uid = 0;
+                foreach ($messages as $mm) if (($mm['role'] ?? '') === 'user') $last_uid = max($last_uid, (int) ($mm['id'] ?? 0));
+                $profile['emailLastUserMsgId'] = $last_uid;
                 LISUN_Online_Chat_Session::save_profile($sid, $profile);
             }
             if ($sent) {
@@ -1043,8 +1092,10 @@ class LISUN_Online_Chat_Leads {
                 // Delete messages, profile, session, corrections
                 $wpdb->delete($wpdb->prefix . 'lisun_messages', ['session_id' => $sid], ['%s']);
                 $wpdb->delete($wpdb->prefix . 'lisun_corrections', ['session_id' => $sid], ['%s']);
+                $wpdb->delete($wpdb->prefix . 'lisun_pi_checks', ['session_id' => $sid], ['%s']);
                 $wpdb->delete($wpdb->prefix . 'lisun_profiles', ['session_id' => $sid], ['%s']);
                 $wpdb->delete($wpdb->prefix . 'lisun_sessions', ['id' => $sid], ['%s']);
+                delete_option('lisun_uploads_' . md5((string) $sid));
                 $count++;
             }
             wp_send_json_success("已删除 {$count} 条线索。");
@@ -1080,8 +1131,10 @@ class LISUN_Online_Chat_Leads {
         global $wpdb;
         $wpdb->delete($wpdb->prefix . 'lisun_messages', ['session_id' => $sid], ['%s']);
         $wpdb->delete($wpdb->prefix . 'lisun_corrections', ['session_id' => $sid], ['%s']);
+        $wpdb->delete($wpdb->prefix . 'lisun_pi_checks', ['session_id' => $sid], ['%s']);
         $wpdb->delete($wpdb->prefix . 'lisun_profiles', ['session_id' => $sid], ['%s']);
         $wpdb->delete($wpdb->prefix . 'lisun_sessions', ['id' => $sid], ['%s']);
+        delete_option('lisun_uploads_' . md5((string) $sid));
 
         wp_redirect(admin_url('admin.php?page=lisun-online-chat-leads&deleted=1'));
         exit;

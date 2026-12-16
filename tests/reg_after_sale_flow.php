@@ -1,0 +1,618 @@
+<?php
+// After-sale state machine (v1): describe → confirm → guide → handoff.
+require_once dirname(__DIR__) . '/includes/class-after-sale.php';
+require_once dirname(__DIR__) . '/includes/class-erp.php';
+define('ARRAY_A', 'ARRAY_A');
+define('LISUN_ONLINE_CHAT_DIR', dirname(__DIR__) . '/');
+$GLOBALS['as_options'] = [
+    'lisun_online_erp_url' => 'mock',
+    'lisun_online_erp_user' => 'mock',
+    'lisun_online_erp_pass' => 'mock',
+];
+function get_option($key, $default = '') {
+    return array_key_exists($key, $GLOBALS['as_options']) ? $GLOBALS['as_options'][$key] : $default;
+}
+function current_time($type) { return gmdate('Y-m-d H:i:s'); }
+function wp_json_encode($v) { return json_encode($v); }
+function get_transient($key) { return $GLOBALS['lookup']; }
+function esc_attr($s) { return htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8'); }
+function verify_step($value, $name) {
+    if (!$value) throw new RuntimeException($name);
+    echo "OK $name\n";
+}
+$wpdb = new class {
+    public $prefix = 'test_', $row = null;
+    function prepare($sql, ...$args) { return $args; }
+    function get_row($args) { return $this->row; }
+    function replace($table, $data) { $this->row = $data; return 1; }
+    function delete($table, $where) { $this->row = null; return 1; }
+    function update($table, $data, $where) {
+        if (($this->row['pi_number'] ?? null) !== ($where['pi_number'] ?? null)) return 0;
+        $this->row = array_merge($this->row, $data);
+        return 1;
+    }
+};
+class LISUN_Online_Chat_Manual_Index {
+    public static $hits = [], $software = [], $searchCount = 0, $hitsOnce = false;
+    static function search($q, $codes, $limit) {
+        self::$searchCount++;
+        if (self::$hitsOnce && self::$searchCount > 1) return [];
+        return self::$hits;
+    }
+    static function outline($codes, $limit) { return []; }
+    static function software_links($codes) { return self::$software; }
+}
+class LISUN_Online_Chat_LLM_Failover {
+    public static $lastImages = [], $lastUser = '';
+    public function has_providers() { return true; }
+    public function generate($system, $messages, $images = []) {
+        self::$lastImages = $images;
+        self::$lastUser = (string) ($messages[0]['content'] ?? '');
+        $u = strtolower(self::$lastUser);
+        $lp = strpos($u, "customer's latest message:");
+        $latest = $lp === false ? $u : substr($u, $lp);
+        $rp = strpos($u, 'customer replied:');
+        $reply = $rp === false ? $u : substr($u, strrpos($u, 'customer replied:'));
+        if (strpos($system, 'Rewrite the following message in natural English') !== false) {
+            return ['response' => 'Is this the first time you have calibrated it, or was it done before?'];
+        }
+        if (strpos($system, '"ready"') !== false) {
+            if (strpos($latest, 'vague') !== false) {
+                return ['response' => json_encode(['ready' => false, 'intent' => 'troubleshoot', 'question' => 'What exactly is happening?'])];
+            }
+            if (strpos($latest, 'clear case') !== false) {
+                if (strpos($latest, 'software') !== false) {
+                    return ['response' => json_encode(['ready' => true, 'need_confirm' => false, 'intent' => 'download',
+                        'symptoms' => ['where is the software download link'], 'goal' => 'get the software download link'])];
+                }
+                return ['response' => json_encode(['ready' => true, 'need_confirm' => false, 'intent' => 'troubleshoot',
+                    'symptoms' => ['It does not start'], 'goal' => 'get it running'])];
+            }
+            return ['response' => json_encode(['ready' => true, 'need_confirm' => true, 'intent' => 'troubleshoot', 'symptoms' => ['It does not start'],
+                'goal' => 'get it running', 'confirmation' => 'If I understand, it will not start — is that right?'])];
+        }
+        if (strpos($system, '"decision"') !== false) {
+            if (strpos($u, 'not right') !== false) {
+                return ['response' => json_encode(['decision' => 'correct', 'intent' => 'troubleshoot', 'symptoms' => ['the screen is black'],
+                    'goal' => 'get it running', 'message' => 'OK — the screen stays black and it will not power on. Is that right?'])];
+            }
+            return ['response' => json_encode(['decision' => 'confirm', 'intent' => 'troubleshoot'])];
+        }
+        if (strpos($system, 'classify it') !== false) {
+            if (strpos($reply, '驱动呢') !== false) return ['response' => json_encode(['outcome' => 'unclear', 'intent' => 'unclear'])];
+            if (strpos($u, 'chinese test') !== false) return ['response' => json_encode(['outcome' => 'unclear', 'intent' => 'troubleshoot', 'message' => '请问这是第一次校准吗？'])];
+            if (strpos($u, "won't work") !== false) return ['response' => 'not valid json'];
+            if (strpos($u, 'new problem') !== false) return ['response' => json_encode(['outcome' => 'new', 'intent' => 'troubleshoot'])];
+            if (strpos($u, 'solved') !== false) return ['response' => json_encode(['outcome' => 'solved', 'intent' => 'troubleshoot'])];
+            return ['response' => json_encode(['outcome' => 'still', 'intent' => 'troubleshoot'])];
+        }
+        return ['response' => ''];
+    }
+}
+class LISUN_Online_Chat_Engine {
+    public static $n = 0, $lastImages = [], $lastDocs = [], $lastManual = null, $manualRequery = 0;
+    public static function generate_response($q, $h, $ctx, $type = '', $images = [], $docs = [], $profile = [], $stage = null, $manual = null) {
+        self::$n++;
+        self::$lastImages = $images;
+        self::$lastDocs = $docs;
+        // Simulate the old engines' second lookup when no pre-checked manual is supplied.
+        if ($manual === null && $type === 'after_sale') {
+            self::$manualRequery++;
+            $manual = LISUN_Online_Chat_After_Sale::manual_context($profile, $q, $h);
+        }
+        self::$lastManual = $manual;
+        return ['response' => 'Step ' . self::$n . ': check the power switch.', 'sources' => [['nameEn' => 'Manual: test', 'categoryName' => 'Manual']]];
+    }
+}
+class LISUN_Online_Chat_Session {
+    public static $saved = [];
+    static function build_profile_context($p) { return ''; }
+    static function get_messages($sid) { return []; }
+    static function get_message_count($sid) { return 1; }
+    static function save_profile($sid, $p) { self::$saved[] = $p; }
+}
+class LISUN_Online_Chat_Email {
+    public static $sent = 0, $ok = true;
+    static function send_lead_notification($sid, $p, $m) { self::$sent++; return self::$ok; }
+}
+class LISUN_Online_Chat_API {
+    public static $deferred = 0;
+    public static function defer_customer_recap($sid, $profile, $messages) { self::$deferred++; }
+}
+$as = LISUN_Online_Chat_After_Sale::class;
+$profile = [];
+function turn($t) { global $as, $profile; return $as::handle('test', $t, $profile, 'after_sale'); }
+$valid = ['ok'=>true, 'found'=>true, 'order'=>['code'=>'PILS111111','id'=>'1','shipped'=>true,'contract_date'=>'2020-01-01',
+    'items'=>[['code'=>'AA-1','name'=>'First','quantity'=>1],['code'=>'AA-12','name'=>'Second','quantity'=>1]]]];
+$lookup = $valid;
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+
+turn('PILS111111');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'choose_device', 'flow starts at choose_device');
+turn('2');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'describe', 'device chosen → describe');
+
+$r = turn('It does not start');
+verify_step(is_array($r) && strpos($r['response'], 'is that right') !== false, 'symptom → confirmation question');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'stage=confirm');
+verify_step(LISUN_Online_Chat_Engine::$n === 0, 'no answer before confirmation');
+
+$r = turn('No, that is not right');
+verify_step(strpos($r['response'], 'screen stays black') !== false, 'correction → new confirmation');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'still confirming after correction');
+verify_step(LISUN_Online_Chat_Engine::$n === 0, 'still no answer');
+
+LISUN_Online_Chat_Manual_Index::$searchCount = 0;
+LISUN_Online_Chat_Manual_Index::$hitsOnce = true;
+LISUN_Online_Chat_Engine::$manualRequery = 0;
+$r = turn('Yes');
+verify_step(LISUN_Online_Chat_Engine::$n === 1 && strpos($r['response'], 'Step 1') !== false, 'confirmed → manual answer');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide' && (int) $as::get_state('test')['flow']['attempts'] === 1, 'stage=guide attempts=1');
+verify_step(is_array(LISUN_Online_Chat_Engine::$lastManual) && strpos((string) (LISUN_Online_Chat_Engine::$lastManual['context'] ?? ''), '<manual_excerpt') !== false && !empty(LISUN_Online_Chat_Engine::$lastManual['sources']), 'checked manual context + sources are passed to the engine');
+verify_step(LISUN_Online_Chat_Engine::$manualRequery === 0, 'engine does not re-query the manual index');
+verify_step(LISUN_Online_Chat_Manual_Index::$searchCount === 1, 'manual index is looked up only once for the answer');
+LISUN_Online_Chat_Manual_Index::$hitsOnce = false;
+LISUN_Online_Chat_Manual_Index::$searchCount = 0;
+
+turn('still not working');
+verify_step((int) $as::get_state('test')['flow']['attempts'] === 2, 'still → next manual step (attempts=2)');
+turn('still not working');
+verify_step((int) $as::get_state('test')['flow']['attempts'] === 3, 'still → attempts=3');
+$r = turn('still not working');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff', 'manual steps exhausted → handoff');
+verify_step(stripos($r['response'], "I've passed this to our after-sales team") !== false, 'customer told handoff passed to after-sales team');
+verify_step(LISUN_Online_Chat_Email::$sent === 1, 'handoff email sent once');
+$n = LISUN_Online_Chat_Engine::$n;
+turn('hello again');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff' && LISUN_Online_Chat_Engine::$n === $n, 'handoff stage stays; no more AI answers');
+
+// Reset a session, then: manual has no guidance → handoff right after confirmation.
+$wpdb->row = null; $profile = [];
+turn('PILS111111'); turn('2'); turn('It does not start');
+LISUN_Online_Chat_Manual_Index::$hits = [];
+$r = turn('yes');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff', 'no manual guidance → handoff after confirmation');
+verify_step(LISUN_Online_Chat_Email::$sent === 2, 'no-guidance handoff also emailed');
+
+// Clear request: planner says need_confirm=false → answer immediately, no confirmation question.
+$wpdb->row = null; $profile = [];
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+turn('PILS111111'); turn('2');
+$before = LISUN_Online_Chat_Engine::$n;
+$r = turn('CLEAR CASE: it will not start');
+verify_step(LISUN_Online_Chat_Engine::$n === $before + 1 && strpos($r['response'], 'Step') !== false, 'clear request → answer immediately (no confirmation)');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide' && (int) $as::get_state('test')['flow']['attempts'] === 1, 'clear → guide attempts=1');
+
+// Form message used after PI verification instead of asking "what's going on".
+$one = ['ok'=>true, 'found'=>true, 'order'=>['code'=>'PILS333333','id'=>'3','shipped'=>true,'contract_date'=>'2020-01-01',
+    'items'=>[['code'=>'AA-12','name'=>'Second','quantity'=>1]]]];
+$lookup = $one; $wpdb->row = null; $profile = ['application' => 'It does not start'];
+$r = turn('PILS333333');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'form description → planner confirmation');
+verify_step(stripos($r['response'], "What's going on with it?") === false, 'does not ask what is going on when form described it');
+verify_step(stripos($r['response'], 'is that right') !== false, 'confirmation text included after verified order');
+$r = turn('yes');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide', 'form description confirmation → guide');
+
+// No form message → still ask what's going on.
+$wpdb->row = null; $profile = [];
+$r = turn('PILS333333');
+verify_step(stripos($r['response'], "What's going on with it?") !== false, 'blank form → still ask what is going on');
+
+// Multi-device order, form text does not name a device → ask which one, then use the form text after selection.
+$lookup = $valid; $wpdb->row = null; $profile = ['application' => 'It does not start'];
+$r = turn('PILS111111');
+verify_step(stripos($r['response'], 'Which one are you having trouble with?') !== false, 'multi-device + form → ask which one');
+verify_step(stripos($r['response'], "What's going on") === false, 'multi-device form does not ask what is going on');
+$r = turn('2');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'device chosen → pending form text goes to planner');
+verify_step(stripos($r['response'], 'is that right') !== false && stripos($r['response'], "What's it doing?") === false, 'pending form text → confirmation, not ask-it-again');
+
+// Review: attachments are threaded to the planner + answer engine.
+$wpdb->row = null; $profile = ['application' => 'CLEAR CASE: it will not start'];
+$lookup = $one;
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+$imgs = ['https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_test.png'];
+$docs = [['filename' => 'diag.txt', 'mime' => 'text/plain', 'text' => 'ERROR E42 heater open']];
+$r = $as::handle('test', 'PILS333333', $profile, 'after_sale', [], $imgs, $docs);
+verify_step(LISUN_Online_Chat_LLM_Failover::$lastImages === $imgs, 'uploaded images reach the after-sale planner');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'ERROR E42') !== false, 'document text reaches the planner');
+verify_step(LISUN_Online_Chat_Engine::$lastImages === $imgs && LISUN_Online_Chat_Engine::$lastDocs === $docs, 'attachments reach the after-sale answer engine');
+
+// Review: flow_guide 'new' resets+persists describe before the planner runs.
+$profile = [];
+$r = turn('new problem vague');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'describe', 'guide → new problem → persisted describe stage');
+verify_step(strpos($r['response'], 'What exactly is happening?') !== false, 'new problem planner question returned');
+verify_step(strpos((string) ($as::get_state('test')['flow']['pending_description'] ?? ''), 'vague') !== false, 'pending description stored after ready=false');
+$r = turn('It does not start');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'next answer continues in describe (not old guide)');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'Earlier description from the customer: new problem vague') !== false, 'clarification turn includes the pending description in planner prompt');
+verify_step(empty($as::get_state('test')['flow']['pending_description']), 'pending description cleared once planner is ready');
+
+// Review: replacing the PI isolates the old order's history from planner/engine.
+$lookup = $one; $wpdb->row = null; $profile = ['application' => 'It does not start'];
+$oldhist = [
+    ['role' => 'assistant', 'content' => 'Thanks — I found your order for PI PILS111111. old item'],
+    ['role' => 'user', 'content' => 'OLD ORDER SYMPTOM sparking'],
+    ['role' => 'assistant', 'content' => 'Step 99: old order guidance'],
+    ['role' => 'user', 'content' => 'PILS333333'],
+];
+$r = $as::handle('test', 'PILS333333', $profile, 'after_sale', $oldhist);
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'OLD ORDER SYMPTOM') === false, 'previous order history is not sent to the planner after PI change');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'Step 99') === false, 'previous guidance is not sent after PI change');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'replacement PI flows with the new form description');
+
+// P1: failed handoff email keeps handoff_pending (no "passed on" claim) and retries.
+LISUN_Online_Chat_Manual_Index::$hits = [];
+LISUN_Online_Chat_Email::$ok = false;
+$r = turn('Yes');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff_pending', 'failed handoff email → handoff_pending (not handoff)');
+verify_step(strpos($r['response'], "I've passed this") === false, 'failed handoff does not claim it was passed on');
+verify_step(empty($profile['emailSent']), 'failed handoff does not mark emailSent');
+$email_before = LISUN_Online_Chat_Email::$sent;
+$r = turn('any update?');
+verify_step(LISUN_Online_Chat_Email::$sent === $email_before + 1, 'next message retries the handoff email');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff_pending', 'still pending after second failure');
+LISUN_Online_Chat_Email::$ok = true;
+$profile['email'] = 'probe@example.com';
+$profile['customerEmailSent'] = false;
+$r = turn('any update?');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff', 'successful retry → handoff');
+verify_step(strpos($r['response'], 'passed this') !== false, 'successful retry uses handoff text');
+verify_step(LISUN_Online_Chat_API::$deferred === 1, 'successful handoff with an unsent recap schedules the customer recap');
+
+// P2: numeric replies during troubleshooting must not switch device.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+turn('PILS111111'); turn('2'); turn('It does not start'); turn('yes');   // guide, attempts=1
+$r = turn('25');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12', 'numeric 25 does not switch device');
+verify_step(stripos($r['response'], "I don't see a number") === false, 'numeric symptom not treated as an invalid device choice');
+$r = turn('1');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12', 'numeric 1 does not switch device in guide');
+verify_step((int) $as::get_state('test')['flow']['attempts'] === 3, 'numeric replies are handled as guide replies');
+$r = turn('AA-1');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-1', 'explicit model code can still switch device');
+
+// P2: invalid classifier output + "It won't work." must not be read as solved.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+turn('PILS111111'); turn('2'); turn('It does not start'); turn('yes');   // guide, attempts=1
+$r = turn("It won't work.");
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide' && (int) $as::get_state('test')['flow']['attempts'] === 2, 'fallback "won\'t work" → still, next manual step (not solved)');
+verify_step(stripos($r['response'], 'glad that sorted') === false, 'ambiguous negative is not answered with solved text');
+
+// Review: software links are usable even when no manual chunk matched.
+$wpdb->row = null; $profile = ['application' => 'CLEAR CASE: where is the software download link'];
+$lookup = $one;
+LISUN_Online_Chat_Manual_Index::$hits = [];
+LISUN_Online_Chat_Manual_Index::$software = ['- LMS-6000: https://example.test/lms-software'];
+$before = LISUN_Online_Chat_Engine::$n;
+$r = $as::handle('test', 'PILS333333', $profile, 'after_sale');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide', 'download intent with a link → direct link stage');
+verify_step(strpos($r['response'], 'example.test/lms-software') !== false, 'explicit download request → direct link reply');
+verify_step(LISUN_Online_Chat_Engine::$n === $before, 'download link branch does not call the troubleshooting model');
+$ctx = $as::manual_context($profile, 'where is the software download link');
+verify_step(strpos($ctx['context'] ?? '', 'manual_software_links') !== false && !empty($ctx['sources']), 'manual_context returns software link + source without chunks');
+
+// Review: an ambiguous follow-up ("驱动呢？") → one clarifying question, no model.
+$before = LISUN_Online_Chat_Engine::$n;
+$r = $as::handle('test', '驱动呢？', $profile, 'after_sale');
+verify_step(($as::get_state('test')['flow']['intent'] ?? '') === 'unclear', '驱动呢？ → planner marks this turn unclear');
+verify_step(strpos($r['response'], 'download link') !== false && strpos($r['response'], 'trouble installing') !== false, 'unclear download vs install intent → one clarifying question');
+verify_step(LISUN_Online_Chat_Engine::$n === $before, 'unclear download vs install intent does not call the model');
+
+// Review: after a download link, "软件打不开" is troubleshooting, not a new
+// download request. With only links, hand off and never call the model.
+$before = LISUN_Online_Chat_Engine::$n;
+$r = $as::handle('test', '软件打不开', $profile, 'after_sale');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff', '软件打不开 after download → handoff when only links');
+verify_step(LISUN_Online_Chat_Engine::$n === $before, '软件打不开 does not call the troubleshooting model without manual excerpts');
+verify_step(strpos($r['response'], 'passed this') !== false || strpos($r['response'], 'trying to notify') !== false, '软件打不开 gets handoff text');
+LISUN_Online_Chat_Manual_Index::$software = [];
+
+// Review: link-only context must NOT support a troubleshooting answer.
+$wpdb->row = null; $profile = ['application' => 'CLEAR CASE: it will not start']; $lookup = $one;
+LISUN_Online_Chat_Manual_Index::$hits = [];
+LISUN_Online_Chat_Manual_Index::$software = ['- LMS-6000: https://example.test/lms-software'];
+$before = LISUN_Online_Chat_Engine::$n;
+$r = $as::handle('test', 'PILS333333', $profile, 'after_sale');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff', 'no excerpt + non-download request → handoff (not steps)');
+verify_step(LISUN_Online_Chat_Engine::$n === $before, 'link-only non-download request never calls the answer model');
+verify_step(($as::get_state('test')['flow']['intent'] ?? '') === 'troubleshoot', 'link-only non-download classification is troubleshoot');
+$ctx = $as::manual_context($profile, 'It does not start');
+verify_step(strpos($ctx['context'] ?? '', 'manual_software_links') === false && empty($ctx['sources']), 'manual_context omits software links for a non-download query');
+
+// Review: still follow-up without manual body must not call the answer model.
+$wpdb->row = null; $profile = []; $lookup = $one;
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+LISUN_Online_Chat_Manual_Index::$software = [];
+LISUN_Online_Chat_Email::$ok = true;
+turn('PILS333333'); turn('It does not start'); turn('yes');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide', 'still gate setup: guide');
+$before = LISUN_Online_Chat_Engine::$n;
+LISUN_Online_Chat_Manual_Index::$hits = [];
+LISUN_Online_Chat_Manual_Index::$software = ['- LMS-6000: https://example.test/lms-software'];
+$r = turn('still not working');
+verify_step(LISUN_Online_Chat_Engine::$n === $before, 'still follow-up with no manual excerpt does not call the answer model');
+verify_step(in_array($as::get_state('test')['flow']['stage'] ?? '', ['handoff', 'handoff_pending'], true), 'still follow-up with no manual excerpt hands off');
+verify_step(strpos($r['response'], 'passed this') !== false || strpos($r['response'], 'trying to notify') !== false, 'still follow-up without evidence returns handoff text');
+LISUN_Online_Chat_Manual_Index::$software = [];
+
+// Review: stored verification boundary keeps current-order history after marker leaves the window.
+$wpdb->row = null; $profile = []; $lookup = $one;
+turn('PILS333333');                                   // verified, no form text → flow describe
+$as::note_verification_boundary('test', 500);
+verify_step((int) ($as::get_state('test')['flow']['verify_msg_id'] ?? 0) === 500, 'verification boundary message id stored');
+$hist = [
+    ['id' => 505, 'role' => 'assistant', 'content' => 'Previous assistant context about the current order'],
+    ['id' => 506, 'role' => 'user', 'content' => 'Earlier detail should stay in context'],
+    ['id' => 507, 'role' => 'user', 'content' => 'It does not start'],
+];
+$r = $as::handle('test', 'It does not start', $profile, 'after_sale', $hist);
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'Earlier detail should stay in context') !== false, 'history with id >= boundary is kept when no marker is in the window');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'boundary-filtered history → planner confirmation');
+
+// Review: replacement PI must not replay the old form application — use the new message description.
+$wpdb->row = null; $profile = ['application' => 'THE OLD FORM PROBLEM display is black']; $lookup = $one;
+turn('PILS333333');                                   // initial verification uses form application
+$lookup = ['ok' => true, 'found' => true, 'order' => ['code' => 'PILS444444', 'id' => '4', 'shipped' => true,
+    'contract_date' => '2020-01-01', 'items' => [['code' => 'AA-12', 'name' => 'Second', 'quantity' => 1]]]];
+$r = turn('PILS444444 has a broken fan');
+verify_step((string) ($as::get_state('test')['pi_number'] ?? '') === 'PILS444444', 'replacement PI verified');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'has a broken fan') !== false, 'replacement PI uses the new message description');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'THE OLD FORM PROBLEM') === false, 'replacement PI does not replay the old form application');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'replacement description reaches planner confirmation');
+
+// Review: resetting flow for a new problem must preserve the verification boundary.
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+$as::note_verification_boundary('test', 800);
+turn('yes');   // confirm → manual guide attempts=1
+verify_step((int) ($as::get_state('test')['flow']['attempts'] ?? 0) === 1, 'boundary setup: guide attempts=1');
+turn('new problem about sensor');
+verify_step((int) ($as::get_state('test')['flow']['verify_msg_id'] ?? 0) === 800, 'flow reset for a new problem keeps verify_msg_id');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'new problem reaches planner confirmation');
+
+// Review: a symptom supplied with the initial PI message is used (form is fallback).
+$wpdb->row = null; $profile = ['application' => 'THE OLD FORM PROBLEM display is black']; $lookup = $one;
+$r = turn('PILS333333 has a broken fan');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'has a broken fan') !== false, 'initial PI message description consumed');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'THE OLD FORM PROBLEM') === false, 'initial PI message description preferred over older form text');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'initial message description → confirmation');
+$wpdb->row = null; $profile = []; $lookup = $one;
+$r = turn('PILS333333 has a broken fan');
+verify_step(stripos($r['response'], "What's going on with it?") === false, 'blank form + PI message symptom does not ask what is going on');
+
+// Review: attachments uploaded while describing survive the confirmation turn.
+$wpdb->row = null; $profile = ['application' => 'It does not start']; $lookup = $one;
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+$imgs2 = ['https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_evidence.png'];
+$docs2 = [['filename' => 'diag2.txt', 'mime' => 'text/plain', 'text' => 'ERROR E99 fan locked']];
+$r = $as::handle('test', 'PILS333333', $profile, 'after_sale', [], $imgs2, $docs2);
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'attachments setup: describe → confirm');
+verify_step((($as::get_state('test')['flow']['pending_attachments']['images'] ?? []) === $imgs2), 'pending attachments stored across confirmation');
+$r = turn('yes');
+verify_step(LISUN_Online_Chat_Engine::$lastImages === $imgs2, 'attachments restored for the confirmed answer (images)');
+verify_step(LISUN_Online_Chat_Engine::$lastDocs === $docs2, 'attachments restored for the confirmed answer (documents)');
+verify_step(LISUN_Online_Chat_LLM_Failover::$lastImages === $imgs2, 'confirmation planner receives the evidence images');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'ERROR E99') !== false, 'confirmation planner receives the extracted document text');
+verify_step(empty($as::get_state('test')['flow']['pending_attachments']), 'pending attachments cleared after the confirmed answer');
+
+// Review: clarify (ready=false) then immediate clear answer must also restore the evidence.
+$wpdb->row = null; $profile = []; $lookup = $one;
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+$imgs3 = ['https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_evidence3.png'];
+$docs3 = [['filename' => 'diag3.txt', 'mime' => 'text/plain', 'text' => 'ERROR E123 fan stuck']];
+$r = $as::handle('test', 'PILS333333 vague noise coming from rear', $profile, 'after_sale', [], $imgs3, $docs3);
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'describe', 'attachments+ready=false stays describe');
+verify_step((($as::get_state('test')['flow']['pending_attachments']['images'] ?? []) === $imgs3), 'pending attachments stored after ready=false');
+$r = turn('CLEAR CASE: it does not start');
+verify_step(LISUN_Online_Chat_Engine::$lastImages === $imgs3, 'evidence restored in describe path (images)');
+verify_step(LISUN_Online_Chat_Engine::$lastDocs === $docs3, 'evidence restored in describe path (documents)');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide', 'clarification → clear answer reaches guide');
+
+// Review: PI-only boilerplate must fall back to the form description.
+$wpdb->row = null; $profile = ['application' => 'display is black']; $lookup = $one;
+$r = turn('Here is my PI number: PILS333333');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'display is black') !== false, 'PI-only boilerplate falls back to form description');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'Here is my') === false, 'boilerplate leftover not used as the symptom');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'boilerplate PI message → form description → confirmation');
+
+// Review: evidence survives waiting for device selection on multi-device orders.
+$wpdb->row = null; $profile = ['application' => 'It does not start']; $lookup = $valid;
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+$imgs4 = ['https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_evidence4.png'];
+$docs4 = [['filename' => 'diag4.txt', 'mime' => 'text/plain', 'text' => 'ERROR E321 fan locked']];
+$r = $as::handle('test', 'PILS111111', $profile, 'after_sale', [], $imgs4, $docs4);
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'choose_device', 'multi-device + evidence → choose_device');
+verify_step((($as::get_state('test')['flow']['pending_attachments']['images'] ?? []) === $imgs4), 'evidence stored while awaiting device selection');
+$r = turn('2');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12', 'device 2 selected');
+verify_step(LISUN_Online_Chat_LLM_Failover::$lastImages === $imgs4, 'planner receives evidence after device selection');
+$r = turn('yes');
+verify_step(LISUN_Online_Chat_Engine::$lastImages === $imgs4 && LISUN_Online_Chat_Engine::$lastDocs === $docs4, 'engine receives evidence after device selection + confirmation');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide', 'device selection → confirmation → guide');
+
+// Review: a mixed device-selection reply must consume the pending description too.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+$r = turn('PILS111111 the display is black');
+verify_step(strpos((string) ($as::get_state('test')['flow']['form_pending'] ?? ''), 'display is black') !== false, 'mixed setup: pending description stored');
+$r = turn('AA-12, only during startup');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'the display is black') !== false, 'mixed device-selection reply consumes pending description');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'only during startup') !== false, 'mixed reply new symptom details also reach planner');
+verify_step(empty($as::get_state('test')['flow']['form_pending']), 'pending description cleared after mixed selection');
+
+// Review: new evidence uploaded during clarification merges with pending evidence.
+$wpdb->row = null; $profile = []; $lookup = $one;
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+$imgA = 'https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_evidence5a.png';
+$imgB = 'https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_evidence5b.png';
+$docA = ['filename' => 'diag5a.txt', 'mime' => 'text/plain', 'text' => 'ERROR A first report'];
+$docB = ['filename' => 'diag5b.txt', 'mime' => 'text/plain', 'text' => 'ERROR B clarification'];
+$r = $as::handle('test', 'PILS333333 vague noise', $profile, 'after_sale', [], [$imgA], [$docA]);
+verify_step((($as::get_state('test')['flow']['pending_attachments']['images'] ?? []) === [$imgA]), 'merge setup: pending image A stored');
+$r = $as::handle('test', 'It does not start', $profile, 'after_sale', [], [$imgB], [$docB]);
+verify_step((($as::get_state('test')['flow']['pending_attachments']['images'] ?? []) === [$imgA, $imgB]), 'pending attachments merge images across clarification');
+verify_step(count($as::get_state('test')['flow']['pending_attachments']['documents'] ?? []) === 2, 'pending attachments merge documents across clarification');
+$r = turn('yes');
+verify_step(LISUN_Online_Chat_Engine::$lastImages === [$imgA, $imgB], 'engine receives both images after clarification merge');
+verify_step(count(LISUN_Online_Chat_Engine::$lastDocs ?? []) === 2, 'engine receives both documents after clarification merge');
+
+// Review: a numeric diagnostic reading is not a device-selection reply.
+$wpdb->row = null; $profile = []; $lookup = $one;
+$r = turn('PILS333333');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'describe', 'numeric reading setup: describe');
+$r = turn('vague noise');
+verify_step(strpos($r['response'], 'What exactly is happening?') !== false, 'numeric reading setup: planner asks clarification');
+$r = turn('220');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, "Customer's latest message: 220") !== false, 'numeric clarification reply reaches the description planner');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'numeric clarification reply continues describe flow');
+verify_step(strpos($r['response'], "What's it doing?") === false, 'numeric reading is not treated as device selection ack');
+
+// Review: symptom + evidence sent while still awaiting device selection must be kept.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+$r = turn('PILS111111');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'choose_device', 'waiting-selection evidence setup: choose_device');
+$img6 = 'https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_evidence6.png';
+$doc6 = ['filename' => 'diag6.txt', 'mime' => 'text/plain', 'text' => 'ERROR E456 waiting evidence'];
+$r = $as::handle('test', 'the display is black', $profile, 'after_sale', [], [$img6], [$doc6]);
+verify_step(strpos((string) ($as::get_state('test')['flow']['form_pending'] ?? ''), 'display is black') !== false, 'awaiting-selection symptom saved as form_pending');
+verify_step((($as::get_state('test')['flow']['pending_attachments']['images'] ?? []) === [$img6]), 'awaiting-selection attachments saved');
+$r = turn('2');
+verify_step(LISUN_Online_Chat_LLM_Failover::$lastImages === [$img6], 'planner gets awaiting-selection evidence after device choice');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'display is black') !== false, 'planner gets awaiting-selection symptom after device choice');
+$r = turn('yes');
+verify_step(LISUN_Online_Chat_Engine::$lastImages === [$img6] && LISUN_Online_Chat_Engine::$lastDocs === [$doc6], 'engine gets awaiting-selection evidence after device choice');
+
+// Review: plain yes/no clarification replies must go back to the description planner.
+$wpdb->row = null; $profile = []; $lookup = $one;
+$r = turn('PILS333333');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'describe', 'yes clarification setup: describe');
+$r = turn('vague noise');
+verify_step(strpos($r['response'], 'What exactly is happening?') !== false, 'yes clarification setup: planner asks yes/no');
+$r = turn('yes');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, "Customer's latest message: yes") !== false, 'yes clarification reply reaches the description planner');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'yes clarification reply continues describe flow');
+verify_step(strpos($r['response'], "What's it doing?") === false, 'yes reply is not treated as device-selection ack');
+
+// Review: intake details accumulate while awaiting device selection.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+$img7a = 'https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_evidence7a.png';
+$img7b = 'https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_evidence7b.png';
+$doc7a = ['filename' => 'diag7a.txt', 'mime' => 'text/plain', 'text' => 'ERROR 7A first intake'];
+$doc7b = ['filename' => 'diag7b.txt', 'mime' => 'text/plain', 'text' => 'ERROR 7B second intake'];
+$r = $as::handle('test', 'PILS111111 the display is black', $profile, 'after_sale', [], [$img7a], [$doc7a]);
+verify_step((($as::get_state('test')['flow']['pending_attachments']['images'] ?? []) === [$img7a]), 'intake setup: first image stored');
+$r = $as::handle('test', 'Only during startup', $profile, 'after_sale', [], [$img7b], [$doc7b]);
+$pend7 = (string) ($as::get_state('test')['flow']['form_pending'] ?? '');
+verify_step(strpos($pend7, 'the display is black') !== false && strpos($pend7, 'Only during startup') !== false, 'intake descriptions accumulate while awaiting device selection');
+verify_step((($as::get_state('test')['flow']['pending_attachments']['images'] ?? []) === [$img7a, $img7b]), 'intake images merge across awaiting-selection turns');
+verify_step(count($as::get_state('test')['flow']['pending_attachments']['documents'] ?? []) === 2, 'intake documents merge across awaiting-selection turns');
+$r = turn('2');
+verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'the display is black') !== false && strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'Only during startup') !== false, 'planner sees both accumulated intake descriptions after device choice');
+verify_step(LISUN_Online_Chat_LLM_Failover::$lastImages === [$img7a, $img7b], 'planner sees merged intake images after device choice');
+
+// Review: a Chinese LLM clarification in an English conversation is rewritten in English.
+$wpdb->row = null; $profile = []; $lookup = $one;
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+turn('PILS333333');
+turn('It does not start');
+turn('yes');                                   // → guide
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide', 'language guard setup: guide');
+$r = turn('chinese test');
+verify_step(!preg_match('/\p{Han}/u', $r['response']), 'Chinese planner reply is not shown in an English conversation');
+verify_step(strpos($r['response'], 'first time you have calibrated') !== false, 'Chinese planner reply is rewritten to English');
+
+// Review: a second PI in the same message must not leak into the saved description.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+turn('PILS111111');                           // initial verified → choose_device (two items)
+$two = $valid; $two['order']['code'] = 'PILS20210314'; $lookup = $two;
+$r = turn('PILS20210314 and PILS20250297');
+verify_step((string) ($as::get_state('test')['pi_number'] ?? '') === 'PILS20210314', 'replacement PI verified from the two-PI message');
+verify_step(empty($as::get_state('test')['flow']['form_pending']), 'secondary PI is stripped and not stored as a symptom');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'choose_device', 'two-PI message leaves a clean device-selection state');
+
+// Review: failed PI switch must not make the next verification "initial" again.
+$wpdb->row = null; $profile = ['application' => 'display is black']; $lookup = $one;
+$r = turn('PILS333333');
+verify_step(($as::get_state('test')['pi_number'] ?? '') === 'PILS333333', 'switch-fail setup: order A verified');
+$lookup = ['ok' => true, 'found' => false];
+$r = turn('PILS999999');
+verify_step($as::get_state('test') === null, 'failed PI switch invalidates the old verification');
+$b = $one; $b['order']['code'] = 'PILS777777'; $lookup = $b;
+$r = turn('PILS777777');
+verify_step(($as::get_state('test')['pi_number'] ?? '') === 'PILS777777', 'correct PI B verified after a failed switch');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'describe', 'order B starts in describe without the old form confirmation');
+verify_step(empty($as::get_state('test')['flow']['summary']) && empty($as::get_state('test')['flow']['confirmation']), 'old form description is not carried into order B');
+
+// Review: an active device switch drops the previous device's evidence.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+turn('PILS111111'); turn('AA-1');
+$img8 = 'https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_evidence8.png';
+$doc8 = ['filename' => 'diag8.txt', 'mime' => 'text/plain', 'text' => 'ERROR 8 device A evidence'];
+$r = $as::handle('test', 'screen is black', $profile, 'after_sale', [], [$img8], [$doc8]);
+verify_step((($as::get_state('test')['flow']['pending_attachments']['images'] ?? []) === [$img8]), 'switch-device setup: device A evidence pending');
+$r = turn('AA-12 fan is noisy');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12', 'active switch to device B selected');
+verify_step(LISUN_Online_Chat_LLM_Failover::$lastImages === [] && strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'ERROR 8') === false, 'device A evidence is not sent to the planner after an active switch');
+verify_step(empty($as::get_state('test')['flow']['pending_attachments']), 'device A pending attachments are cleared on active switch');
+
+// Review: an image uploaded together with the device selection is kept.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+turn('PILS111111');
+$img9 = 'https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_evidence9.png';
+$doc9 = ['filename' => 'diag9.txt', 'mime' => 'text/plain', 'text' => 'ERROR 9 selection turn upload'];
+$r = $as::handle('test', '2', $profile, 'after_sale', [], [$img9], [$doc9]);
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12', 'selection+upload: device chosen');
+verify_step((($as::get_state('test')['flow']['pending_attachments']['images'] ?? []) === [$img9]), 'selection+upload: evidence saved before the ack returns');
+verify_step(count($as::get_state('test')['flow']['pending_attachments']['documents'] ?? []) === 1, 'selection+upload: document saved too');
+$r = turn('It does not start');
+verify_step(LISUN_Online_Chat_LLM_Failover::$lastImages === [$img9] && strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'ERROR 9') !== false, 'selection+upload: next planner turn receives the evidence');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'confirm', 'selection+upload: next description proceeds to confirmation');
+
+// Review: fixed after-sale copy is configurable; default handoff text is one short sentence.
+verify_step($as::handoff_text() === "Thanks — I've passed this to our after-sales team.", 'default handoff text is a single short sentence');
+$GLOBALS['as_options']['lisun_online_aftersale_handoff_text'] = 'Custom handoff copy.';
+verify_step($as::handoff_text() === 'Custom handoff copy.', 'handoff text config option is honored');
+unset($GLOBALS['as_options']['lisun_online_aftersale_handoff_text']);
+$GLOBALS['as_options']['lisun_online_aftersale_handoff_pending_text'] = 'Custom pending copy.';
+verify_step($as::handoff_pending_text() === 'Custom pending copy.', 'handoff pending text config option is honored');
+unset($GLOBALS['as_options']['lisun_online_aftersale_handoff_pending_text']);
+verify_step(strpos($as::handoff_text(), 'specialist') === false && substr_count(trim($as::handoff_text()), '.') === 1, 'handoff text has no specialist/contact follow-up sentence');

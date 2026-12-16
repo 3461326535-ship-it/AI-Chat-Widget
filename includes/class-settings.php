@@ -102,6 +102,14 @@ class LISUN_Online_Chat_Settings {
             'description' => '表单提交后 AI 第一句话。占位符: {name} 客户名、{agent_name} 客服姓名、{agent_title} 客服职位'
         ]);
 
+        // ERP 售后验证（内网 HTTP 接口）
+        add_settings_section('lisun_online_erp', 'ERP 售后验证', function() {
+            echo '<p class="description">售后对话会通过内网 ERP 的只读接口验证客户的 PI 号码，读取该订单的产品，再检索对应型号的说明书。密码仅保存在本站数据库，不会发给大模型。</p>';
+        }, 'lisun-online-chat');
+        self::add_field('lisun_online_erp_url', 'ERP 地址', 'erp', 'text', ['description' => '内网 ERP 的基础地址，例如 http://ERP服务器IP:端口（含 http://，不要带尾斜杠）']);
+        self::add_field('lisun_online_erp_user', 'ERP 账号', 'erp', 'text');
+        self::add_field('lisun_online_erp_pass', 'ERP 密码', 'erp', 'password');
+
         // SMTP 服务器
         add_settings_section('lisun_online_smtp', 'SMTP 服务器 (可选)', function() {
             echo '<p class="description">配置外部 SMTP 服务器来发送线索通知邮件。留空则使用 WordPress 默认邮件服务。</p>';
@@ -261,6 +269,24 @@ class LISUN_Online_Chat_Settings {
         self::add_field('lisun_online_widget_welcome_msg', '欢迎消息', 'widget_content', 'textarea', ['rows' => '4']);
         self::add_field('lisun_online_widget_nudge_msg', '提醒消息', 'widget_content', 'textarea', ['rows' => '2']);
         self::add_field('lisun_online_widget_close_msg', '关闭消息', 'widget_content', 'textarea', ['rows' => '3']);
+        self::add_field('lisun_online_widget_nudge_msg_aftersale', '提醒消息（售后）', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_widget_close_msg_aftersale', '关闭消息（售后）', 'widget_content', 'textarea', ['rows' => '3']);
+        self::add_field('lisun_online_fallback_msg', '接口失败兜底（小窗）', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_handoff_text', '售后转人工成功文案', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_handoff_pending_text', '售后转人工等待文案', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_ask_pi_text', '售后 — 询问 PI', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_not_found_text', '售后 — 找不到订单（{pi} 占位）', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_unavailable_text', '售后 — 订单系统不可用', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_no_products_text', '售后 — 订单无产品', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_invalid_number_text', '售后 — 无效设备编号', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_which_device_text', '售后 — 询问哪台设备', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_clarify_text', '售后 — 请求补充说明', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_confirm_unclear_text', '售后 — 确认失败兜底', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_guide_unclear_text', '售后 — 故障分类不明兜底', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_solved_text', '售后 — 已解决文案', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_manual_unavailable_text', '售后 — 说明书不可用', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_download_text', '售后 — 下载链接回复（{code}/{links} 占位）', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_download_clarify_text', '售后 — 下载/安装意图澄清', 'widget_content', 'textarea', ['rows' => '2']);
 
         // 挂件外观
         add_settings_section('lisun_online_widget_appearance', '挂件外观', null, 'lisun-online-chat');
@@ -658,6 +684,10 @@ class LISUN_Online_Chat_Settings {
         <div class="card">
             <h3 class="card-title" style="margin-bottom:12px">聊天行为</h3>
             <?php self::render_section_fields('lisun_online_behavior'); ?>
+        </div>
+        <div class="card">
+            <h3 class="card-title" style="margin-bottom:12px">ERP 售后验证</h3>
+            <?php self::render_section_fields('lisun_online_erp'); ?>
         </div>
         <?php
     }

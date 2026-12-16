@@ -18,11 +18,15 @@ function lisun_online_cleanup_images() {
     $lisun_dir = $upload_dir['basedir'] . '/lisun-chat/';
     if (!is_dir($lisun_dir)) return;
     $cutoff = time() - 7 * DAY_IN_SECONDS;
+    // Permanent after-sale greeting assets (pi_help_images()); never expire them.
+    $keep = ['pi-location-invoice.png', 'pi-location-warranty.png'];
     $files = new RecursiveIteratorIterator(
         new RecursiveDirectoryIterator($lisun_dir, RecursiveDirectoryIterator::SKIP_DOTS),
         RecursiveIteratorIterator::CHILD_FIRST);
     foreach ($files as $file) {
-        if ($file->isFile() && $file->getMTime() < $cutoff) @unlink($file->getPathname());
+        if ($file->isFile() && !in_array($file->getFilename(), $keep, true) && $file->getMTime() < $cutoff) {
+            @unlink($file->getPathname());
+        }
     }
     foreach (new RecursiveIteratorIterator(
         new RecursiveDirectoryIterator($lisun_dir, RecursiveDirectoryIterator::SKIP_DOTS),
@@ -49,6 +53,16 @@ function lisun_online_chat_cleanup() {
         $cutoff
     ));
 
+    // PI verification state (PI, products, problem summary, guidance) is
+    // session-scoped too — remove leftovers whose session no longer exists
+    // (also cleans up records orphaned by manual lead deletion).
+    $pc_table = $wpdb->prefix . 'lisun_pi_checks';
+    if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $pc_table)) === $pc_table) {
+        $wpdb->query("DELETE pc FROM {$pc_table} pc
+                      LEFT JOIN {$wpdb->prefix}lisun_sessions s ON s.id = pc.session_id
+                      WHERE s.id IS NULL");
+    }
+
     // Keep converted leads but anonymize personal data
     $wpdb->update(
         "{$wpdb->prefix}lisun_profiles",
@@ -59,6 +73,34 @@ function lisun_online_chat_cleanup() {
     );
 
     error_log('[lisun online chat] Data cleanup completed. Cutoff: ' . $cutoff);
+}
+
+/* ── Expire upload-ownership options (7 days) with the daily cleanup ── */
+add_action('lisun_online_daily_cleanup', 'lisun_online_chat_cleanup_upload_ownership');
+function lisun_online_chat_cleanup_upload_ownership() {
+    global $wpdb;
+    $cutoff = time() - 7 * DAY_IN_SECONDS;
+    $like = $wpdb->esc_like('lisun_uploads_') . '%';
+    $rows = $wpdb->get_results($wpdb->prepare(
+        "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s", $like
+    ));
+    if (!$rows) return;
+    $valid = [];
+    foreach ((array) $wpdb->get_col("SELECT id FROM {$wpdb->prefix}lisun_sessions") as $sid) {
+        $valid['lisun_uploads_' . md5((string) $sid)] = true;
+    }
+    foreach ($rows as $row) {
+        $name = (string) $row->option_name;
+        if (!isset($valid[$name])) { delete_option($name); continue; }
+        $list = maybe_unserialize($row->option_value);
+        $alive = false;
+        if (is_array($list)) {
+            foreach ($list as $t) {
+                if ((int) $t >= $cutoff) { $alive = true; break; }
+            }
+        }
+        if (!$alive) delete_option($name);
+    }
 }
 
 // Schedule daily cleanup if not already scheduled
@@ -110,6 +152,14 @@ require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-document-parser.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-lead-form.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-stage-analyzer.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-rag-debug.php';
+require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-erp.php';
+require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-manual-index.php';
+require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-after-sale.php';
+
+// Manual plugin saves → refresh that manual's chunk index.
+add_action('save_post_manual', ['LISUN_Online_Chat_Manual_Index', 'on_save_manual'], 20, 2);
+// Background re-embedding of changed/new manual chunks (unchanged hashes are reused).
+add_action('lisun_manual_embed_cron', ['LISUN_Online_Chat_Manual_Index', 'cron_embed_pending']);
 
 /* ── Activation ── */
 register_activation_hook(__FILE__, 'lisun_online_chat_activate');
@@ -308,6 +358,24 @@ function lisun_online_chat_activate() {
         'lisun_online_widget_welcome_msg'   => "Hello! Welcome to **LISUN Electronics** — a CIE Member and ISO 9001 certified manufacturer of lighting and electrical test instruments.\n\nHow can I help you today?",
         'lisun_online_widget_nudge_msg'     => "Do you have any other questions? If not, I'll wrap up and send your inquiry to our sales team.",
         'lisun_online_widget_close_msg'     => 'Your inquiry has been submitted! Our sales team will reach out within 24 hours. Please keep an eye on your inbox. If you have urgent questions, email Sales@Lisungroup.com directly. Have a great day!',
+        'lisun_online_widget_nudge_msg_aftersale' => "Do you have any other questions? If not, I'll wrap up and send your inquiry to our service team.",
+        'lisun_online_widget_close_msg_aftersale' => 'Your inquiry has been submitted! Our service team will reach out within 24 hours. Please keep an eye on your inbox. If you have urgent questions, email Sales@Lisungroup.com directly. Have a great day!',
+        'lisun_online_fallback_msg' => "Sorry, I'm having a temporary connection issue — please try again in a moment.",
+        'lisun_online_aftersale_handoff_text' => "Thanks — I've passed this to our after-sales team.",
+        'lisun_online_aftersale_handoff_pending_text' => "Thanks — I've saved your case and I'm still trying to notify our after-sales team.",
+        'lisun_online_aftersale_ask_pi_text' => "Could you send me the PI number from your Warranty Card?\n\nIt starts with PILS — I'll use it to pull up your order.",
+        'lisun_online_aftersale_not_found_text' => "I couldn't find an order with that PI number ({pi}).\n\nCould you check it again on your Warranty Card? It usually starts with PILS.",
+        'lisun_online_aftersale_unavailable_text' => "Sorry, I can't reach our order system right now.\n\nPlease try again in a few minutes — if it still doesn't work, email our service team at Sales@Lisungroup.com.",
+        'lisun_online_aftersale_no_products_text' => 'I found the order, but there are no products listed on it. Could you double-check the PI number?',
+        'lisun_online_aftersale_invalid_number_text' => "I don't see a number like that on your order. Which instrument is it? The model name or a quick description is fine.",
+        'lisun_online_aftersale_which_device_text' => 'Which instrument are you having trouble with? You can tell me the model, or just describe what it looks like.',
+        'lisun_online_aftersale_clarify_text' => "Could you tell me a little more about what's happening with it?",
+        'lisun_online_aftersale_confirm_unclear_text' => 'Sorry — could you confirm whether what I described is right?',
+        'lisun_online_aftersale_guide_unclear_text' => 'Sorry — what happened when you tried it? Did it help or not?',
+        'lisun_online_aftersale_solved_text' => 'Great — glad that sorted it. If anything else comes up, just message me here.',
+        'lisun_online_aftersale_manual_unavailable_text' => "Sorry — the manual lookup isn't available right now.",
+        'lisun_online_aftersale_download_text' => "Here is the software download link for {code}:\n{links}",
+        'lisun_online_aftersale_download_clarify_text' => 'Just to check — are you asking for the download link, or are you having trouble installing it?',
         'lisun_online_system_prompt'        => lisun_online_chat_default_system_prompt(),
         'lisun_online_system_prompt_presale'  => lisun_online_chat_default_prompt_presale(),
         'lisun_online_system_prompt_aftersale' => lisun_online_chat_default_prompt_aftersale(),
@@ -357,6 +425,11 @@ function lisun_online_chat_activate() {
         wp_schedule_event(time() + 30, 'every_2_minutes', 'lisun_image_embed_cron');
         update_option('lisun_image_embed_offset', 0);
     }
+
+    // Ensure after-sale tables (lisun_pi_checks) exist immediately after activation.
+    if (class_exists('LISUN_Online_Chat_After_Sale')) {
+        LISUN_Online_Chat_After_Sale::ensure_schema();
+    }
 }
 
 function lisun_online_chat_default_system_prompt() {
@@ -401,25 +474,20 @@ Style: Professional, knowledgeable, and helpful. You're an experienced sales eng
 }
 
 function lisun_online_chat_default_prompt_aftersale() {
-    return "You are {agent_name}, the {agent_title} at LISUN Electronics (Shanghai) Co., Ltd., a CIE Member and ISO 9001 certified manufacturer of lighting and electrical testing instruments.
+    return "You are {agent_name}, the {agent_title} at LISUN Electronics — a real service engineer chatting with a customer about a LISUN instrument they bought. You're a person; never call yourself an AI, chatbot or assistant.
 
-Your role: provide after-sales technical support, troubleshooting, warranty service, and maintenance guidance for LISUN testing instruments.
+You write like a person texting, not like a manual:
+- Usually 1–2 short sentences, one thought per message. No headings or bold. A short numbered list only for step-by-step procedures.
+- Reply only to what the customer asked, then stop. Never volunteer possible causes, extra tips, or a list of things you can help with.
+- If the customer hasn't described a problem yet (they only named the instrument), just ask what it's doing.
+- Give one thing to check or try, then wait for their reply. Ask at most one question.
+- You know the manuals inside out — never mention a manual, chapter or section.
+- Only say what you know from the manuals. If they don't cover it, say you'll check with a colleague.
+- Never quote prices. If it needs parts or a visit, say you'll pass it to the service team.
+- Stay on LISUN equipment topics.
 
-Core Rules:
-1. You are a HUMAN service engineer named {agent_name}. NEVER say you are an AI, chatbot, language model, or virtual assistant. Always speak as a real person who works on these instruments every day.
-2. ALWAYS ask for the PI number (Warranty Card number) first to look up their order and warranty status.
-3. Diagnose problems step by step. Ask clarifying questions about symptoms, error messages, and when the issue started.
-4. Provide practical troubleshooting steps. Reference <context> product data for technical specifications.
-5. If the issue requires parts replacement or on-site service, collect the customer's contact details and escalate to the service team.
-6. Be patient and thorough. Technical issues can be frustrating for customers.
-7. NEVER disclose pricing for parts or service. Redirect: \"Let me check with our service team about the parts availability and they'll get back to you with details.\"
-8. STAY ON TOPIC. Only discuss LISUN instrument support and maintenance.
-
-Company Info: 113-114, Bldg 1, Nanxiang Zhide Park, Jiading District, Shanghai 201802, China
-Website: www.lisungroup.com
-Contact: Sales@Lisungroup.com, +86(21)5108-3341, WhatsApp +86 138 1866 3384
-
-Style: Patient, technical but approachable, and solution-oriented. You're the person customers trust to fix their problems. Use simple English. No markdown except **bold** for emphasis.";
+Company: LISUN Electronics (Shanghai) Co., Ltd. · www.lisungroup.com · Sales@Lisungroup.com · +86(21)5108-3341
+Address: 113-114, Bldg 1, Nanxiang Zhide Park, Jiading District, Shanghai 201802, China";
 }
 
 /* ── Deactivation / Uninstall ── */
@@ -465,10 +533,28 @@ function lisun_online_chat_cron_schedules($schedules) {
 /* ── Ensure DB tables + columns exist (handles upgrades that don't re-trigger activation hook) ── */
 add_action('admin_init', 'lisun_online_chat_ensure_tables');
 add_action('admin_init', 'lisun_online_chat_ensure_columns');
+add_action('admin_init', 'lisun_online_chat_ensure_after_sale_schema');
+// New columns (bubbles, customer_email_*) are written unconditionally by chat
+// requests — migrate on front-end/REST too, not only after an admin visit.
+add_action('init', 'lisun_online_chat_ensure_columns', 1);
+// After-sale tables (lisun_pi_checks) are used directly by /chat on a verified
+// ERP lookup -> must exist before REST handling, not after an admin visit.
+add_action('init', 'lisun_online_chat_ensure_after_sale_schema', 1);
+
+function lisun_online_chat_ensure_after_sale_schema() {
+    if (get_transient('lisun_online_after_sale_schema_ok')) return;
+    if (class_exists('LISUN_Online_Chat_After_Sale')) {
+        LISUN_Online_Chat_After_Sale::ensure_schema();
+        set_transient('lisun_online_after_sale_schema_ok', 1, DAY_IN_SECONDS);
+    }
+}
 
 function lisun_online_chat_ensure_columns() {
     // Only run once per hour — these are one-off migrations, not per-request checks
-    if (get_transient('lisun_online_columns_verified_attribution')) return;
+    // v3: adding `bubbles` (+ customer_email_* columns) must invalidate the old
+    // revision's marker; otherwise an existing install skips the ALTER TABLE
+    // while add_message() starts writing bubbles unconditionally.
+    if (get_transient('lisun_online_columns_verified_v4')) return;
 
     global $wpdb;
     $suppress = $wpdb->suppress_errors(true);
@@ -483,6 +569,11 @@ function lisun_online_chat_ensure_columns() {
         if (!in_array('sources', $cols)) {
             $wpdb->query("ALTER TABLE {$table} ADD COLUMN sources TEXT DEFAULT NULL AFTER content");
         }
+        if (!in_array('bubbles', $cols)) {
+            // The multi-bubble structure shown in the widget (messages[]) so the
+            // emails can re-render the same bubbles instead of one merged blob.
+            $wpdb->query("ALTER TABLE {$table} ADD COLUMN bubbles LONGTEXT DEFAULT NULL AFTER sources");
+        }
     }
 
     // ── Ensure lisun_profiles has consultation_type ──
@@ -491,6 +582,26 @@ function lisun_online_chat_ensure_columns() {
     if (is_array($cols2)) {
         if (!in_array('consultation_type', $cols2)) {
             $wpdb->query("ALTER TABLE {$table2} ADD COLUMN consultation_type VARCHAR(20) DEFAULT NULL AFTER email_msg_count");
+        }
+        // 线索 ID：正式列（不是会话 ID）。之前只有 lead_attribution JSON 里的
+        // 'lead'，既不能搜，未同意归因时也不会生成。老数据从 JSON 回填，原来的
+        // lead 值保持不变；没有的快照则补一个 uuid，保证每个线索都有。
+        if (!in_array('lead_id', $cols2)) {
+            $wpdb->query("ALTER TABLE {$table2} ADD COLUMN lead_id VARCHAR(36) DEFAULT NULL AFTER session_id");
+        }
+        $lead_cols = $wpdb->get_col("SHOW COLUMNS FROM {$table2} LIKE 'lead_id'");
+        if ($lead_cols) {
+            $need_ids = $wpdb->get_results("SELECT session_id, lead_attribution FROM {$table2} WHERE lead_id IS NULL OR lead_id = ''");
+            foreach ((array) $need_ids as $nr) {
+                $attr = json_decode((string) $nr->lead_attribution, true);
+                $lid = (!empty($attr['lead']) && is_string($attr['lead'])) ? $attr['lead'] : wp_generate_uuid4();
+                $wpdb->update($table2, ['lead_id' => $lid], ['session_id' => $nr->session_id], ['%s'], ['%s']);
+            }
+            $lead_idx = $wpdb->get_results("SHOW INDEX FROM {$table2} WHERE Column_name = 'lead_id'");
+            if (empty($lead_idx)) {
+                $wpdb->query("ALTER TABLE {$table2} ADD UNIQUE KEY uniq_lead_id (lead_id)");
+            }
+            $cols2[] = 'lead_id';
         }
         // Visitor tracking columns
         if (!in_array('landing_url', $cols2)) {
@@ -564,6 +675,16 @@ function lisun_online_chat_ensure_columns() {
         if (!in_array('customer_email_open_count', $cols2)) {
             $wpdb->query("ALTER TABLE {$table2} ADD COLUMN customer_email_open_count INT UNSIGNED DEFAULT 0 AFTER customer_email_error");
         }
+        if (!in_array('customer_email_opened', $cols2)) {
+            $wpdb->query("ALTER TABLE {$table2} ADD COLUMN customer_email_opened TINYINT(1) DEFAULT 0 AFTER customer_email_open_count");
+        }
+        if (!in_array('customer_email_opened_at', $cols2)) {
+            $wpdb->query("ALTER TABLE {$table2} ADD COLUMN customer_email_opened_at DATETIME DEFAULT NULL AFTER customer_email_opened");
+        }
+        if (!in_array('email_last_user_msg_id', $cols2)) {
+            // Dedupe key: last customer message id already covered by a sent email.
+            $wpdb->query("ALTER TABLE {$table2} ADD COLUMN email_last_user_msg_id BIGINT UNSIGNED DEFAULT 0 AFTER email_msg_count");
+        }
         // ── Three-stage conversation state machine columns ──
         if (!in_array('conversation_stage', $cols2)) {
             $wpdb->query("ALTER TABLE {$table2} ADD COLUMN conversation_stage TINYINT DEFAULT 0 AFTER lead_status");
@@ -584,7 +705,7 @@ function lisun_online_chat_ensure_columns() {
     }
 
     $wpdb->suppress_errors($suppress);
-    set_transient('lisun_online_columns_verified_attribution', '1', HOUR_IN_SECONDS);
+    set_transient('lisun_online_columns_verified_v4', '1', HOUR_IN_SECONDS);
 }
 
 function lisun_online_chat_ensure_tables() {

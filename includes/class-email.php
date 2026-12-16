@@ -167,6 +167,7 @@ class LISUN_Online_Chat_Email {
         // Build HTML (summary via LLM)
         $summary = self::generate_summary($fields, $messages);
         $html = self::build_email_html($session_id, $fields, $messages, $summary, $p);
+        list($html, $inline_images) = self::prepare_inline_images($html, $session_id);
 
         // Use PHPMailer directly for reliable delivery and error reporting
         // Ensure WordPress-bundled PHPMailer is loaded (lazy-loaded by wp_mail())
@@ -196,10 +197,16 @@ class LISUN_Online_Chat_Email {
             $mail->isHTML(true);
             $mail->Subject = $subject;
             $mail->Body    = $html;
+            foreach ($inline_images as $inline) {
+                $mail->addEmbeddedImage($inline['path'], $inline['cid'], $inline['name'], 'base64', $inline['mime']);
+            }
 
-            // Attach user-uploaded files (images + documents)
+            // Attach user-uploaded files (images are inline via CID now; documents stay attached)
+            $inline_paths = [];
+            foreach ($inline_images as $inline) $inline_paths[$inline['path']] = true;
             $attachments = self::collect_attachments_from_messages($messages);
             foreach ($attachments as $file_path => $display_name) {
+                if (isset($inline_paths[$file_path])) continue;
                 if (file_exists($file_path) && is_readable($file_path)) {
                     $mail->addAttachment($file_path, $display_name);
                 }
@@ -273,6 +280,7 @@ class LISUN_Online_Chat_Email {
 
         // Build HTML from template
         $html = self::build_customer_recap_html($session_id, $profile, $messages);
+        list($html, $inline_images) = self::prepare_inline_images($html, $session_id);
 
         $name = $profile['name'] ?? $customer_email;
         $subject = 'Your Conversation Recap — LISUN GROUP';
@@ -298,6 +306,9 @@ class LISUN_Online_Chat_Email {
             $mail->isHTML(true);
             $mail->Subject = $subject;
             $mail->Body    = $html;
+            foreach ($inline_images as $inline) {
+                $mail->addEmbeddedImage($inline['path'], $inline['cid'], $inline['name'], 'base64', $inline['mime']);
+            }
 
             // Set Reply-To to sales team so customer can reply
             $reply_to = get_option('lisun_online_email_recipient_to', get_option('admin_email'));
@@ -416,8 +427,41 @@ HTML;
     }
 
     /**
+     * Bubbles for one stored message. New messages persist the same messages[]
+     * array the widget rendered (incl. the 'status' bubble). Old messages fall
+     * back to splitting the text on blank lines.
+     */
+    private static function message_bubbles($msg) {
+        $raw = $msg['bubbles'] ?? null;
+        $arr = null;
+        if (is_string($raw) && $raw !== '') $arr = json_decode($raw, true);
+        elseif (is_array($raw)) $arr = $raw;
+        if (!is_array($arr) || empty($arr)) {
+            $content = (string) ($msg['content'] ?? '');
+            if ($content === '') return [];
+            if (($msg['role'] ?? '') !== 'user' && class_exists('LISUN_Online_Chat_After_Sale')) {
+                $arr = LISUN_Online_Chat_After_Sale::text_to_messages($content);
+            } else {
+                $arr = [['type' => 'text', 'content' => $content]];
+            }
+        }
+        $out = [];
+        foreach ($arr as $b) {
+            if (is_array($b)) {
+                $text = $b['content'] ?? ($b['text'] ?? '');
+                $out[] = ['type' => (string) ($b['type'] ?? 'text'), 'content' => (string) $text];
+            } elseif (is_string($b) && $b !== '') {
+                $out[] = ['type' => 'text', 'content' => $b];
+            }
+        }
+        return $out;
+    }
+
+    /**
      * Format messages as customer-facing chat bubbles.
-     * Staff messages on the left (gray), customer messages on the right (blue).
+     * Uses the stored messages[] bubbles (multiple bubbles stay multiple,
+     * including the 'One moment…' one). Bubble width fits its content, like
+     * the internal notification mail, instead of a fixed 460px block.
      */
     private static function format_customer_transcript($messages) {
         if (empty($messages)) {
@@ -427,9 +471,6 @@ HTML;
         $html = '';
         foreach ($messages as $msg) {
             $is_user  = ($msg['role'] ?? '') === 'user';
-            $content  = esc_html($msg['content'] ?? '');
-            $content  = nl2br($content);
-            $content  = self::render_attachments_in_text($content);
 
             // Time
             $timestamp = $msg['created_at'] ?? $msg['timestamp'] ?? '';
@@ -443,30 +484,36 @@ HTML;
                 } catch (\Throwable $e) { $time = ''; }
             }
 
-            if ($is_user) {
-                // Customer message — right-aligned, blue bubble
-                $html .= <<<BUBBLE
-    <div style="margin-bottom:20px;">
-      <div style="max-width:460px;margin-left:auto;">
-        <div style="font-size:11px;color:#9ca3af;margin-bottom:4px;text-align:right;">{$time}</div>
-        <div style="background:#3b82f6;padding:12px 16px;border-radius:16px 16px 4px 16px;font-size:14px;line-height:1.5;color:#fff;">
-          {$content}
-        </div>
+            $bubbles = self::message_bubbles($msg);
+            if (!$bubbles) $bubbles = [['type' => 'text', 'content' => (string) ($msg['content'] ?? '')]];
+            $n = count($bubbles);
+            foreach ($bubbles as $bi => $b) {
+                $btext = esc_html($b['content'] ?? '');
+                $btext = nl2br($btext);
+                $btext = self::render_attachments_in_text($btext);
+                $mb = ($bi === $n - 1) ? '20px' : '4px';
+                $time_html = $bi === 0
+                    ? '<div style="font-size:11px;color:#9ca3af;margin-bottom:4px;padding:0 4px;' . ($is_user ? 'text-align:right;' : '') . '">' . $time . '</div>'
+                    : '';
+                if ($is_user) {
+                    $html .= <<<BUBBLE
+    <div style="margin-bottom:{$mb};display:flex;flex-direction:column;align-items:flex-end;">
+      {$time_html}
+      <div style="max-width:460px;background:#3b82f6;padding:12px 16px;border-radius:16px 16px 4px 16px;font-size:14px;line-height:1.5;color:#fff;">
+        {$btext}
       </div>
     </div>
 BUBBLE;
-            } else {
-                // Staff/AI message — left-aligned, gray bubble
-                $html .= <<<BUBBLE
-    <div style="margin-bottom:20px;">
-      <div style="max-width:460px;">
-        <div style="font-size:11px;color:#9ca3af;margin-bottom:4px;">{$time}</div>
-        <div style="background:#f3f4f6;padding:12px 16px;border-radius:16px 16px 16px 4px;font-size:14px;line-height:1.5;color:#374151;">
-          {$content}
-        </div>
+                } else {
+                    $html .= <<<BUBBLE
+    <div style="margin-bottom:{$mb};display:flex;flex-direction:column;align-items:flex-start;">
+      {$time_html}
+      <div style="max-width:460px;background:#f3f4f6;padding:12px 16px;border-radius:16px 16px 16px 4px;font-size:14px;line-height:1.5;color:#374151;">
+        {$btext}
       </div>
     </div>
 BUBBLE;
+                }
             }
         }
 
@@ -933,6 +980,11 @@ PROMPT;
 
         $filtered = [];
         foreach ($sources as $src) {
+            // After-sales manual excerpts are the context the answer was built
+            // from; we deliberately tell the model NOT to quote section numbers
+            // or repeat the model code. The code-in-text heuristic below would
+            // therefore hide the real references. Keep manual sources as-is.
+            if (($src['categoryName'] ?? '') === 'Manual') { $filtered[] = $src; continue; }
             $matched  = false;
             $has_code = false;
 
@@ -1045,6 +1097,38 @@ PROMPT;
     }
 
     /**
+     * Convert remote <img src="http..."> tags to CID inline images for email and
+     * wrap each in a link to the original URL (clicking opens the full-size file).
+     *
+     * @return array{0:string,1:array<int,array{path:string,cid:string,name:string,mime:string}>}
+     */
+    private static function prepare_inline_images($html, $session_id = '') {
+        $embeds = [];
+        $seen = [];
+        if (stripos($html, '<img') === false) return [$html, $embeds];
+        $html = preg_replace_callback('/<img\b[^>]*>/i', function ($m) use (&$embeds, &$seen, $session_id) {
+            $tag = $m[0];
+            if (!preg_match('/\bsrc=(["\'])(.*?)\1/i', $tag, $sm)) return $tag;
+            $url = html_entity_decode($sm[2], ENT_QUOTES, 'UTF-8');
+            if (stripos($url, 'http') !== 0) return $tag;
+            $local = self::url_to_local_path($url);
+            if (!$local || !is_readable($local)) return $tag;
+            if (!self::is_valid_inline_image($url, $local, $session_id)) return $tag;
+            if (!isset($seen[$url])) {
+                $cid = 'lisun-img-' . substr(md5($url), 0, 16) . '@lisungroup.com';
+                $seen[$url] = $cid;
+                $ft = wp_check_filetype($local);
+                $embeds[] = ['path' => $local, 'cid' => $cid, 'name' => basename($local),
+                             'mime' => !empty($ft['type']) ? $ft['type'] : 'application/octet-stream'];
+            }
+            $cid = $seen[$url];
+            $new = preg_replace('/\bsrc=(["\'])(.*?)\1/i', 'src="cid:' . $cid . '"', $tag, 1);
+            return '<a href="' . esc_url($url) . '" target="_blank" rel="noopener" style="display:inline-block;">' . $new . '</a>';
+        }, $html);
+        return [$html, $embeds];
+    }
+
+    /**
      * Collect user-uploaded files for email attachments.
      *
      * Two strategies:
@@ -1147,23 +1231,56 @@ PROMPT;
      */
     private static function url_to_local_path($url) {
         $upload_dir = wp_upload_dir();
-        $base_url = $upload_dir['baseurl'];
-        $base_dir = $upload_dir['basedir'];
+        $base_url = trailingslashit($upload_dir['baseurl']);
+        $base_dir = trailingslashit($upload_dir['basedir']);
+        $url = preg_replace('/[?#].*$/', '', (string) $url);
+        $candidate = null;
 
         // Strip the base URL to get relative path
         if (strpos($url, $base_url) === 0) {
-            $rel_path = substr($url, strlen($base_url));
-            $rel_path = ltrim($rel_path, '/');
-            return $base_dir . '/' . $rel_path;
-        }
-
-        // Try wp-content/uploads pattern (some URLs may use different format)
-        if (preg_match('#/wp-content/uploads/(.+)$#', $url, $m)) {
+            $rel_path = ltrim(substr($url, strlen($base_url)), '/');
+            $candidate = $base_dir . $rel_path;
+        } elseif (preg_match('#/wp-content/uploads/(.+)$#', $url, $m)) {
+            // Try wp-content/uploads pattern (some URLs may use different format)
             $wp_content = defined('WP_CONTENT_DIR') ? WP_CONTENT_DIR : ABSPATH . 'wp-content';
-            return $wp_content . '/uploads/' . $m[1];
+            $candidate = $wp_content . '/uploads/' . $m[1];
         }
+        if ($candidate === null) return null;
 
-        return null;
+        // Canonicalise and require the real file to stay inside uploads.
+        // Without this, /uploads/lisun-chat/../../../wp-config.php would escape.
+        $real = realpath($candidate);
+        $base_real = realpath($base_dir);
+        if ($real === false || $base_real === false) return null;
+        if ($real !== $base_real && strpos($real, $base_real . DIRECTORY_SEPARATOR) !== 0) return null;
+        return $real;
+    }
+
+    /** Is this a real, safely-contained image that belongs to this conversation? */
+    private static function is_valid_inline_image($url, $local, $session_id) {
+        $upload = wp_upload_dir();
+        $chat_base = realpath(rtrim($upload['basedir'], '/\\') . '/lisun-chat');
+        $real = realpath($local);
+        if ($chat_base === false || $real === false) return false;
+        if (strpos($real, $chat_base . DIRECTORY_SEPARATOR) !== 0) return false;
+
+        $ext = strtolower(pathinfo($real, PATHINFO_EXTENSION));
+        if (!in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp'], true)) return false;
+        $ft = wp_check_filetype($real);
+        if (empty($ft['type']) || strpos($ft['type'], 'image/') !== 0) return false;
+        if (!@getimagesize($real)) return false;
+        if (filesize($real) > 10 * 1024 * 1024) return false;
+
+        // Ownership: uploaded by this session, or the assistant's own PI-location pictures.
+        if ($session_id !== '' && class_exists('LISUN_Online_Chat_API')
+            && method_exists('LISUN_Online_Chat_API', 'is_session_upload')
+            && LISUN_Online_Chat_API::is_session_upload($session_id, $url)) return true;
+        if (class_exists('LISUN_Online_Chat_After_Sale')) {
+            foreach (LISUN_Online_Chat_After_Sale::pi_help_images() as $h) {
+                if ($h === $url) return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1228,27 +1345,33 @@ PROMPT;
             $radius      = $is_user ? '16px 16px 4px 16px' : '16px 16px 16px 4px';
             $border      = $is_user ? '' : 'border:1px solid #e2e8f0;';
             $label       = $is_user ? 'Customer' : 'LISUN AI';
-            $margin_bot  = $is_last ? '0' : '16px';
 
-            // Format content: escape HTML, nl2br, then render attachment markers
-            // ([Image] and [Document] have no HTML-special chars so survive esc_html)
-            $content = esc_html($msg['content'] ?? '');
-            $content = nl2br($content);
-            $content = self::render_attachments_in_text($content);
-            $content = preg_replace('/\*\*(.+?)\*\*/', '<strong>$1</strong>', $content);
-
-            // Sources (AI messages only) — only show those actually referenced
+            // Sources (AI messages only) — attached once, under the last bubble.
             $sources_html = self::render_sources_html($msg);
 
-            $html .= <<<BUBBLE
-<div style="margin-bottom:{$margin_bot};display:flex;flex-direction:column;align-items:{$align};">
-  <div style="font-size:10px;color:#94a3b8;margin-bottom:3px;padding:0 4px;">{$label} · {$time}</div>
+            $bubbles = self::message_bubbles($msg);
+            if (!$bubbles) $bubbles = [['type' => 'text', 'content' => (string) ($msg['content'] ?? '')]];
+            $nb = count($bubbles);
+            foreach ($bubbles as $bi => $b) {
+                $content = esc_html($b['content'] ?? '');
+                $content = nl2br($content);
+                $content = self::render_attachments_in_text($content);
+                $content = preg_replace('/\*\*(.+?)\*\*/', '<strong>$1</strong>', $content);
+                $margin_one = ($is_last && $bi === $nb - 1) ? '0' : (($bi === $nb - 1) ? '16px' : '4px');
+                $src_one = ($bi === $nb - 1) ? $sources_html : '';
+                $label_html = $bi === 0
+                    ? '<div style="font-size:10px;color:#94a3b8;margin-bottom:3px;padding:0 4px;">' . esc_html($label) . ' · ' . esc_html($time) . '</div>'
+                    : '';
+                $html .= <<<BUBBLE
+<div style="margin-bottom:{$margin_one};display:flex;flex-direction:column;align-items:{$align};">
+  {$label_html}
   <div style="max-width:80%;background:{$bubble_bg};color:{$text_color};padding:10px 14px;border-radius:{$radius};font-size:14px;line-height:1.5;{$border}">
     {$content}
-    {$sources_html}
+    {$src_one}
   </div>
 </div>
 BUBBLE;
+            }
         }
 
         return $html;
@@ -1496,16 +1619,20 @@ TRACKING;
 
         // Candidates: chat sessions with ≥1 user message, never emailed, whose
         // last message is old enough to be considered abandoned.
+        $t_checks = $wpdb->prefix . 'lisun_pi_checks';
+        $pending_cond = "pc.session_id IS NOT NULL AND JSON_UNQUOTE(JSON_EXTRACT(pc.data, '$.flow.stage')) = 'handoff_pending'";
         $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT s.id,
                     COUNT(m.id) AS msg_cnt,
                     SUM(CASE WHEN m.role = 'user' THEN 1 ELSE 0 END) AS user_cnt,
-                    MAX(m.created_at) AS last_msg
+                    MAX(m.created_at) AS last_msg,
+                    MAX(CASE WHEN {$pending_cond} THEN 1 ELSE 0 END) AS handoff_pending
              FROM {$t_sessions} s
              INNER JOIN {$t_messages} m ON m.session_id = s.id
              LEFT JOIN {$t_profiles} p ON p.session_id = s.id
+             LEFT JOIN {$t_checks} pc ON pc.session_id = s.id
              WHERE s.source = 'chat'
-               AND (p.email_sent = 0 OR p.email_sent IS NULL)
+               AND ((p.email_sent = 0 OR p.email_sent IS NULL) OR ({$pending_cond}))
              GROUP BY s.id
              HAVING user_cnt > 0
                 AND last_msg < DATE_SUB(NOW(), INTERVAL %d MINUTE)
@@ -1523,9 +1650,14 @@ TRACKING;
             $profile   = LISUN_Online_Chat_Session::get_profile($sid);
             if (!$profile) $profile = [];
             $messages  = LISUN_Online_Chat_Session::get_messages($sid);
+            $is_handoff_pending = !empty($r['handoff_pending']);
 
-            // Re-check dedup in case a manual resend won the race.
-            if (!empty($profile['emailSent']) || (int) ($profile['emailMsgCount'] ?? 0) >= $msg_count) {
+            // Re-check dedup in case a manual resend won the race. Only a
+            // *successful* send (emailSent=1) counts — a failed attempt leaves
+            // email_msg_count equal to msg_count and used to block retries forever.
+            // A handoff that failed after an earlier notification was sent is
+            // still pending: keep retrying it regardless of emailSent.
+            if (!$is_handoff_pending && !empty($profile['emailSent']) && (int) ($profile['emailMsgCount'] ?? 0) >= $msg_count) {
                 continue;
             }
 
@@ -1534,6 +1666,11 @@ TRACKING;
                 $profile['emailSent']     = true;
                 $profile['emailSentAt']   = round(microtime(true) * 1000);
                 $profile['emailMsgCount'] = $msg_count;
+                $last_uid = 0;
+                foreach ($messages as $m) {
+                    if (($m['role'] ?? '') === 'user') $last_uid = max($last_uid, (int) ($m['id'] ?? 0));
+                }
+                $profile['emailLastUserMsgId'] = $last_uid;
             }
 
             // Only recap the customer once (skip on later retries after a failure).
@@ -1546,6 +1683,9 @@ TRACKING;
             }
 
             LISUN_Online_Chat_Session::save_profile($sid, $profile);
+            if ($ok && $is_handoff_pending && class_exists('LISUN_Online_Chat_After_Sale')) {
+                LISUN_Online_Chat_After_Sale::mark_handoff_delivered($sid);
+            }
 
             if ($ok) {
                 $sent++;
