@@ -12,6 +12,8 @@
  * @package LISUN_Online_Chat
  */
 
+require_once __DIR__ . '/class-conversation.php';
+
 class LISUN_Online_Chat_After_Sale {
 
     const VERIFICATION_TTL = 86400; // 24 hours, independent of message activity.
@@ -183,7 +185,8 @@ class LISUN_Online_Chat_After_Sale {
             if ($verified && self::invalidate_verification($sid) === false) {
                 return self::reply(self::unavailable_text());
             }
-            $res = LISUN_Online_Chat_ERP::lookup_pi($pi);
+            $lookup = LISUN_Chat_Tools::read('verify_order', static fn() => LISUN_Online_Chat_ERP::lookup_pi($pi));
+            $res = $lookup['data'] ?? [];
             if (empty($res['ok'])) {
                 $err = $res['error'] ?? 'unavailable';
                 if ($err === 'invalid_format') {
@@ -322,7 +325,7 @@ class LISUN_Online_Chat_After_Sale {
             unset($state['flow']['form_pending']);
             self::persist_state($sid, $state);
             $profile['piData'] = $state;
-            $followup = self::flow_describe($sid, $desc, $state, $profile, $history);
+            $followup = self::route_turn($sid, $desc, $state, $profile, $history) ?? self::flow_describe($sid, $desc, $state, $profile, $history);
             if ($selection_only) {
                 $ack = 'Got it — the ' . ($sel['name'] ?? $state['selected_product_code'])
                      . ' (' . $state['selected_product_code'] . ').';
@@ -347,12 +350,73 @@ class LISUN_Online_Chat_After_Sale {
                 . ' (' . $state['selected_product_code'] . "). What's it doing?");
         }
 
+        $planned = self::route_turn($sid, $query, $state, $profile, $history);
+        if ($planned !== null) return $planned;
+
         switch ($stage) {
             case 'describe': return self::flow_describe($sid, $query, $state, $profile, $history);
             case 'confirm':  return self::flow_confirm($sid, $query, $state, $profile, $history);
             case 'guide':    return self::flow_guide($sid, $query, $state, $profile, $history);
         }
         $profile['piData'] = $state;
+        return null;
+    }
+
+    /** One bounded decision per eligible turn. No replay of a completed action. */
+    private static function route_turn($sid, $query, array $state, &$profile, $history) {
+        if (LISUN_Chat_Orchestrator::mode('after_sale') === 'legacy') return null;
+        if (empty($state['verified']) || !self::selected_device($state)) return null;
+        $saved = self::$attachments;
+        self::restore_pending_attachments($state);
+        $context = LISUN_Chat_Context::turn($query, $history, $state, self::planner_documents_text());
+        $plan = LISUN_Chat_Orchestrator::decide('after_sale', $context, $state, self::$attachments['images']);
+        if (!$plan) {
+            self::$attachments = $saved;
+            return null;
+        }
+
+        // Re-check after the network round trip. A switch/expiry invalidates this plan.
+        $current = self::get_state($sid);
+        if (!$current || $current['pi_number'] !== $state['pi_number']
+            || ($current['selected_product_code'] ?? '') !== $state['selected_product_code']
+            || ($current['flow'] ?? []) !== ($state['flow'] ?? [])) {
+            return self::reply(self::unavailable_text());
+        }
+        $profile['piData'] = $state;
+        switch ($plan['action']) {
+            case 'warranty':
+                return self::reply(self::warranty_text($current['warranty']));
+            case 'request_support':
+                return self::handoff($sid, $state, $profile, 'customer_requested');
+            case 'get_download_links':
+                return self::software_links_reply($sid, $state, $profile, $history)
+                    ?? self::handoff($sid, $state, $profile, 'no_manual_guidance');
+            case 'resolved':
+                $state = self::reset_flow_keeping_boundary($state, 'describe');
+                self::persist_state($sid, $state);
+                $profile['piData'] = $state;
+                return self::reply(self::fixed_text('solved_text', 'Glad I could help.'));
+            case 'clarify':
+                $state['flow']['pending_description'] = mb_substr(trim($context['pending'] . "\n" . $query), -1500);
+                $state['flow']['pending_attachments'] = self::$attachments;
+                self::persist_state($sid, $state);
+                $profile['piData'] = $state;
+                return self::reply($plan['question']);
+            case 'search_manual':
+                $flow = $state['flow'];
+                $attempts = $plan['continuation'] && ($flow['intent'] ?? '') !== 'download'
+                    ? (int) ($flow['attempts'] ?? 0) : 0;
+                if ($attempts >= self::MAX_GUIDE_ATTEMPTS) {
+                    return self::handoff($sid, $state, $profile, 'manual_steps_exhausted');
+                }
+                $previous = $plan['continuation'] ? self::summary_query($flow['summary'] ?? []) : '';
+                $issue = mb_substr(trim($previous . "\n" . $context['pending'] . "\n" . $query), -2000);
+                $state = self::reset_flow_keeping_boundary($state, 'guide');
+                $state['flow'] += ['intent' => 'troubleshoot', 'summary' => ['symptoms' => [$issue]],
+                    'attempts' => $attempts + 1, 'last_query' => $issue];
+                self::persist_state($sid, $state);
+                return self::engine_answer($sid, $state, $profile, $issue, $history);
+        }
         return null;
     }
 
@@ -424,7 +488,7 @@ class LISUN_Online_Chat_After_Sale {
             self::persist_state($sid, $state);
         }
         $profile['piData'] = $state;
-        return self::flow_describe($sid, $form, $state, $profile, $history);
+        return self::route_turn($sid, $form, $state, $profile, $history) ?? self::flow_describe($sid, $form, $state, $profile, $history);
     }
 
     /** verified order bubbles (without the trailing question) + the planner's reply. */
@@ -495,27 +559,9 @@ class LISUN_Online_Chat_After_Sale {
         return $state;
     }
 
-    /**
-     * Keep only the current order's history. Prefer the stored verification
-     * boundary message id (works after the marker leaves the 20-message window);
-     * legacy sessions without it fall back to marker search.
-     */
+    // Fail closed for old sessions without message IDs. Never parse display text.
     private static function history_for_order(array $history, array $state) {
-        $boundary = (int) ($state['flow']['verify_msg_id'] ?? 0);
-        if ($boundary > 0) {
-            $out = [];
-            foreach ($history as $turn) {
-                if (isset($turn['id']) && (int) $turn['id'] >= $boundary) $out[] = $turn;
-            }
-            return $out;
-        }
-        $marker = self::verification_marker($state['pi_number'] ?? '');
-        foreach (array_reverse($history, true) as $index => $turn) {
-            if (($turn['role'] ?? '') === 'assistant' && strpos((string) ($turn['content'] ?? ''), $marker) === 0) {
-                return array_slice($history, $index);
-            }
-        }
-        return [];
+        return LISUN_Chat_Context::for_order($history, $state);
     }
 
     /** Record the assistant message id that starts this verified order's segment. */
@@ -829,7 +875,7 @@ class LISUN_Online_Chat_After_Sale {
 
     private static function engine_answer($sid, array $state, &$profile, $query, $history) {
         if (!class_exists('LISUN_Online_Chat_Engine') || !class_exists('LISUN_Online_Chat_Session')) {
-            return self::reply(self::fixed_text('manual_unavailable_text', "Sorry — the manual lookup isn't available right now."));
+            return self::reply(LISUN_Chat_Reply::message('aftersale_manual_unavailable_text'));
         }
         $profile['piData'] = $state;
         $intent = (string) ($state['flow']['intent'] ?? '');
@@ -849,7 +895,8 @@ class LISUN_Online_Chat_After_Sale {
 
         // Shared gate for the first answer and follow-up steps: only an actual
         // manual body excerpt can support troubleshooting guidance.
-        $ctx = self::manual_context($profile, $query, $history);
+        $lookup = LISUN_Chat_Tools::read('search_manual', static fn() => self::manual_context($profile, $query, $history));
+        $ctx = $lookup['data'] ?? [];
         if (!self::manual_context_has_body($ctx)) {
             return self::handoff($sid, $state, $profile, 'manual_cannot_answer');
         }
@@ -860,7 +907,7 @@ class LISUN_Online_Chat_After_Sale {
             null, $ctx
         );
         $text = (string) ($res['response'] ?? '');
-        if ($text === '' || strpos($text, '[[HANDOFF]]') !== false) {
+        if (($res['source'] ?? '') === 'fallback' || $text === '' || strpos($text, '[[HANDOFF]]') !== false) {
             return self::handoff($sid, $state, $profile, 'manual_cannot_answer');
         }
         $text = self::enforce_reply_language($text, $history, $query, self::fixed_text('clarify_text', "Could you tell me a little more about what's happening with it?"));
@@ -973,7 +1020,7 @@ class LISUN_Online_Chat_After_Sale {
     }
 
     public static function handoff_pending_text() {
-        return self::fixed_text('handoff_pending_text', "Thanks — I've saved your case and I'm still trying to notify our after-sales team.");
+        return LISUN_Chat_Reply::message('aftersale_handoff_pending_text');
     }
 
     /** 转人工：先置 handoff_pending，邮件发送成功后才进入正式 handoff；失败保留重试。 */
@@ -1067,13 +1114,11 @@ class LISUN_Online_Chat_After_Sale {
     }
 
     public static function unavailable_text() {
-        return self::fixed_text('unavailable_text', "Sorry, I can't reach our order system right now.\n\nPlease try again in a few minutes — "
-             . 'if it still doesn\'t work, email our service team at Sales@Lisungroup.com.');
+        return LISUN_Chat_Reply::message('aftersale_unavailable_text');
     }
 
     /**
-     * Stable opening line of the PI-verified message. handle_chat() uses it to
-     * trim the model history after a PI switch, so keep it in one place.
+     * Presentation only. The verified message ID isolates each order.
      */
     public static function verification_marker($pi) {
         return 'Thanks — I found your order for PI ' . $pi;
@@ -1517,7 +1562,8 @@ class LISUN_Online_Chat_After_Sale {
         $code = (string) ($state['selected_product_code'] ?? '');
         if ($code === '' || !class_exists('LISUN_Online_Chat_Manual_Index')
             || !method_exists('LISUN_Online_Chat_Manual_Index', 'software_links')) return [];
-        $links = LISUN_Online_Chat_Manual_Index::software_links([$code]);
+        $lookup = LISUN_Chat_Tools::read('get_download_links', static fn() => LISUN_Online_Chat_Manual_Index::software_links([$code]));
+        $links = $lookup['data'];
         return is_array($links) ? array_values(array_filter(array_map('strval', $links), 'strlen')) : [];
     }
 
@@ -1559,10 +1605,9 @@ class LISUN_Online_Chat_After_Sale {
         }
         // Software links come from the manual's own software meta (shown on the
         // manual page) — they belong to the manual and must be given verbatim.
-        $links = method_exists('LISUN_Online_Chat_Manual_Index', 'software_links')
+        $links = ($state['flow']['intent'] ?? '') === 'download'
+            && method_exists('LISUN_Online_Chat_Manual_Index', 'software_links')
             ? LISUN_Online_Chat_Manual_Index::software_links($search_codes) : [];
-        // Download links are included only in the dedicated download branch.
-        if (($state['flow']['intent'] ?? '') !== 'download') $links = [];
 
         if (!$chunks) {
             // No keyword hit: give the model the manual's outline so it can ask

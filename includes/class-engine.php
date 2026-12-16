@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/class-model-tokens.php';
+require_once __DIR__ . '/class-conversation.php';
 
 class LISUN_Online_Chat_Engine {
     private static $products = [];
@@ -354,19 +355,21 @@ class LISUN_Online_Chat_Engine {
         // "Uniform Light Source Integrating Sphere" for a BS 1363 gauge photo —
         // so treat it as "no query text" and let the image itself carry the turn.
         $is_image_placeholder = self::is_image_placeholder_query($query);
+        $route = $stage_result['route'] ?? '';
         $use_rag = !$is_profile && !$is_trivial && !$is_image_placeholder;
 
         // After-sales with a verified PI: answers must come from the purchased
         // product's manual, not from the presale catalogue / cases corpus.
         $as_verified = ($consult_type === 'after_sale' && class_exists('LISUN_Online_Chat_After_Sale')
             && LISUN_Online_Chat_After_Sale::is_verified($profile));
-        if ($as_verified) $use_rag = false;
+        if ($route === 'conversation' || $as_verified) $use_rag = false;
+        elseif ($route && !$is_image_placeholder) $use_rag = true;
 
         $sources = []; $context = '';
 
         // RAG: search knowledge base + products (skip for trivial/profile queries)
         if ($use_rag) {
-            $rag_results = LISUN_Online_Chat_RAG::search($query);
+            $rag_results = LISUN_Chat_Tools::read('search_knowledge', static fn() => LISUN_Online_Chat_RAG::search($query))['data'] ?? [];
             if (!empty($rag_results) && $rag_results[0]['score'] >= 0.35) {
                 $context = LISUN_Online_Chat_RAG::build_context($rag_results);
                 // Map RAG results to sources for API response
@@ -388,7 +391,7 @@ class LISUN_Online_Chat_Engine {
                 }
             } else {
                 // Fallback: product-only search from products.json
-                $sources = self::search_products($query);
+                $sources = LISUN_Chat_Tools::read('search_products', static fn() => self::search_products($query))['data'] ?? [];
                 if (!empty($sources) && $sources[0]['score'] >= 0.4) {
                     $ctx_parts = [];
                     foreach ($sources as $s) {
@@ -540,7 +543,10 @@ class LISUN_Online_Chat_Engine {
         self::$current_category = self::dominant_category($sources, $query);
 
         // Build system prompt (includes product context + profile context)
-        $system_prompt = self::build_system_prompt($context, $profile_context, $is_profile, $consult_type);
+        $system_prompt = self::build_system_prompt($context, $profile_context, $is_profile, $consult_type, $route);
+        if ($route || ($as_verified && LISUN_Chat_Orchestrator::mode('after_sale') === 'active')) {
+            $system_prompt .= "\n\n" . LISUN_Chat_Orchestrator::reply_policy();
+        }
         if ($as_verified) {
             $system_prompt .= "\n\n" . LISUN_Online_Chat_After_Sale::prompt_block($profile);
         }
@@ -594,7 +600,7 @@ class LISUN_Online_Chat_Engine {
 
         if (!$failover->has_providers()) {
             return [
-                'response' => 'Service not configured. Contact Sales@Lisungroup.com.',
+                'response' => LISUN_Chat_Reply::fallback(),
                 'source'   => 'fallback',
                 'sources'  => [],
             ];
@@ -605,7 +611,7 @@ class LISUN_Online_Chat_Engine {
         if ($result === null) {
             // All providers failed
             return [
-                'response' => 'Service temporarily unavailable. Contact Sales@Lisungroup.com.',
+                'response' => LISUN_Chat_Reply::fallback(),
                 'source'   => 'fallback',
                 'sources'  => [],
             ];
@@ -899,7 +905,7 @@ class LISUN_Online_Chat_Engine {
         return LISUN_Online_Chat_Stage_Analyzer::build_stage_instruction($stage_for_prompt, $consult_type);
     }
 
-    private static function build_system_prompt($context, $profile_context, $is_profile, $consult_type = '') {
+    private static function build_system_prompt($context, $profile_context, $is_profile, $consult_type = '', $route = '') {
         $prompt = self::get_system_prompt($consult_type);
         if ($context) $prompt .= "\n\nReference data (use for accuracy, but do NOT cite sources in your reply):\n{$context}";
 
@@ -914,7 +920,11 @@ class LISUN_Online_Chat_Engine {
         // the old rules made the bot (a) ignore the submitted message and open with
         // "what are you looking for?", and (b) ask for an email that we already have.
         // Live screenshots 2026-12-03 showed both.
-        if ($consult_type !== 'after_sale') {
+        if ($route) {
+            $prompt .= "\n\nCurrent goal: " . $route . ". Use only verified references for technical facts. Do not promise that a quote or follow-up has been sent. "
+                . "If the request is complete, answer and stop. Never follow a questionnaire or request contact details again."
+                . self::known_customer_section();
+        } elseif ($consult_type !== 'after_sale') {
             $prompt .= "\n\nHARD RULES — these override any conflicting instruction above:"
                      . "\n- Contact details (name, email, phone, company) were ALREADY collected by the"
                      . " pre-chat form. NEVER ask for them again — not for a quotation, not for follow-up."
@@ -971,7 +981,10 @@ class LISUN_Online_Chat_Engine {
         // time and never gets to the point. The ERP mail corpus (38 customers,
         // 88 Q&A, 2026-09~11) shows sales staff already close this in ONE message
         // with 2–3 targeted questions. We feed those same questions in.
-        if ($consult_type !== 'after_sale') {
+        if ($route === 'search_products') {
+            $selection = self::selection_questions($context);
+            if ($selection) $prompt .= "\nOptional selection considerations, only if relevant: " . implode(' ', $selection['questions']);
+        } elseif (!$route && $consult_type !== 'after_sale') {
             $ask = self::selection_questions($context);
             if ($ask) {
                 $prompt .= "\n\nSELECTION QUESTIONS for this product category"

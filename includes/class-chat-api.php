@@ -461,13 +461,7 @@ class LISUN_Online_Chat_API {
         // Exclude previous orders from model history after a successful PI change.
         // The database transcript stays intact for the support team.
         if ($consult_type === 'after_sale' && !empty($profile['piData']['pi_number'])) {
-            $marker = LISUN_Online_Chat_After_Sale::verification_marker($profile['piData']['pi_number']);
-            foreach (array_reverse($history, true) as $index => $turn) {
-                if (($turn['role'] ?? '') === 'assistant' && strpos($turn['content'] ?? '', $marker) === 0) {
-                    $history = array_slice($history, $index);
-                    break;
-                }
-            }
+            $history = LISUN_Chat_Context::for_order($history, $profile['piData']);
         }
 
         // Log attachments
@@ -507,46 +501,54 @@ class LISUN_Online_Chat_API {
             error_log('[lisun online chat] Rapid message merged: ' . mb_substr($last_user_msg, 0, 40) . ' + ' . mb_substr($query, 0, 40));
         }
 
-        // ★ Run stage analysis BEFORE generating response
-        // This determines: current stage, whether quota is exhausted, and what (if any)
-        // question the AI should ask next. Prevents 过度追问 (excessive questioning).
-        $stage_result = LISUN_Online_Chat_Stage_Analyzer::analyze($profile, $history);
-
-        // Persist stage state back to profile so it survives across requests
-        $profile_stage_changed = false;
-        $new_stage = $stage_result['stage'];
-        if ($new_stage !== (int) ($profile['conversationStage'] ?? 0)) {
-            $profile['conversationStage'] = $new_stage;
-            $profile_stage_changed = true;
+        $effective_query = $merged_query !== '' ? $merged_query : $query;
+        $stage_result = null;
+        if ($consult_type !== 'after_sale' && LISUN_Chat_Orchestrator::mode('pre_sale') !== 'legacy') {
+            $context = LISUN_Chat_Context::turn($effective_query, $history, []);
+            $context['request'] = mb_substr((string) ($profile['application'] ?? ''), 0, 1200);
+            $context['has_attachment'] = !empty($documents) || !empty($images);
+            $plan = LISUN_Chat_Orchestrator::decide('pre_sale', $context);
+            if ($plan) $stage_result = ['route' => $plan['action']];
         }
-        // If we have a next question (not locked), increment questions_asked
-        // (the count reflects questions already asked, so we pre-increment when
-        // we're about to send a new question)
-        if (!$stage_result['locked'] && !empty($stage_result['next_question'])) {
-            $profile['stageQuestionsAsked'] = $stage_result['questions_asked'] + 1;
-            $profile['conversationStage'] = $new_stage;
-            $profile_stage_changed = true;
-        } elseif ($profile_stage_changed) {
-            $profile['stageQuestionsAsked'] = $stage_result['questions_asked'];
+        if (!$stage_result) {
+            // ★ Run stage analysis BEFORE generating response
+            // This determines: current stage, whether quota is exhausted, and what (if any)
+            // question the AI should ask next. Prevents 过度追问 (excessive questioning).
+            $stage_result = LISUN_Online_Chat_Stage_Analyzer::analyze($profile, $history);
+
+            // Persist stage state back to profile so it survives across requests
+            $profile_stage_changed = false;
+            $new_stage = $stage_result['stage'];
+            if ($new_stage !== (int) ($profile['conversationStage'] ?? 0)) {
+                $profile['conversationStage'] = $new_stage;
+                $profile_stage_changed = true;
+            }
+            // If we have a next question (not locked), increment questions_asked
+            // (the count reflects questions already asked, so we pre-increment when
+            // we're about to send a new question)
+            if (!$stage_result['locked'] && !empty($stage_result['next_question'])) {
+                $profile['stageQuestionsAsked'] = $stage_result['questions_asked'] + 1;
+                $profile['conversationStage'] = $new_stage;
+                $profile_stage_changed = true;
+            } elseif ($profile_stage_changed) {
+                $profile['stageQuestionsAsked'] = $stage_result['questions_asked'];
+            }
+
+            // Save pending questions (funnel queue — items still to ask this stage)
+            if (!empty($stage_result['pending'])) {
+                $profile['stagePendingQuestions'] = $stage_result['pending'];
+                $profile_stage_changed = true;
+            } elseif (empty($stage_result['pending']) && isset($profile['stagePendingQuestions']) && !empty($profile['stagePendingQuestions'])) {
+                $profile['stagePendingQuestions'] = [];
+                $profile_stage_changed = true;
+            }
+
+            if ($profile_stage_changed) {
+                LISUN_Online_Chat_Session::save_profile($sid, $profile);
+            }
+
         }
 
-        // Save pending questions (funnel queue — items still to ask this stage)
-        if (!empty($stage_result['pending'])) {
-            $profile['stagePendingQuestions'] = $stage_result['pending'];
-            $profile_stage_changed = true;
-        } elseif (empty($stage_result['pending']) && isset($profile['stagePendingQuestions']) && !empty($profile['stagePendingQuestions'])) {
-            $profile['stagePendingQuestions'] = [];
-            $profile_stage_changed = true;
-        }
-
-        if ($profile_stage_changed) {
-            LISUN_Online_Chat_Session::save_profile($sid, $profile);
-        }
-
-        // Use merged query if rapid messages were combined
-        $effective_query = $merged_query !== $query ? $merged_query : $query;
-
-        // Generate response (pass stage result for stage-aware question quota)
         $result = LISUN_Online_Chat_Engine::generate_response($effective_query, $history, $profile_ctx, $consult_type, $images, $documents, $profile, $stage_result);
 
         // After-sales: the reply the widget actually shows is several short bubbles.
@@ -977,12 +979,7 @@ class LISUN_Online_Chat_API {
     }
 
     private static function close_text_for($consult_type) {
-        if ($consult_type === 'after_sale') {
-            $msg = get_option('lisun_online_widget_close_msg_aftersale', '');
-            if ($msg !== '') return $msg;
-            return 'Your inquiry has been submitted! Our service team will reach out within 24 hours. Please keep an eye on your inbox. If you have urgent questions, email Sales@Lisungroup.com directly. Have a great day!';
-        }
-        return get_option('lisun_online_widget_close_msg', 'Your inquiry has been submitted! Our sales team will reach out within 24 hours. Please keep an eye on your inbox.');
+        return LISUN_Chat_Reply::message($consult_type === 'after_sale' ? 'widget_close_msg_aftersale' : 'widget_close_msg');
     }
 
     public static function handle_close($request) {

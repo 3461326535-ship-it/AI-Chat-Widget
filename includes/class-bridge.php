@@ -96,8 +96,8 @@ class LISUN_Online_Chat_Bridge {
                 "footer_text" => get_option("lisun_online_widget_footer_text", ""),
                 "logo_url" => get_option("lisun_online_widget_logo_url", ""),
                 "welcome_msg" => get_option("lisun_online_widget_welcome_msg", ""),
-                "nudge_msg" => get_option("lisun_online_widget_nudge_msg", ""),
-                "close_msg" => get_option("lisun_online_widget_close_msg", ""),
+                "nudge_msg" => LISUN_Chat_Reply::message('widget_nudge_msg'),
+                "close_msg" => LISUN_Chat_Reply::message('widget_close_msg'),
             ],
         ];
 
