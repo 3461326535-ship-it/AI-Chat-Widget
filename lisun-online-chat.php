@@ -374,6 +374,8 @@ function lisun_online_chat_activate() {
         'lisun_online_aftersale_guide_unclear_text' => 'Sorry — what happened when you tried it? Did it help or not?',
         'lisun_online_aftersale_solved_text' => 'Great — glad that sorted it. If anything else comes up, just message me here.',
         'lisun_online_aftersale_manual_unavailable_text' => "Sorry — the manual lookup isn't available right now.",
+        'lisun_online_aftersale_download_text' => "Here is the software download link for {code}:\n{links}",
+        'lisun_online_aftersale_download_clarify_text' => 'Just to check — are you asking for the download link, or are you having trouble installing it?',
         'lisun_online_system_prompt'        => lisun_online_chat_default_system_prompt(),
         'lisun_online_system_prompt_presale'  => lisun_online_chat_default_prompt_presale(),
         'lisun_online_system_prompt_aftersale' => lisun_online_chat_default_prompt_aftersale(),

@@ -372,6 +372,22 @@ handoff（终态，后续消息只回 handoff_text，不再 LLM）
 - 修复：gate 前先 `$profile['piData']=$state`（handle() 开头 unset 过，flow_guide still 分支以前靠 engine_answer 内部 set，gate 挪前要自己 set）。
 - 测试：无 chunk + links + 非下载 → handoff 且 Engine 未调用；still + hits=[] → handoff 且 Engine 未调用；software 明确请求仍 guide。
 
+## 2026-12-16 晚（下载 intent 改由现有 LLM 判断，独立分支）
+
+- **不再用关键词判断下载意图**：删掉 `is_software_download_request()` / `manual_context_can_answer()`。
+  `flow_describe` / `flow_confirm` / `flow_guide` 三个已有 planner JSON 输出新增 `intent`：
+  `download | troubleshoot | unclear`，由模型结合上下文判断“这一轮”想做什么（历史提过下载不算）。
+  state 存 `flow.intent`。
+- `engine_answer` 的共用 gate 改为三路：
+  - `intent=download` → `software_links_reply()` 直接回选中型号的下载链接（`lisun_online_aftersale_download_text`，`{code}/{links}` 占位），**不调 Engine**；
+  - `intent=unclear` 且有下载链接 → 一句澄清 `lisun_online_aftersale_download_clarify_text`，不调 Engine；
+  - 其余：必须 `manual_context_has_body()` 有 `<manual_excerpt>`，否则 handoff，不调 Engine。
+- `manual_context()` 只有在 `flow.intent === 'download'` 时才附 `<manual_software_links>`。
+- `answer_confirmed_issue()` 的首答 gate 去掉，统一由 `engine_answer()` 判断（首答/追问共用）。
+- 测试新增：明确下载 → 直出链接且 Engine 调用数不变；`驱动呢？` intent=unclear → 澄清句无 Engine；
+  `软件打不开`（前一轮刚给过下载链接）→ troubleshoot，仅链接 → handoff 且 Engine 未调用。
+- 新 options 已 seed；probe-review19 验证旧 keyword helper 不存在。
+
 ## v1 还没做 / 已知
 
 - “PI 查不到 / ERP 不可用”仍沿用原来的 not_found/不可用文案（还没自动走 handoff 邮件）。

@@ -285,6 +285,8 @@ class LISUN_Online_Chat_Settings {
         self::add_field('lisun_online_aftersale_guide_unclear_text', '售后 — 故障分类不明兜底', 'widget_content', 'textarea', ['rows' => '2']);
         self::add_field('lisun_online_aftersale_solved_text', '售后 — 已解决文案', 'widget_content', 'textarea', ['rows' => '2']);
         self::add_field('lisun_online_aftersale_manual_unavailable_text', '售后 — 说明书不可用', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_download_text', '售后 — 下载链接回复（{code}/{links} 占位）', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_download_clarify_text', '售后 — 下载/安装意图澄清', 'widget_content', 'textarea', ['rows' => '2']);
 
         // 挂件外观
         add_settings_section('lisun_online_widget_appearance', '挂件外观', null, 'lisun-online-chat');

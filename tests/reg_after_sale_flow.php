@@ -47,37 +47,40 @@ class LISUN_Online_Chat_LLM_Failover {
         $u = strtolower(self::$lastUser);
         $lp = strpos($u, "customer's latest message:");
         $latest = $lp === false ? $u : substr($u, $lp);
+        $rp = strpos($u, 'customer replied:');
+        $reply = $rp === false ? $u : substr($u, strrpos($u, 'customer replied:'));
         if (strpos($system, 'Rewrite the following message in natural English') !== false) {
             return ['response' => 'Is this the first time you have calibrated it, or was it done before?'];
         }
         if (strpos($system, '"ready"') !== false) {
             if (strpos($latest, 'vague') !== false) {
-                return ['response' => json_encode(['ready' => false, 'question' => 'What exactly is happening?'])];
+                return ['response' => json_encode(['ready' => false, 'intent' => 'troubleshoot', 'question' => 'What exactly is happening?'])];
             }
             if (strpos($latest, 'clear case') !== false) {
                 if (strpos($latest, 'software') !== false) {
-                    return ['response' => json_encode(['ready' => true, 'need_confirm' => false,
+                    return ['response' => json_encode(['ready' => true, 'need_confirm' => false, 'intent' => 'download',
                         'symptoms' => ['where is the software download link'], 'goal' => 'get the software download link'])];
                 }
-                return ['response' => json_encode(['ready' => true, 'need_confirm' => false,
+                return ['response' => json_encode(['ready' => true, 'need_confirm' => false, 'intent' => 'troubleshoot',
                     'symptoms' => ['It does not start'], 'goal' => 'get it running'])];
             }
-            return ['response' => json_encode(['ready' => true, 'need_confirm' => true, 'symptoms' => ['It does not start'],
+            return ['response' => json_encode(['ready' => true, 'need_confirm' => true, 'intent' => 'troubleshoot', 'symptoms' => ['It does not start'],
                 'goal' => 'get it running', 'confirmation' => 'If I understand, it will not start — is that right?'])];
         }
         if (strpos($system, '"decision"') !== false) {
             if (strpos($u, 'not right') !== false) {
-                return ['response' => json_encode(['decision' => 'correct', 'symptoms' => ['the screen is black'],
+                return ['response' => json_encode(['decision' => 'correct', 'intent' => 'troubleshoot', 'symptoms' => ['the screen is black'],
                     'goal' => 'get it running', 'message' => 'OK — the screen stays black and it will not power on. Is that right?'])];
             }
-            return ['response' => json_encode(['decision' => 'confirm'])];
+            return ['response' => json_encode(['decision' => 'confirm', 'intent' => 'troubleshoot'])];
         }
         if (strpos($system, 'classify it') !== false) {
-            if (strpos($u, 'chinese test') !== false) return ['response' => json_encode(['outcome' => 'unclear', 'message' => '请问这是第一次校准吗？'])];
+            if (strpos($reply, '驱动呢') !== false) return ['response' => json_encode(['outcome' => 'unclear', 'intent' => 'unclear'])];
+            if (strpos($u, 'chinese test') !== false) return ['response' => json_encode(['outcome' => 'unclear', 'intent' => 'troubleshoot', 'message' => '请问这是第一次校准吗？'])];
             if (strpos($u, "won't work") !== false) return ['response' => 'not valid json'];
-            if (strpos($u, 'new problem') !== false) return ['response' => json_encode(['outcome' => 'new'])];
-            if (strpos($u, 'solved') !== false) return ['response' => json_encode(['outcome' => 'solved'])];
-            return ['response' => json_encode(['outcome' => 'still'])];
+            if (strpos($u, 'new problem') !== false) return ['response' => json_encode(['outcome' => 'new', 'intent' => 'troubleshoot'])];
+            if (strpos($u, 'solved') !== false) return ['response' => json_encode(['outcome' => 'solved', 'intent' => 'troubleshoot'])];
+            return ['response' => json_encode(['outcome' => 'still', 'intent' => 'troubleshoot'])];
         }
         return ['response' => ''];
     }
@@ -282,11 +285,28 @@ $wpdb->row = null; $profile = ['application' => 'CLEAR CASE: where is the softwa
 $lookup = $one;
 LISUN_Online_Chat_Manual_Index::$hits = [];
 LISUN_Online_Chat_Manual_Index::$software = ['- LMS-6000: https://example.test/lms-software'];
+$before = LISUN_Online_Chat_Engine::$n;
 $r = $as::handle('test', 'PILS333333', $profile, 'after_sale');
-verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide', 'no chunks but manual software link → answer allowed (guide)');
-verify_step(strpos($r['response'], 'Step') !== false, 'link-backed manual request reaches engine answer');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide', 'download intent with a link → direct link stage');
+verify_step(strpos($r['response'], 'example.test/lms-software') !== false, 'explicit download request → direct link reply');
+verify_step(LISUN_Online_Chat_Engine::$n === $before, 'download link branch does not call the troubleshooting model');
 $ctx = $as::manual_context($profile, 'where is the software download link');
 verify_step(strpos($ctx['context'] ?? '', 'manual_software_links') !== false && !empty($ctx['sources']), 'manual_context returns software link + source without chunks');
+
+// Review: an ambiguous follow-up ("驱动呢？") → one clarifying question, no model.
+$before = LISUN_Online_Chat_Engine::$n;
+$r = $as::handle('test', '驱动呢？', $profile, 'after_sale');
+verify_step(($as::get_state('test')['flow']['intent'] ?? '') === 'unclear', '驱动呢？ → planner marks this turn unclear');
+verify_step(strpos($r['response'], 'download link') !== false && strpos($r['response'], 'trouble installing') !== false, 'unclear download vs install intent → one clarifying question');
+verify_step(LISUN_Online_Chat_Engine::$n === $before, 'unclear download vs install intent does not call the model');
+
+// Review: after a download link, "软件打不开" is troubleshooting, not a new
+// download request. With only links, hand off and never call the model.
+$before = LISUN_Online_Chat_Engine::$n;
+$r = $as::handle('test', '软件打不开', $profile, 'after_sale');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff', '软件打不开 after download → handoff when only links');
+verify_step(LISUN_Online_Chat_Engine::$n === $before, '软件打不开 does not call the troubleshooting model without manual excerpts');
+verify_step(strpos($r['response'], 'passed this') !== false || strpos($r['response'], 'trying to notify') !== false, '软件打不开 gets handoff text');
 LISUN_Online_Chat_Manual_Index::$software = [];
 
 // Review: link-only context must NOT support a troubleshooting answer.
@@ -297,7 +317,7 @@ $before = LISUN_Online_Chat_Engine::$n;
 $r = $as::handle('test', 'PILS333333', $profile, 'after_sale');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff', 'no excerpt + non-download request → handoff (not steps)');
 verify_step(LISUN_Online_Chat_Engine::$n === $before, 'link-only non-download request never calls the answer model');
-verify_step(empty($as::get_state('test')['flow']['attempts'] ?? null), 'link-only non-download does not enter guide');
+verify_step(($as::get_state('test')['flow']['intent'] ?? '') === 'troubleshoot', 'link-only non-download classification is troubleshoot');
 $ctx = $as::manual_context($profile, 'It does not start');
 verify_step(strpos($ctx['context'] ?? '', 'manual_software_links') === false && empty($ctx['sources']), 'manual_context omits software links for a non-download query');
 

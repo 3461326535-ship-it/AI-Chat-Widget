@@ -618,7 +618,8 @@ class LISUN_Online_Chat_After_Sale {
         $sys = "You are the after-sales dialogue planner for LISUN. The customer's device is: {$dev}.\n"
              . "You must understand their problem before anyone answers. Read the conversation. "
              . "Return ONLY JSON (no markdown):\n"
-             . '{"ready": true|false, "need_confirm": true|false, "symptoms": ["..."], "goal": "...", "confirmation": "...", "question": "..."}' . "\n"
+             . '{"ready": true|false, "need_confirm": true|false, "intent": "download|troubleshoot|unclear", "symptoms": ["..."], "goal": "...", "confirmation": "...", "question": "..."}' . "\n"
+             . "Also set intent = what the customer wants THIS turn: download = they explicitly want a software/driver download link; troubleshoot = they want help fixing or handling a problem; unclear = you cannot tell. Decide from the latest message with the conversation context, not keywords alone. A fault description such as software won't open is troubleshoot; where can I download it is download. If a short follow-up like and the driver? cannot be resolved from the previous message, use unclear. intent must be one of these English values.\n"
              . "ready=true when you have enough to restate their problem. "
              . "need_confirm=true ONLY when the request is ambiguous, incomplete, or you might have misread something. "
              . "If the request is already clear and specific (you can state the device + symptom/goal with no doubt), set need_confirm=false — do NOT ask for confirmation. "
@@ -636,6 +637,22 @@ class LISUN_Online_Chat_After_Sale {
         if (!$j) {  // planner unavailable — still ask for confirmation in simple words
             $j = ['ready' => true, 'need_confirm' => true, 'symptoms' => [$query], 'goal' => '',
                   'confirmation' => "Just to make sure I've got this right — {$query}. Is that correct?"];
+        }
+
+        $intent = self::normalize_intent($j['intent'] ?? '');
+        $state['flow']['intent'] = $intent;
+        if ($intent === 'download') {
+            $sym = array_values(array_filter(array_map('trim', (array) ($j['symptoms'] ?? [$query])), 'strlen'));
+            if (!$sym) $sym = [$query];
+            $state['flow']['summary'] = ['symptoms' => $sym, 'goal' => trim((string) ($j['goal'] ?? ''))];
+            $dl = self::software_links_reply($sid, $state, $profile, $history);
+            if ($dl !== null) return $dl;
+            return self::handoff($sid, $state, $profile, 'no_manual_guidance');
+        }
+        if ($intent === 'unclear' && self::selected_software_links($state)) {
+            self::persist_state($sid, $state);
+            $profile['piData'] = $state;
+            return self::reply(self::fixed_text('download_clarify_text', 'Just to check — are you asking for the download link, or are you having trouble installing it?'));
         }
 
         if (empty($j['ready'])) {
@@ -695,9 +712,10 @@ class LISUN_Online_Chat_After_Sale {
              . "The assistant sent this message asking the customer to confirm its understanding:\n<<<\n"
              . ($flow['confirmation'] ?? '') . "\n>>>\n"
              . "Decide whether the customer: confirms it (confirm), corrects it (correct), or neither (unclear).\n"
-             . "Return ONLY JSON: {\"decision\":\"confirm|correct|unclear\", \"symptoms\":[\"...\"], \"goal\":\"...\", \"message\":\"...\"}.\n"
+             . "Return ONLY JSON: {\"decision\":\"confirm|correct|unclear\", \"intent\":\"download|troubleshoot|unclear\", \"symptoms\":[\"...\"], \"goal\":\"...\", \"message\":\"...\"}.\n"
+             . "Also set intent for the customer's latest reply: download = explicitly wants a software/driver download link; troubleshoot = wants help fixing or handling a problem; unclear = cannot tell. If they just confirm, keep the intent of the request being confirmed (previous intent: " . ($flow['intent'] ?? '') . "). Judge meaning from the conversation, not keywords alone.\n"
              . "If correct: give corrected symptoms/goal and a fresh natural confirmation question in message. "
-             . "If unclear: message = a short clarifying question. Write in the customer's language.\n";
+             . "If unclear: message = one short clarifying question; if unsure whether they want a download link or installation help, ask exactly that. Write in the customer's language.\n";
         $j = self::llm_json($sys,
             "Customer replied: {$query}" . self::planner_documents_text(),
             self::$attachments['images']);
@@ -708,6 +726,19 @@ class LISUN_Online_Chat_After_Sale {
             }
             $profile['piData'] = $state;
             return self::reply(($flow['confirmation'] ?? "Is my understanding correct?"));
+        }
+
+        $intent = self::normalize_intent($j['intent'] ?? '');
+        if ($intent === '') $intent = (string) ($state['flow']['intent'] ?? '');
+        $state['flow']['intent'] = $intent;
+        if ($intent === 'download') {
+            $dl = self::software_links_reply($sid, $state, $profile, $history);
+            if ($dl !== null) return $dl;
+        }
+        if ($intent === 'unclear' && self::selected_software_links($state)) {
+            self::persist_state($sid, $state);
+            $profile['piData'] = $state;
+            return self::reply(self::fixed_text('download_clarify_text', 'Just to check — are you asking for the download link, or are you having trouble installing it?'));
         }
 
         $decision = strtolower(trim((string) ($j['decision'] ?? '')));
@@ -733,6 +764,7 @@ class LISUN_Online_Chat_After_Sale {
         $confirm_unclear = self::fixed_text('confirm_unclear_text', 'Sorry — could you confirm whether what I described is right?');
         if ($msg === '') $msg = $confirm_unclear;
         $msg = self::enforce_reply_language($msg, $history, $query, $confirm_unclear);
+        self::persist_state($sid, $state);
         $profile['piData'] = $state;
         return self::reply($msg);
     }
@@ -752,15 +784,39 @@ class LISUN_Online_Chat_After_Sale {
     }
 
     /** 客户已确认真实问题 → 先查手册：没有对症指引就直接转人工；有才回答。 */
+    /**
+     * Download links are their own branch: reply directly with the selected
+     * device's link(s), without calling the troubleshooting model.
+     */
+    private static function software_links_reply($sid, array $state, &$profile, $history = []) {
+        $links = self::selected_software_links($state);
+        if (!$links) return null;
+        $code = (string) ($state['selected_product_code'] ?? '');
+        $text = self::fixed_text('download_text', "Here is the software download link for {code}:\n{links}");
+        $text = str_replace(['{code}', '{links}'], [$code, implode("\n", $links)], $text);
+        $url = '';
+        if (preg_match('#https?://[^\s)]+#', implode(' ', $links), $m)) $url = $m[0];
+        $state['flow']['stage'] = 'guide';
+        $state['flow']['attempts'] = 1;
+        $state['flow']['last_query'] = 'software download link';
+        $state['flow']['last_answer'] = $text;
+        $state['flow']['intent'] = 'download';
+        self::persist_state($sid, $state);
+        $profile['piData'] = $state;
+        return self::reply($text, [[
+            'nameEn'       => 'Manual: ' . $code . ' — Software download link',
+            'code'         => $code,
+            'categoryName' => 'Manual',
+            'score'        => 1.0,
+            'url'          => $url,
+        ]], self::text_to_messages($text));
+    }
+
     private static function answer_confirmed_issue($sid, array $state, &$profile, $history) {
         self::restore_pending_attachments($state);
         $q = self::summary_query($state['flow']['summary'] ?? []);
         if ($q === '') $q = 'the reported problem';
         $profile['piData'] = $state;
-        $ctx = self::manual_context($profile, $q, $history);
-        if (!self::manual_context_can_answer($ctx, $q, $history)) {
-            return self::handoff($sid, $state, $profile, 'no_manual_guidance');
-        }
         $state['flow']['stage'] = 'guide';
         $state['flow']['attempts'] = 1;
         $state['flow']['last_query'] = $q;
@@ -775,11 +831,26 @@ class LISUN_Online_Chat_After_Sale {
         if (!class_exists('LISUN_Online_Chat_Engine') || !class_exists('LISUN_Online_Chat_Session')) {
             return self::reply(self::fixed_text('manual_unavailable_text', "Sorry — the manual lookup isn't available right now."));
         }
-        // Shared gate for the first answer and follow-up steps: without a manual
-        // body excerpt (or an explicit download request with a link), no steps.
         $profile['piData'] = $state;
+        $intent = (string) ($state['flow']['intent'] ?? '');
+
+        // Download is a separate branch: a clear per-turn request gets the link
+        // directly, with no troubleshooting model call.
+        if ($intent === 'download') {
+            $dl = self::software_links_reply($sid, $state, $profile, $history);
+            if ($dl !== null) return $dl;
+            return self::handoff($sid, $state, $profile, 'no_manual_guidance');
+        }
+        // The planner could not tell download vs troubleshooting: ask one short
+        // clarifying question instead of guessing or calling the model.
+        if ($intent === 'unclear' && self::selected_software_links($state)) {
+            return self::reply(self::fixed_text('download_clarify_text', 'Just to check — are you asking for the download link, or are you having trouble installing it?'));
+        }
+
+        // Shared gate for the first answer and follow-up steps: only an actual
+        // manual body excerpt can support troubleshooting guidance.
         $ctx = self::manual_context($profile, $query, $history);
-        if (!self::manual_context_can_answer($ctx, $query, $history)) {
+        if (!self::manual_context_has_body($ctx)) {
             return self::handoff($sid, $state, $profile, 'manual_cannot_answer');
         }
         $res = LISUN_Online_Chat_Engine::generate_response(
@@ -806,8 +877,12 @@ class LISUN_Online_Chat_After_Sale {
              . "Read the customer's reply and classify it: solved | still | question | new | unclear.\n"
              . "solved = it worked / they thank you; still = they tried but it did not help; question = asks something about the guidance; "
              . "new = describes a different problem; unclear = anything else.\n"
-             . "Return ONLY JSON: {\"outcome\":\"...\", \"message\":\"...\"} (message only for unclear: a short clarifying question). Write in the customer's language.\n";
-        $j = self::llm_json($sys, "Customer replied: {$query}");
+             . "Return ONLY JSON: {\"outcome\":\"...\", \"intent\":\"download|troubleshoot|unclear\", \"message\":\"...\"} (message only for unclear: a short clarifying question). Write in the customer's language.\n"
+             . "Set intent = what the customer wants THIS turn: download = explicitly asks for a software/driver download link; troubleshoot = wants help fixing or handling a problem; unclear = cannot tell. Use the conversation context, not keywords alone. A previous mention of downloading does NOT make this turn a download request; for example, a symptom or an installation problem such as software won't open is troubleshoot. If a short follow-up cannot be resolved from the previous message, use unclear.\n";
+        $j = self::llm_json($sys, "Conversation:\n" . self::planner_history($history)
+            . "\n\nCustomer replied: {$query}");
+        $intent = self::normalize_intent($j['intent'] ?? '');
+        $state['flow']['intent'] = $intent;
         $outcome = strtolower(trim((string) ($j['outcome'] ?? '')));
 
         if ($outcome === '') {
@@ -832,6 +907,17 @@ class LISUN_Online_Chat_After_Sale {
             self::persist_state($sid, $state);
             $profile['piData'] = $state;
             return self::reply(self::fixed_text('solved_text', 'Great — glad that sorted it. If anything else comes up, just message me here.'));
+        }
+
+        if ($intent === 'download') {
+            $dl = self::software_links_reply($sid, $state, $profile, $history);
+            if ($dl !== null) return $dl;
+            return self::handoff($sid, $state, $profile, 'no_manual_guidance');
+        }
+        if ($intent === 'unclear' && self::selected_software_links($state)) {
+            self::persist_state($sid, $state);
+            $profile['piData'] = $state;
+            return self::reply(self::fixed_text('download_clarify_text', 'Just to check — are you asking for the download link, or are you having trouble installing it?'));
         }
 
         if ($outcome === 'new') {
@@ -1419,31 +1505,24 @@ class LISUN_Online_Chat_After_Sale {
      *                       has no keywords on its own.
      * @return array{context:string,sources:array}
      */
-    /** Explicit software download/install request (not a fault description). */
-    private static function is_software_download_request($query, array $history = []) {
-        $text = (string) $query;
-        $n = 0;
-        for ($i = count($history) - 1; $i >= 0 && $n < 4; $i--) {
-            if (($history[$i]['role'] ?? '') !== 'user') continue;
-            $text .= ' ' . (string) ($history[$i]['content'] ?? '');
-            $n++;
-        }
-        return (bool) preg_match('/\b(?:software|download|downloading|install|installation|installer|setup|driver|program)\b|软件|下载|安装|驱动程序/u', mb_strtolower($text));
+    /** Normalise the existing planner's per-turn intent field. */
+    private static function normalize_intent($value) {
+        $v = strtolower(trim((string) $value));
+        return in_array($v, ['download', 'troubleshoot', 'unclear'], true) ? $v : '';
+    }
+
+    /** Software/download links for the selected device (one text line each). */
+    private static function selected_software_links(array $state) {
+        $code = (string) ($state['selected_product_code'] ?? '');
+        if ($code === '' || !class_exists('LISUN_Online_Chat_Manual_Index')
+            || !method_exists('LISUN_Online_Chat_Manual_Index', 'software_links')) return [];
+        $links = LISUN_Online_Chat_Manual_Index::software_links([$code]);
+        return is_array($links) ? array_values(array_filter(array_map('strval', $links), 'strlen')) : [];
     }
 
     /** True when the context has an actual manual excerpt (not just links/outline). */
     private static function manual_context_has_body(array $ctx) {
         return strpos((string) ($ctx['context'] ?? ''), '<manual_excerpt') !== false;
-    }
-
-    /**
-     * Shared answer gate: a manual body excerpt may support guidance; a bare
-     * software link is accepted only for an explicit download request.
-     */
-    private static function manual_context_can_answer(array $ctx, $query, array $history = []) {
-        if (self::manual_context_has_body($ctx)) return true;
-        return strpos((string) ($ctx['context'] ?? ''), '<manual_software_links>') !== false
-            && self::is_software_download_request($query, $history);
     }
 
     public static function manual_context($profile, $query, $history = []) {
@@ -1481,9 +1560,8 @@ class LISUN_Online_Chat_After_Sale {
         // manual page) — they belong to the manual and must be given verbatim.
         $links = method_exists('LISUN_Online_Chat_Manual_Index', 'software_links')
             ? LISUN_Online_Chat_Manual_Index::software_links($search_codes) : [];
-        // A bare download link is not troubleshooting evidence; include it only
-        // for an explicit software download/install request.
-        if (!self::is_software_download_request($query, $history)) $links = [];
+        // Download links are included only in the dedicated download branch.
+        if (($state['flow']['intent'] ?? '') !== 'download') $links = [];
 
         if (!$chunks) {
             // No keyword hit: give the model the manual's outline so it can ask
