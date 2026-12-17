@@ -131,6 +131,12 @@ abstract class LISUN_Online_Chat_LLM_Provider {
      */
     abstract public function call_api($system_prompt, $messages, $images = []);
 
+    /** Providers that can use native function-calling rather than the JSON fallback. */
+    public function supports_tool_calls() { return false; }
+
+    /** Return a normalized native-tool turn, or null when unsupported/failed. */
+    public function call_with_tools($system_prompt, $messages, $tools, $images = []) { return null; }
+
     /**
      * Normalize conversation history to standard format.
      *
@@ -270,6 +276,76 @@ class LISUN_Online_Chat_DeepSeek_Provider extends LISUN_Online_Chat_LLM_Provider
         }
 
         return trim($body['choices'][0]['message']['content']);
+    }
+
+    public function supports_tool_calls() { return $this->get_id() === 'deepseek'; }
+
+    /**
+     * OpenAI-compatible request with real tool definitions. Returns a normalized
+     * turn; the response's assistant message is kept so the next request can
+     * include its tool_calls and the matching role=tool results.
+     */
+    public function call_with_tools($system_prompt, $messages, $tools, $images = []) {
+        if (!$this->supports_tool_calls()) return null;
+        $all_messages = [['role' => 'system', 'content' => $system_prompt]];
+        foreach ($messages as $m) $all_messages[] = $m;
+        $body = [
+            'model' => $this->get_model(),
+            'messages' => $all_messages,
+            'tools' => $tools,
+            'tool_choice' => 'auto',
+            'temperature' => $this->get_temperature(),
+            'max_tokens' => $this->get_max_tokens(),
+        ];
+        $response = wp_remote_post('https://api.deepseek.com/chat/completions', [
+            'timeout' => $this->request_timeout(45),
+            'headers' => [
+                'Content-Type' => 'application/json',
+                'Authorization' => 'Bearer ' . $this->get_api_key(),
+            ],
+            'body' => json_encode($body),
+        ]);
+        if (is_wp_error($response)) {
+            error_log('[LISUN AI] Tool call WP_Error: ' . $response->get_error_message());
+            return null;
+        }
+        $status = wp_remote_retrieve_response_code($response);
+        $raw = wp_remote_retrieve_body($response);
+        if ($status !== 200) {
+            error_log('[LISUN AI] Tool call HTTP ' . $status . ' body: ' . substr($raw, 0, 300));
+            return null;
+        }
+        $data = json_decode($raw, true);
+        $message = $data['choices'][0]['message'] ?? null;
+        if (!is_array($message)) return null;
+        $tool_calls = $message['tool_calls'] ?? [];
+        if (empty($tool_calls)) {
+            $text = trim((string) ($message['content'] ?? ''));
+            if ($text === '') return null;
+            return ['type' => 'final', 'content' => $text, 'source' => $this->get_id()];
+        }
+
+        $calls = []; $assistant_calls = [];
+        foreach (array_values($tool_calls) as $i => $tc) {
+            if (!is_array($tc)) continue;
+            $id = (string) ($tc['id'] ?? ('call_' . $i));
+            $fn = $tc['function'] ?? [];
+            $name = (string) ($fn['name'] ?? '');
+            $raw_args = $fn['arguments'] ?? '';
+            if (is_array($raw_args)) $raw_args = json_encode($raw_args);
+            $decoded = json_decode((string) $raw_args, true);
+            $args = is_array($decoded) ? $decoded : [];
+            $call = ['id' => $id, 'name' => $name, 'arguments' => $args];
+            if (!is_array($decoded)) $call['arguments_error'] = 'invalid_json';
+            if ($name === '') $call['arguments_error'] = 'missing_name';
+            $calls[] = $call;
+            $assistant_calls[] = ['id' => $id, 'type' => 'function',
+                'function' => ['name' => $name, 'arguments' => (string) $raw_args]];
+        }
+        if (!$calls) return null;
+        $assistant = ['role' => 'assistant', 'content' => $message['content'] ?? '',
+            'tool_calls' => $assistant_calls];
+        return ['type' => 'tool', 'calls' => $calls, 'assistant_message' => $assistant, 'source' => $this->get_id()];
     }
 }
 
@@ -570,5 +646,26 @@ class LISUN_Online_Chat_LLM_Failover {
      */
     public function has_providers() {
         return !empty($this->providers);
+    }
+
+    public function has_tool_providers() {
+        foreach ($this->providers as $provider) {
+            if ($provider->supports_tool_calls()) return true;
+        }
+        return false;
+    }
+
+    /**
+     * One native tool-capable model turn. Prefer a provider whose API supports
+     * real function calls; the caller falls back to the JSON protocol otherwise.
+     */
+    public function generate_tool_turn($system_prompt, $messages, $tools, $images = []) {
+        foreach ($this->providers as $provider) {
+            if (!$provider->supports_tool_calls()) continue;
+            $out = $provider->call_with_tools($system_prompt, $messages, $tools, $provider->supports_vision() ? $images : []);
+            if (is_array($out)) return $out;
+            error_log('[LISUN AI] Native tool provider ' . $provider->get_id() . ' failed, trying next...');
+        }
+        return null;
     }
 }
