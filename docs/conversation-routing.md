@@ -50,3 +50,4 @@ wp eval-file tools/eval-conversation-routes.php live 96
 - 未核单客户丢失保修卡或要求技术人员协助时，提供公开联系邮箱，不生成已转交承诺。测试时确认不会返回订单、保修、下载或手册内容。
 - 用 XQ-99999-Z 询问运输重量，回复不得给出未经核实的数值或替代型号。用已知型号测试只要编号和一句话两种要求。
 - 在 lisun_chat_timing_ms 钩子读取毫秒数，或在已有 WP_DEBUG_LOG 的测试环境查看日志。total 包含整次聊天处理，planner、generation 和各工具按实际调用出现，子项可能重叠。统计不含客户消息。
+- 实验性的售前 tool loop 默认关闭，由 `lisun_online_presale_tool_loop=active` 启用；它让模型自行调用 `search_products` / `get_product_details` / `search_knowledge`，用真实 tool result 再回答。DeepSeek 走原生 tool_calls，其它 provider 走 JSON 回退；失败、图片和文档仍回旧流程。详见 `docs/pre-sale-tool-loop.md`。

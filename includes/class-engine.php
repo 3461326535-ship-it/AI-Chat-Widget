@@ -68,6 +68,44 @@ class LISUN_Online_Chat_Engine {
         return self::$products;
     }
 
+    /** The configured pre-sale persona/prompt, with agent placeholders filled. */
+    public static function system_prompt_for($consult_type = 'pre_sale') {
+        return self::get_system_prompt($consult_type);
+    }
+
+    /**
+     * Full record for one exact catalogue code. Used by the pre-sale tool loop;
+     * only public catalogue fields and the product page link are returned.
+     */
+    public static function tool_product_details($code, $limit = 18000) {
+        self::load_products();
+        $key = strtoupper(trim((string) $code));
+        if ($key === '' || !isset(self::$product_index[$key])) return null;
+        $p = self::$products[self::$product_index[$key]];
+        $url = method_exists('LISUN_Online_Chat_RAG', 'exact_product_url')
+            ? LISUN_Online_Chat_RAG::exact_product_url($p['code']) : '';
+        return [
+            'code' => (string) ($p['code'] ?? ''),
+            'nameEn' => (string) ($p['nameEn'] ?? ''),
+            'categoryName' => (string) ($p['categoryName'] ?? ''),
+            'url' => (string) $url,
+            'record' => self::product_record_text($p, $limit),
+        ];
+    }
+
+    /**
+     * Apply the same post-generation safety used by the normal pre-sale path to
+     * a final answer produced from tool results.
+     */
+    public static function guard_tool_answer($answer, $context, $query) {
+        $answer = LISUN_Chat_Reply::without_contact_promises((string) $answer);
+        $unverified = self::find_unverified_models($answer, (string) $context);
+        if ($unverified) {
+            return ['response' => self::sanitise_unverified_models($answer, $unverified, $query), 'rejected' => true, 'invalid_models' => $unverified];
+        }
+        return ['response' => self::requested_format($answer, $query, (string) $context), 'rejected' => false];
+    }
+
     public static function search_products($query, $top_k = 5) {
         self::load_products();
         $top_k = (int) get_option('lisun_online_search_top_k', 5);
