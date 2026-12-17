@@ -26,9 +26,12 @@ $opts = ['lisun_online_routing_pre_sale'=>'active'];
 foreach (['not json','{"action":"request_support"}'] as $response) {
     check($o::decide('pre_sale', $ctx) === null, 'invalid or unauthorized decision falls back');
 }
-$response = '{"action":"search_products","pi":"123","device":"X"}';
+$response = '{"action":"search_products","pi":"123"}';
 $sp = $o::decide('pre_sale', $ctx);
-check($sp['action'] === 'search_products' && !array_key_exists('pi', $sp) && !array_key_exists('device', $sp), 'extra planner annotations are discarded, never executed');
+check($sp['action'] === 'search_products' && !array_key_exists('pi', $sp), 'privileged planner annotations are discarded');
+$response = '{"action":"search_products","device":"X","search_query":"LMS-6000 flicker PstLM SVM"}';
+$sp = $o::decide('pre_sale', $ctx);
+check(($sp['device'] ?? '') === 'X' && ($sp['search_query'] ?? '') === 'LMS-6000 flicker PstLM SVM', 'model-provided device/search query survive normalization for server handling');
 $response = '{"action":"search_products"}';
 check($o::decide('pre_sale', $ctx)['action'] === 'search_products', 'valid presales route');
 check(!$o::parse('{"action":"clarify","question":"https://example.org?"}', ['clarify']), 'no planner-supplied link');

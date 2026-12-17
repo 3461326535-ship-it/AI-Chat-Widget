@@ -50,3 +50,18 @@ foreach (['LMS-6000-ZZ999', 'LISUN LMS-6000-ZZ999', 'lms-6000-zz999'] as $sku) {
     $out = $engine::generate_response("Wavelength range of $sku?", [], '', 'pre_sale');
     verify_live_case(str_contains($out['response'], 'LMS-6000-ZZ999') && !str_contains($out['response'], '380'), 'no parent specs: ' . $sku);
 }
+
+// A planner-provided standalone search query reaches retrieval, and the
+// exact product record includes the full searchText (not the truncated intro).
+LISUN_Online_Chat_RAG::$queries = [];
+$out = $engine::generate_response('Does it include flicker?', [], '', 'pre_sale', [], [], [],
+    ['route'=>'search_products', 'search_query'=>'LMS-6000 flicker PstLM SVM capabilities']);
+verify_live_case(in_array('LMS-6000 flicker PstLM SVM capabilities', LISUN_Online_Chat_RAG::$queries, true),
+    'resolved search query drives retrieval');
+verify_live_case(str_contains($model::$prompt, 'LMS-6000F') && str_contains($model::$prompt, 'Flicker'),
+    'full catalogue specifications reach the answer prompt');
+$mentioned = $engine::mentioned_product_codes('Compare ESD61000-2A with LMS-6000, not the ESD-HV30KV1G meter.');
+verify_live_case(in_array('ESD61000-2A', $mentioned, true) && in_array('LMS-6000', $mentioned, true),
+    'explicit model identifiers are detected for order-scope validation');
+$mentioned = $engine::mentioned_product_codes('What is the inside size of GDJS-225?');
+verify_live_case(in_array('GDJS-225', $mentioned, true), 'sibling model column in a catalogue table is a known identifier');

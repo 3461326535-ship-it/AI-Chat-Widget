@@ -184,7 +184,8 @@ class LISUN_Online_Chat_After_Sale {
         self::$current_history = $history;
         $form_used_before = $verified || self::form_description_used($sid);
 
-        $pi = self::extract_pi($query, !$verified);
+        $pi = self::extract_pi($query, false);
+        if ($pi === '' && !$verified) $pi = self::llm_extract_pi($query, $history);
         if ($pi !== '' && (!$verified || strcasecmp($state['pi_number'], $pi) !== 0)) {
             // Once a replacement PI is requested, never silently resume the old one.
             if ($verified && self::invalidate_verification($sid) === false) {
@@ -236,27 +237,14 @@ class LISUN_Online_Chat_After_Sale {
         }
 
         if (!$verified) {
-            // Public contact guidance is safe before verification. A second
-            // unanswered PI prompt should offer an alternative, even in legacy mode.
-            $prior = array_slice($history, -2);
-            $asked = false;
-            foreach ($prior as $msg) {
-                if (($msg['role'] ?? '') === 'assistant' && ($msg['content'] ?? '') === self::ask_pi_text()) $asked = true;
-            }
-            if ($asked || preg_match('/\b(?:technician|human agent|speak to (?:an? )?engineer|(?:lost|missing|can.t find|don.t have) (?:my |the )?(?:pi|warranty card))\b|转人工|找工程师|(?:没有|找不到|遗失|丢了|忘了)\s*(?:我的\s*)?(?:保修卡|PI)|PI\s*号?.{0,8}(?:哪里|在哪|找不到|遗失)|技术支持.{0,5}邮箱|(?:where (?:can i find|is) (?:my |the )?pi|without (?:a )?pi\b)/iu', $query)) {
-                $email = LISUN_Chat_Reply::public_email();
-                if (preg_match('/下载|download/i', $query)) {
-                    return self::reply(preg_match('/\p{Han}/u', $query)
-                        ? "设备专用下载链接需要先核实订单。请在形式发票或保修卡上查找 PI 号。找不到时，可联系 {$email}。"
-                        : "Order verification is required for device-specific downloads. Check your proforma invoice or warranty card for the PI number. If you cannot find it, contact {$email}.");
-                }
-                return self::reply(preg_match('/\p{Han}/u', $query)
-                    ? "可以在形式发票上查找 PI 号。找不到时，请将设备铭牌照片和故障描述发到 {$email}，请技术人员协助。"
-                    : "The PI number is on your proforma invoice. For technician assistance without it, email {$email} with a photo of the nameplate and a description of the issue.");
-            }
-            // Hard gate: nothing about troubleshooting / warranty before a
-            // verified PI. No LLM call, no RAG.
-            return self::reply(self::ask_pi_text());
+            // Public guidance is safe before verification and should answer all
+            // of "where do I find PI", "I don't have it" and download requests
+            // without keyword-detecting the customer's intent. No order-specific
+            // troubleshooting, warranty, downloads or RAG before verification.
+            $email = LISUN_Chat_Reply::public_email();
+            return self::reply(preg_match('/\p{Han}/u', $query)
+                ? "订单相关的支持或设备专用下载链接需要先核实订单。PI 号可以在形式发票或保修卡上查找；找不到时，请将设备铭牌照片和故障描述发到 {$email}，请技术人员协助。"
+                : "Order-specific support or a device-specific software download link requires a verified order. You can find the PI number on your proforma invoice or warranty card. If you don't have it, email {$email} with a photo of the nameplate and a description of the issue and our technicians can help.");
         }
 
         $items = $state['order']['items'];
@@ -407,7 +395,39 @@ class LISUN_Online_Chat_After_Sale {
             || ($current['flow'] ?? []) !== ($state['flow'] ?? [])) {
             return self::reply(self::unavailable_text());
         }
-        if (!$plan['continuation']) {
+        // The model reads the customer's wording ("the first one", "actually
+        // the ZRS-3H", "the SG61000-5 from another order"). It may only
+        // propose a device code; this server validates it against the order.
+        $order_items = $state['order']['items'] ?? [];
+        $device_hint = isset($plan['device']) ? trim((string) $plan['device']) : '';
+        $device_code = '';
+        if ($device_hint !== '') {
+            foreach ($order_items as $it) {
+                $code = (string) ($it['code'] ?? '');
+                if ($code !== '' && (strcasecmp($code, $device_hint) === 0
+                    || strcasecmp((string) ($it['name'] ?? ''), $device_hint) === 0)) {
+                    $device_code = $code;
+                    break;
+                }
+            }
+            if ($device_code === '') {
+                return self::outside_order_reply($device_hint);
+            }
+        }
+        if (method_exists('LISUN_Online_Chat_Engine', 'mentioned_product_codes')) {
+            $on_order = array_map('strtoupper', array_column($order_items, 'code'));
+            $mentioned = LISUN_Online_Chat_Engine::mentioned_product_codes($query);
+            foreach ($mentioned as $mention) {
+                if (!in_array(strtoupper($mention), $on_order, true)) return self::outside_order_reply($mention);
+            }
+        }
+        $device_changed = $device_code !== '' && $device_code !== ($state['selected_product_code'] ?? '');
+        if ($device_changed) {
+            $state['selected_product_code'] = $device_code;
+            $profile['piData'] = $state;
+            $current['selected_product_code'] = $device_code;
+        }
+        if ($device_changed || !$plan['continuation']) {
             // Only the planner needs to see both issues. Drop prior evidence even
             // from the history used by manual lookup and subsequent turns.
             self::$attachments = $saved;
@@ -418,6 +438,8 @@ class LISUN_Online_Chat_After_Sale {
                 $state['flow']['issue_msg_id'] = (int) $last['id'];
             }
             $history = [];
+            self::persist_state($sid, $state);
+            $profile['piData'] = $state;
         }
         $profile['piData'] = $state;
         switch ($plan['action']) {
@@ -455,6 +477,11 @@ class LISUN_Online_Chat_After_Sale {
                 return self::engine_answer($sid, $state, $profile, $issue, $history);
         }
         return null;
+    }
+
+    private static function outside_order_reply($model) {
+        $email = LISUN_Chat_Reply::public_email();
+        return self::reply("I can only provide downloads and support for the products on the order verified by this PI. {$model} is not on this order. Please use the PI from its own order, or contact {$email}.");
     }
 
     /* ── use the pre-chat form's message as the first description ── */
@@ -962,10 +989,17 @@ class LISUN_Online_Chat_After_Sale {
             return self::handoff($sid, $state, $profile, 'manual_cannot_answer');
         }
         $text = self::enforce_reply_language($text, $history, $query, self::fixed_text('clarify_text', "Could you tell me a little more about what's happening with it?"));
+        if (self::needs_security_review($text)) {
+            return self::handoff($sid, $state, $profile, 'technical_review_required');
+        }
         $state['flow']['last_answer'] = $text;
         self::persist_state($sid, $state);
         $profile['piData'] = $state;
         return self::reply($text, $res['sources'] ?? [], self::text_to_messages($text));
+    }
+
+    private static function needs_security_review($text) {
+        return (bool) preg_match('/\b(?:disable|turn\s+off|deactivate|bypass)\b.{0,50}\b(?:driver.{0,20}signature|signature\s+enforcement)\b|(?:禁用|关闭|绕过|取消).{0,12}(?:驱动.{0,6}签名|签名强制)/iu', (string) $text);
     }
 
     /** guide → 客户说还没好就继续按手册下一步；手册步骤走完仍不行 → 人工。 */
@@ -1383,6 +1417,31 @@ class LISUN_Online_Chat_After_Sale {
             }
         }
         return '';
+    }
+
+    /**
+     * Infer an order number supplied by the customer. Product model codes look
+     * similar to order numbers, so this semantic distinction belongs to the
+     * model, not to a generic letters+digits regex. Only a candidate that the
+     * server accepts as identifier-shaped is returned.
+     */
+    private static function llm_extract_pi($query, array $history) {
+        $sys = 'You extract a proforma-invoice/order number only when the customer is supplying one for order verification. '
+             . 'A product model code such as LMS-6000 or ESD61000-2 is a model, NOT a PI/order number. '
+             . 'Questions about where to find the PI, or statements that the customer does not have it, have no PI. '
+             . 'Return only JSON: {"pi":"the supplied identifier or empty string"}. Never invent an identifier.';
+        $user = "Conversation:\n" . self::planner_history($history, 4)
+              . "\n\nCustomer's latest message: {$query}";
+        $j = self::llm_json($sys, $user);
+        $pi = is_array($j) && is_string($j['pi'] ?? null) ? strtoupper(trim($j['pi'])) : '';
+        if ($pi === '' || !preg_match('/^[A-Z0-9][A-Z0-9-]{3,39}$/', $pi)
+            || !preg_match('/\d/', $pi) || !preg_match('/[A-Z]/', $pi)) return '';
+        if (class_exists('LISUN_Online_Chat_Engine') && method_exists('LISUN_Online_Chat_Engine', 'get_all_products')) {
+            foreach (LISUN_Online_Chat_Engine::get_all_products() as $product) {
+                if (strcasecmp((string) ($product['code'] ?? ''), $pi) === 0) return '';
+            }
+        }
+        return $pi;
     }
 
     /* ── manual context for the engine ──────────────────────── */
@@ -1819,6 +1878,7 @@ class LISUN_Online_Chat_After_Sale {
         $lines[] = 'If the manual provides a software/download link and the customer asks for the software, give the link exactly as written.';
         $lines[] = 'If the manual excerpts above cannot answer the confirmed question (or there is no next step after what was already tried), reply with exactly [[HANDOFF]] and nothing else. Do not guess.';
         $lines[] = 'Never promise to check with a colleague or to pass the case to the service team in the customer-visible reply: words alone do not create a handoff. Output [[HANDOFF]] so the system actually performs it.';
+        $lines[] = 'Do not tell the customer to disable or bypass operating-system security controls such as Windows driver-signature enforcement. If that is the only next step in the manual, output [[HANDOFF]]; our technical team must review it.';
         return implode("\n", $lines);
     }
 }

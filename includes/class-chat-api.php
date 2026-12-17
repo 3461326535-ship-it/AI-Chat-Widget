@@ -487,6 +487,7 @@ class LISUN_Online_Chat_API {
             $plan = LISUN_Chat_Orchestrator::decide('pre_sale', $context);
         }
         $stage_result = $plan ? ['route' => $plan['action']] : null;
+        if ($plan && !empty($plan['search_query'])) $stage_result['search_query'] = $plan['search_query'];
         if (!$stage_result) {
             // ★ Run stage analysis BEFORE generating response
             // This determines: current stage, whether quota is exhausted, and what (if any)

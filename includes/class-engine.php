@@ -357,6 +357,15 @@ class LISUN_Online_Chat_Engine {
         $is_image_placeholder = self::is_image_placeholder_query($query);
         $route = $stage_result['route'] ?? '';
         $use_rag = !$is_profile && !$is_trivial && !$is_image_placeholder;
+        // The pre-sale planner may resolve a follow-up ("its size", "that
+        // model", "the one you recommended") from the conversation. Use that
+        // standalone query for retrieval while the customer's literal message
+        // stays untouched for the reply and history.
+        $retrieval_query = (string) $query;
+        if ($consult_type === 'pre_sale' && is_array($stage_result) && !empty($stage_result['search_query'])) {
+            $candidate = trim(preg_replace('/\s+/u', ' ', (string) $stage_result['search_query']));
+            if ($candidate !== '' && mb_strlen($candidate) <= 600) $retrieval_query = $candidate;
+        }
 
         // After-sales with a verified PI: answers must come from the purchased
         // product's manual, not from the presale catalogue / cases corpus.
@@ -365,7 +374,7 @@ class LISUN_Online_Chat_Engine {
         if ($route === 'conversation' || $as_verified) $use_rag = false;
         elseif ($route && !$is_image_placeholder) $use_rag = true;
 
-        [$exact, $unknown] = $consult_type === 'after_sale' ? [[], []] : self::requested_products($query);
+        [$exact, $unknown] = $consult_type === 'after_sale' ? [[], []] : self::requested_products($retrieval_query);
         if ($unknown) {
             return ['response'=>self::sanitise_unverified_models('', $unknown, $query), 'source'=>'catalogue', 'sources'=>[]];
         }
@@ -374,7 +383,7 @@ class LISUN_Online_Chat_Engine {
 
         // RAG: search knowledge base + products (skip for trivial/profile queries)
         if ($use_rag) {
-            $rag_results = LISUN_Chat_Tools::read('search_knowledge', static fn() => LISUN_Online_Chat_RAG::search($query))['data'] ?? [];
+            $rag_results = LISUN_Chat_Tools::read('search_knowledge', static fn() => LISUN_Online_Chat_RAG::search($retrieval_query))['data'] ?? [];
             if (!empty($rag_results) && $rag_results[0]['score'] >= 0.35) {
                 $context = LISUN_Online_Chat_RAG::build_context($rag_results);
                 // Map RAG results to sources for API response
@@ -396,7 +405,7 @@ class LISUN_Online_Chat_Engine {
                 }
             } else {
                 // Fallback: product-only search from products.json
-                $sources = LISUN_Chat_Tools::read('search_products', static fn() => self::search_products($query))['data'] ?? [];
+                $sources = LISUN_Chat_Tools::read('search_products', static fn() => self::search_products($retrieval_query))['data'] ?? [];
                 if (!empty($sources) && $sources[0]['score'] >= 0.4) {
                     $ctx_parts = [];
                     foreach ($sources as $s) {
@@ -413,10 +422,39 @@ class LISUN_Online_Chat_Engine {
             $url = method_exists('LISUN_Online_Chat_RAG', 'exact_product_url')
                 ? LISUN_Online_Chat_RAG::exact_product_url($code) : '';
             $identity .= "\nModel: {$code}. Official name: {$product['nameEn']}. Product page: " . ($url ?: 'unverified')
-                . "\n" . mb_substr($product['descriptionCn'] ?? '', 0, 850) . "\n";
+                . "\n" . self::product_record_text($product) . "\n";
             array_unshift($sources, ['code'=>$code, 'nameEn'=>$product['nameEn'], 'url'=>$url, 'score'=>1]);
         }
         if ($identity !== '') $context = "<exact_products>{$identity}</exact_products>\n" . $context;
+        $has_catalogue_records = ($identity !== '');
+
+        // The keyword product index ranks against the full searchText, but RAG
+        // used to give the model only a 600-character description. Inject the
+        // records actually retrieved so tables and model-specific columns reach
+        // the answer model. Exact records above already carry their full text.
+        if ($use_rag && $consult_type !== 'after_sale') {
+            $catalogue_hits = LISUN_Chat_Tools::read('search_products', static fn() => self::search_products($retrieval_query))['data'] ?? [];
+            $records = [];
+            $seen = [];
+            foreach ($exact as $product) $seen[strtoupper((string) ($product['code'] ?? ''))] = true;
+            foreach (array_slice($catalogue_hits, 0, 5) as $hit) {
+                $code = trim((string) ($hit['code'] ?? ''));
+                if ($code === '' || isset($seen[strtoupper($code)])) continue;
+                if (($hit['score'] ?? 0) < 0.35) continue;
+                $seen[strtoupper($code)] = true;
+                $url = method_exists('LISUN_Online_Chat_RAG', 'exact_product_url')
+                    ? (LISUN_Online_Chat_RAG::exact_product_url($code) ?: 'unverified') : 'unverified';
+                $records[] = "<product_record>\nModel: {$code}\nName: " . ($hit['nameEn'] ?? '') . "\n"
+                    . "Source: {$url}\n"
+                    . self::product_record_text($hit) . "\n</product_record>";
+                $sources[] = ['code'=>$code, 'nameEn'=>$hit['nameEn'] ?? '', 'categoryName'=>$hit['categoryName'] ?? '',
+                    'score'=>$hit['score'] ?? 0, 'url'=>$url];
+            }
+            if ($records) {
+                $context = "<catalogue_records>\n" . implode("\n", $records) . "\n</catalogue_records>\n\n" . $context;
+                $has_catalogue_records = true;
+            }
+        }
 
         // After-sales manual excerpts — only from manuals of products on the
         // verified order (see LISUN_Online_Chat_After_Sale::manual_context).
@@ -632,7 +670,16 @@ class LISUN_Online_Chat_Engine {
         }
         $system_prompt .= "\nYou cannot change contact or email settings. Never promise to stop follow-up or say a contact request has been recorded. For a standalone contact request simply say 'Understood, thank you.' in the customer's language. Do not restate the request. If a technical question accompanies a declined quote, answer the question directly.";
         if ($identity !== '') {
-            $system_prompt .= "\nThese exact catalogue records supersede earlier replies and nearby models. Never substitute a different device. Use only the listed product page when asked for a link. If absent, say the link is unverified.{$identity}";
+            $system_prompt .= "\nThese exact catalogue records supersede earlier replies and nearby models. Never substitute a different device. Use only the listed product page when asked for a link. If absent, say the link is unverified.";
+        }
+        if ($has_catalogue_records) {
+            $system_prompt .= "\nUse the <exact_products> / <catalogue_records> above as the authoritative full product records. "
+                . "A specification belongs only to the model whose header/column it sits under; verify the header before quoting a table value and never borrow a neighbouring model's number. "
+                . "Describe only capabilities explicitly present in that model's record; a product name saying waterproof does not prove dustproof testing. "
+                . "If the record for the exact model is absent, say it is unconfirmed rather than substituting another model. "
+                . "IEC 60529 mapping: IP65 = IP6X dust protection plus IPX5 water jet; IP67 = IP6X dust protection plus IPX7 immersion. Never call IP65's dust requirement IP5X. "
+                . "Do not infer that IP67 automatically proves IP65: IPX5 jet and IPX7 immersion are separate tests and both must be planned for a dual IP65/IP67 claim. "
+                . "When a customer says quote/state a technical value, give the value; only price/quotation requests are limited by the pricing rule.";
         }
         if (preg_match('/[\x{4e00}-\x{9fff}]/u', $query) && !preg_match('/用英[文语]|in English/i', $query)) {
             $system_prompt .= "\n本轮请使用中文回答，保留型号和单位原文。";
@@ -708,6 +755,7 @@ class LISUN_Online_Chat_Engine {
         if (empty($inAnswer)) return [];
 
         $known = self::known_catalogue_codes();
+        $cited = $context !== '' ? strtoupper((string) $context) : '';
         $erp = null;
         $bad = [];
         foreach ($inAnswer as $m) {
@@ -716,6 +764,12 @@ class LISUN_Online_Chat_Engine {
             // "ESD-61000-2" for catalogue code "ESD61000-2". Both normalise to
             // the same key, so an existing product is never blocked on hyphenation.
             if (isset($known[self::normalise_code($m)])) continue;
+            // A table in the retrieved catalogue record can legitimately name
+            // sibling columns (e.g. GDJS-500) that are not standalone entries in
+            // products.json. If the answer's exact token appears in the retrieved
+            // evidence, it is grounded, not invented.
+            if ($cited !== '' && preg_match('/(?<![A-Z0-9-])' . preg_quote(strtoupper($m), '/')
+                . '(?![A-Z0-9-])/', $cited)) continue;
 
             // Real ERP SKU that is deliberately not published on the website:
             // recognise it, never rewrite it into "suitable model". Lazy-loaded so
@@ -776,6 +830,17 @@ class LISUN_Online_Chat_Engine {
                 $codes[self::normalise_code($c)] = true;
             }
             foreach (self::extract_model_numbers((string) ($p['nameEn'] ?? '')) as $c) {
+                $codes[strtoupper($c)] = true;
+                $codes[self::normalise_code($c)] = true;
+            }
+            // Product specification tables legitimately name sibling model
+            // columns (GDJS-225, LMS-6000F, ...) that are not standalone top-level
+            // products in this JSON. Accept only same-family identifiers from
+            // that text; other components mentioned in a page (T440V100A in a
+            // CDN page) are not our catalogue models.
+            $family = preg_match('/^([A-Z]+)/', strtoupper($code), $fm) ? $fm[1] . '-' : '';
+            foreach (self::extract_model_numbers((string) ($p['searchText'] ?? '')) as $c) {
+                if ($family === '' || !str_starts_with(strtoupper($c), $family)) continue;
                 $codes[strtoupper($c)] = true;
                 $codes[self::normalise_code($c)] = true;
             }
@@ -908,6 +973,41 @@ class LISUN_Online_Chat_Engine {
             }
         }
         return [$exact, $unknown];
+    }
+
+    /**
+     * Explicit product identifiers (not natural-language intent). Used by the
+     * after-sales boundary to reject a model that is named but not on the
+     * verified order, even if the planner omitted the optional device field.
+     */
+    public static function mentioned_product_codes($text) {
+        $tokens = self::extract_model_numbers(strtoupper((string) $text));
+        if (!$tokens) return [];
+        $known = self::known_catalogue_codes();
+        $erp = self::known_erp_codes();
+        $out = [];
+        foreach ($tokens as $token) {
+            $up = strtoupper($token);
+            if (isset($known[$up]) || isset($known[self::normalise_code($up)])
+                || isset($erp[$up]) || isset($erp[self::normalise_code($up)])) $out[] = $up;
+        }
+        return array_values(array_unique($out));
+    }
+
+    /** Full catalogue text for one product, including the specification table. */
+    private static function product_record_text(array $product, $limit = 9000) {
+        $text = trim((string) ($product['searchText'] ?? ''));
+        if ($text === '') {
+            $text = trim(($product['nameEn'] ?? '') . "\n" . ($product['descriptionCn'] ?? ''));
+        }
+        if ($text === '') return '';
+        if (mb_strlen($text) > $limit) $text = mb_substr($text, 0, $limit) . "\n[record truncated]";
+        if (!empty($product['code']) && class_exists('LISUN_Online_Chat_RAG')
+            && method_exists('LISUN_Online_Chat_RAG', 'exact_product_tables')) {
+            $tables = LISUN_Online_Chat_RAG::exact_product_tables((string) $product['code']);
+            if ($tables !== '') $text .= "\n\n" . $tables;
+        }
+        return $text;
     }
 
     private static function requested_format($answer, $query, $context) {

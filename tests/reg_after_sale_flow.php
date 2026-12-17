@@ -71,6 +71,9 @@ class LISUN_Online_Chat_LLM_Failover {
         if (strpos($system, 'explicitly asked for a technical specialist') !== false) {
             return ['response' => 'I have passed your request to our technical team. Our specialists usually work by email or phone, so they may follow up that way.'];
         }
+        if (strpos($system, 'extract a proforma-invoice/order number') !== false) {
+            return ['response' => str_contains($latest, 'xk778899') ? '{"pi":"XK778899"}' : '{"pi":""}'];
+        }
         if (strpos($system, '"ready"') !== false) {
             if (strpos($latest, 'vague') !== false) {
                 return ['response' => json_encode(['ready' => false, 'intent' => 'troubleshoot', 'question' => 'What exactly is happening?'])];
@@ -105,7 +108,9 @@ class LISUN_Online_Chat_LLM_Failover {
     }
 }
 class LISUN_Online_Chat_Engine {
-    public static $n = 0, $lastImages = [], $lastDocs = [], $lastManual = null, $manualRequery = 0;
+    public static $n = 0, $lastImages = [], $lastDocs = [], $lastManual = null, $manualRequery = 0, $mentioned = [];
+    public static $nextResponse = '';
+    static function mentioned_product_codes($text) { return self::$mentioned; }
     public static function generate_response($q, $h, $ctx, $type = '', $images = [], $docs = [], $profile = [], $stage = null, $manual = null) {
         self::$n++;
         self::$lastImages = $images;
@@ -116,7 +121,9 @@ class LISUN_Online_Chat_Engine {
             $manual = LISUN_Online_Chat_After_Sale::manual_context($profile, $q, $h);
         }
         self::$lastManual = $manual;
-        return ['response' => 'Step ' . self::$n . ': check the power switch.', 'sources' => [['nameEn' => 'Manual: test', 'categoryName' => 'Manual']]];
+        $text = self::$nextResponse !== '' ? self::$nextResponse : 'Step ' . self::$n . ': check the power switch.';
+        self::$nextResponse = '';
+        return ['response' => $text, 'sources' => [['nameEn' => 'Manual: test', 'categoryName' => 'Manual']]];
     }
 }
 class LISUN_Online_Chat_Session {
@@ -754,3 +761,53 @@ LISUN_Online_Chat_Manual_Index::$software = ['- LMS-6000: https://example.test/l
 $r = $as::handle('zhlink', '我要下载链接', $profile, 'after_sale');
 verify_step(preg_match('/\p{Han}/u', $r['response']) === 1, 'fixed download text is localized for a Chinese customer');
 LISUN_Online_Chat_Manual_Index::$software = [];
+
+// The planner may resolve "the first one"/"actually the X" to an order code.
+// The server validates the hint against the verified order before switching.
+$as_options['lisun_online_routing_after_sale'] = 'active';
+$wpdb->row = null; $profile = []; $lookup = $valid;
+turn('PILS111111'); turn('2');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12', 'device hint setup: second item selected');
+$planner::$plan = ['action'=>'warranty', 'device'=>'AA-1'];
+$r = turn('What about the first one?');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-1', 'planner-resolved first item changes selected device');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'describe', 'device switch resets old issue flow');
+LISUN_Online_Chat_Manual_Index::$software = ['- AA-12: https://example.test/aa12-software'];
+$planner::$plan = ['action'=>'get_download_links', 'device'=>'AA-12'];
+$r = turn('For the second one instead, please send the software link.');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12'
+    && str_contains($r['response'], 'AA-12'), 'planner-selected second item gets its own download branch');
+$planner::$plan = ['action'=>'get_download_links', 'device'=>'SG61000-5'];
+$r = turn('I only want the SG61000-5 software from another order.');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12'
+    && str_contains($r['response'], 'not on this order') && !str_contains($r['response'], 'aa12-software'),
+    'device outside the verified order is refused without leaking a link');
+$planner::$plan = ['action'=>'warranty'];
+LISUN_Online_Chat_Engine::$mentioned = ['SG61000-5'];
+$r = turn('Tell me about the SG61000-5 from the other order.');
+verify_step(str_contains($r['response'], 'not on this order') && ($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12',
+    'explicit out-of-order model identifier is refused even if planner omits device');
+LISUN_Online_Chat_Engine::$mentioned = [];
+LISUN_Online_Chat_Manual_Index::$software = [];
+
+// A product model in a sentence is not an order number.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+$r = turn('We bought an LMS-6000 but the software cannot find it. Can you send me the driver?');
+verify_step(!$as::get_state('test') && !str_contains($r['response'], 'PI number (LMS-6000)'), 'model LMS-6000 is not sent to order lookup');
+$r = turn('LMS-6000 is the model, not the invoice. I lost my warranty card. What can I do?');
+verify_step(!$as::get_state('test') && !str_contains($r['response'], 'PI number (LMS-6000)'), 'correcting model-vs-PI does not trigger an order lookup');
+$r = turn('My PI is XK778899');
+verify_step(!empty($as::get_state('test')['verified']), 'model-extracted customer-supplied PI still verifies');
+
+// Unsafe OS-security instructions from a manual reply require a human review.
+$wpdb->row = null; $profile = []; $lookup = $one;
+turn('PILS333333');
+$planner::$plan = ['action'=>'search_manual','continuation'=>false,'step_failed'=>false];
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title'=>'Test manual','section'=>'USB','content'=>'Install the driver from the software folder.',
+    'codes'=>['AA-12'],'manual_url'=>'','score'=>0.9,
+]];
+LISUN_Online_Chat_Engine::$nextResponse = 'Install the driver from the software folder, then disable Windows driver signature enforcement.';
+$r = turn('My PC does not detect the device. How do I install the driver?');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff'
+    && !str_contains($r['response'], 'signature'), 'driver-signature bypass advice is sent to technical review, not the customer');

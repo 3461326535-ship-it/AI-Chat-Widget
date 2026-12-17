@@ -80,8 +80,15 @@ final class LISUN_Chat_Context {
         }
         $last = end($turns);
         if ($last && $last['role'] === 'user' && $last['text'] === $query) array_pop($turns);
+        $order_items = [];
+        foreach (($state['order']['items'] ?? []) as $i => $item) {
+            if (!is_array($item) || empty($item['code'])) continue;
+            $order_items[] = ['position' => $i + 1, 'code' => (string) $item['code'],
+                'name' => (string) ($item['name'] ?? '')];
+        }
         return [
             'device' => $state['selected_product_code'] ?? '',
+            'order_items' => $order_items,
             'prior_issue' => $state['flow']['summary'] ?? [],
             'pending' => mb_substr((string) ($state['flow']['pending_description'] ?? ''), 0, 1500),
             'conversation' => $turns,
@@ -137,6 +144,14 @@ final class LISUN_Chat_Orchestrator {
                 || preg_match('~https?://|www\.~i', $q)) return null;
             $plan['question'] = $q;
         }
+        if (isset($p['device']) && is_string($p['device'])) {
+            $dev = trim(preg_replace('/\s+/u', ' ', str_replace(['<', '>'], '', $p['device'])));
+            if ($dev !== '' && mb_strlen($dev) <= 80) $plan['device'] = $dev;
+        }
+        if (isset($p['search_query']) && is_string($p['search_query'])) {
+            $sq = trim(preg_replace('/\s+/u', ' ', str_replace(['<', '>'], '', $p['search_query'])));
+            if ($sq !== '' && mb_strlen($sq) <= 600) $plan['search_query'] = $sq;
+        }
         return $plan;
     }
 
@@ -166,6 +181,7 @@ final class LISUN_Chat_Orchestrator {
         if ($state) {
             $instructions .= 'Use warranty for coverage, get_download_links only for an explicit file request, search_manual for technical questions or symptoms. '
                 . 'If the customer only mentions a noun such as "the driver" and context does not make clear whether they want a download link or help installing it, use clarify with one short either/or question. '
+                . 'The verified order products are listed in order_items. If the latest message refers to another device by position ("first one", "second one"), name, or a change/correction, include "device" with that item\'s exact code from order_items. If the customer names a model that is not in order_items, set "device" to that model code. Do not answer for a model outside the order. '
                 . 'For search_manual add boolean continuation: false ONLY when the customer explicitly abandons the previous issue and introduces a genuinely different problem. Questions about the previous instruction, a pronoun or a detail ("which one?", "what do you mean?") are the SAME issue: continuation=true. '
                 . 'For search_manual also add boolean step_failed: true only when the customer reports that the previous guidance did not solve the same issue. False for explanations, extra details, first requests or new issues. '
                 . 'Use clarify only if missing information matters. Include question: one short question about the observed symptom in the customer language. '
@@ -173,6 +189,7 @@ final class LISUN_Chat_Orchestrator {
                 . 'Use resolved only for explicit resolution or goodbye. Use request_support only for an explicit request for human assistance.';
         } else {
             $instructions .= 'Use search_products for product selection or specifications, search_knowledge for other factual requests, conversation for social replies or closing only.';
+            $instructions .= ' Also include "search_query": a concise standalone English search query for retrieving catalogue and technical evidence for the latest customer question. Resolve pronouns and references like "that model", "its size", "the one you recommended" using the conversation and include the exact model code from the assistant\'s earlier reply when applicable. Preserve customer requirements and standards. Do not invent specs or models. This field is used only for retrieval.';
         }
         $start = microtime(true);
         $plan = null;
