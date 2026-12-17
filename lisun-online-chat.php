@@ -135,6 +135,7 @@ require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-bridge.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-settings.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-conversation.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-engine.php';
+require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-tool-loop.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-email.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-chat-api.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-wpforms.php';

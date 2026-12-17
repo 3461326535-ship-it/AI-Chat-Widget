@@ -95,6 +95,10 @@ class LISUN_Online_Chat_Settings {
         self::add_field('lisun_online_reply_style', '回复详略', 'routing', 'select', [
             'options' => ['balanced' => '按问题需要', 'brief' => '尽量简短'], 'default' => 'balanced',
             'description' => '适用于新流程的模型回答。']);
+        self::add_field('lisun_online_presale_tool_loop', '售前工具调用原型（实验）', 'routing', 'select', [
+            'options' => ['off' => '关闭（沿用现有流程）', 'active' => '启用（模型自行调用工具）'],
+            'default' => 'off',
+            'description' => '仅影响售前纯文本对话；模型可自行调用产品检索、详情和知识库工具。图片/文档仍走旧流程，关闭即可回退。']);
         self::add_field('lisun_online_public_email', '公开联系邮箱', 'agent', 'text', [
             'default' => 'Sales@Lisungroup.com', 'description' => '客户可见。与内部线索收件人相互独立。']);
         // 客服身份

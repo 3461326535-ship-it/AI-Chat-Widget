@@ -479,6 +479,27 @@ class LISUN_Online_Chat_API {
             $query, $history, current_time('mysql'), (int) get_option('lisun_online_message_buffer_ms', 8000)
         );
         $effective_query = $merged_query;
+
+        // Experimental pre-sale tool loop. Progressively gives the model the
+        // choice of read-only tools and lets it see their results before
+        // answering. It is opt-in; any miss falls through to the existing path.
+        if ($consult_type !== 'after_sale' && class_exists('LISUN_Chat_Tool_Loop')
+            && LISUN_Chat_Tool_Loop::enabled()) {
+            $tool_reply = LISUN_Chat_Tool_Loop::handle_pre_sale(
+                $effective_query, $history, $profile_ctx, $images, $documents
+            );
+            if (is_array($tool_reply)) {
+                LISUN_Online_Chat_Session::add_message($sid, 'assistant',
+                    $tool_reply['response'], $tool_reply['sources'] ?? []);
+                LISUN_Online_Chat_Session::touch_session($sid);
+                return new WP_REST_Response([
+                    'response' => $tool_reply['response'],
+                    'source' => $tool_reply['source'] ?? 'tool_loop',
+                    'sources' => $tool_reply['sources'] ?? [],
+                ], 200);
+            }
+        }
+
         $plan = null;
         if ($consult_type !== 'after_sale' && LISUN_Chat_Orchestrator::mode('pre_sale') !== 'legacy') {
             $context = LISUN_Chat_Context::turn($effective_query, $history, []);
