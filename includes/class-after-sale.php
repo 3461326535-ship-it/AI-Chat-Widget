@@ -243,8 +243,13 @@ class LISUN_Online_Chat_After_Sale {
             foreach ($prior as $msg) {
                 if (($msg['role'] ?? '') === 'assistant' && ($msg['content'] ?? '') === self::ask_pi_text()) $asked = true;
             }
-            if ($asked || preg_match('/\b(?:technician|human agent|speak to (?:an? )?engineer|(?:lost|missing|can.t find|don.t have) (?:my |the )?(?:pi|warranty card))\b|转人工|找工程师|(?:没有|找不到)(?:保修卡|PI)/iu', $query)) {
+            if ($asked || preg_match('/\b(?:technician|human agent|speak to (?:an? )?engineer|(?:lost|missing|can.t find|don.t have) (?:my |the )?(?:pi|warranty card))\b|转人工|找工程师|(?:没有|找不到|遗失|丢了|忘了)\s*(?:我的\s*)?(?:保修卡|PI)|PI\s*号?.{0,8}(?:哪里|在哪|找不到|遗失)|技术支持.{0,5}邮箱|(?:where (?:can i find|is) (?:my |the )?pi|without (?:a )?pi\b)/iu', $query)) {
                 $email = LISUN_Chat_Reply::public_email();
+                if (preg_match('/下载|download/i', $query)) {
+                    return self::reply(preg_match('/\p{Han}/u', $query)
+                        ? "设备专用下载链接需要先核实订单。请在形式发票或保修卡上查找 PI 号。找不到时，可联系 {$email}。"
+                        : "Order verification is required for device-specific downloads. Check your proforma invoice or warranty card for the PI number. If you cannot find it, contact {$email}.");
+                }
                 return self::reply(preg_match('/\p{Han}/u', $query)
                     ? "可以在形式发票上查找 PI 号。找不到时，请将设备铭牌照片和故障描述发到 {$email}，请技术人员协助。"
                     : "The PI number is on your proforma invoice. For technician assistance without it, email {$email} with a photo of the nameplate and a description of the issue.");
@@ -673,8 +678,8 @@ class LISUN_Online_Chat_After_Sale {
         $reply_has_han = (bool) preg_match('/\p{Han}/u', $text);
         if (preg_match('/\p{Han}/u', $query) && !$reply_has_han) {
             $translated = self::llm_text(
-                'Translate the customer-service message below into the language of the customer\'s latest message. Keep URLs, model numbers, links and line breaks exactly unchanged. Output only the translated message, no notes.',
-                "Customer's latest message:\n{$query}\n\nMessage:\n{$text}"
+                'Translate the customer-service message below into Chinese. Preserve URLs, model numbers and line breaks. Output only the translation.',
+                $text
             );
             if ($translated !== '' && preg_match('/\p{Han}/u', $translated)) return trim($translated, " \t\n\r\0\x0B\"'");
             return $fallback !== '' ? $fallback : $text;

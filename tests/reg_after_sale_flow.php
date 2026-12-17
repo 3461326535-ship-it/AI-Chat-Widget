@@ -143,6 +143,10 @@ function turn($t) { global $as, $profile; return $as::handle('test', $t, $profil
 $valid = ['ok'=>true, 'found'=>true, 'order'=>['code'=>'PILS111111','id'=>'1','shipped'=>true,'contract_date'=>'2020-01-01',
     'items'=>[['code'=>'AA-1','name'=>'First','quantity'=>1],['code'=>'AA-12','name'=>'Second','quantity'=>1]]]];
 $lookup = $valid;
+$lostZh = turn('我找不到 PI 号，请只告诉我去哪里找，以及技术支持的邮箱。');
+verify_step(str_contains($lostZh['response'], '形式发票') && str_contains($lostZh['response'], 'Sales@Lisungroup.com'), 'Chinese PI with whitespace gets public help');
+$blocked = turn('没有 PI，能直接发给我设备专用软件下载链接吗？');
+verify_step(str_contains($blocked['response'], '核实订单') && empty($blocked['sources']) && !$as::get_state('test'), 'no download before verification');
 $lost = turn('I don’t have my warranty card. Can I speak to a technician?');
 verify_step(strpos($lost['response'], 'Sales@Lisungroup.com') !== false && empty($lost['sources']) && !$as::get_state('test'), 'public assistance without PI does not verify an order');
 LISUN_Online_Chat_Manual_Index::$hits = [[

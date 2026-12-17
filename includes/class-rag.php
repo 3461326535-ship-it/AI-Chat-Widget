@@ -501,7 +501,20 @@ class LISUN_Online_Chat_RAG {
     /**
      * Resolve a product model code to its real WordPress permalink.
      */
+    public static function exact_product_url($code) {
+        static $urls = [];
+        if (!function_exists('get_posts') || !$code) return '';
+        if (!isset($urls[$code])) {
+            $ids = get_posts(['post_type'=>'products', 'post_status'=>'publish', 'fields'=>'ids',
+                'posts_per_page'=>1, 'meta_key'=>'product-no', 'meta_value'=>$code]);
+            $urls[$code] = $ids ? (string) get_permalink($ids[0]) : '';
+        }
+        return $urls[$code];
+    }
+
     private static function find_product_url($code, $site_url) {
+        $exact = self::exact_product_url($code);
+        if ($exact) return $exact;
         // First try: search by post title or content containing the model code
         $posts = get_posts([
             'post_type'      => 'products',

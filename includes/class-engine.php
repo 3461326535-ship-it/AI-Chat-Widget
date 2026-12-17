@@ -305,8 +305,8 @@ class LISUN_Online_Chat_Engine {
         // Context-dependent: "more info", "tell me more" etc.
         // Only skip RAG if history has no substance
         $context_dependent = [
-            '/^(i\s*need\s*more\s*info|i\s*want\s*more\s*info|tell\s*me\s*more|more\s*details|more\s*info|details\s*please)\b/i',
-            '/^(what\s*else|anything\s*else|could\s*you\s*tell|can\s*you\s*tell)\b/i',
+            '/^(i\s*need\s*more\s*info|i\s*want\s*more\s*info|tell\s*me\s*more|more\s*details|more\s*info|details\s*please)[\s,!?~.]*$/i',
+            '/^(what\s*else|anything\s*else|could\s*you\s*tell|can\s*you\s*tell)[\s,!?~.]*$/i',
         ];
         foreach ($context_dependent as $pat) {
             if (preg_match($pat, $msg)) {
@@ -365,6 +365,11 @@ class LISUN_Online_Chat_Engine {
         if ($route === 'conversation' || $as_verified) $use_rag = false;
         elseif ($route && !$is_image_placeholder) $use_rag = true;
 
+        [$exact, $unknown] = $consult_type === 'after_sale' ? [[], []] : self::requested_products($query);
+        if ($unknown) {
+            return ['response'=>self::sanitise_unverified_models('', $unknown, $query), 'source'=>'catalogue', 'sources'=>[]];
+        }
+        if ($exact) $use_rag = true;
         $sources = []; $context = '';
 
         // RAG: search knowledge base + products (skip for trivial/profile queries)
@@ -401,6 +406,17 @@ class LISUN_Online_Chat_Engine {
                 }
             }
         }
+
+        $identity = '';
+        foreach (array_slice($exact, 0, 5) as $product) {
+            $code = $product['code'];
+            $url = method_exists('LISUN_Online_Chat_RAG', 'exact_product_url')
+                ? LISUN_Online_Chat_RAG::exact_product_url($code) : '';
+            $identity .= "\nModel: {$code}. Official name: {$product['nameEn']}. Product page: " . ($url ?: 'unverified')
+                . "\n" . mb_substr($product['descriptionCn'] ?? '', 0, 850) . "\n";
+            array_unshift($sources, ['code'=>$code, 'nameEn'=>$product['nameEn'], 'url'=>$url, 'score'=>1]);
+        }
+        if ($identity !== '') $context = "<exact_products>{$identity}</exact_products>\n" . $context;
 
         // After-sales manual excerpts — only from manuals of products on the
         // verified order (see LISUN_Online_Chat_After_Sale::manual_context).
@@ -615,6 +631,13 @@ class LISUN_Online_Chat_Engine {
             $system_prompt .= "\nFINAL RESPONSE RULES: respond in the same language as the customer's latest message. "
                 . "Answer only what the customer asked, using the verified after-sales information above.";
         }
+        if ($identity !== '') {
+            $system_prompt .= "\nThese exact catalogue records supersede earlier replies and nearby models. Never substitute a different device. Use only the listed product page when asked for a link. If absent, say the link is unverified.{$identity}";
+        }
+        if (preg_match('/[\x{4e00}-\x{9fff}]/u', $query) && !preg_match('/用英[文语]|in English/i', $query)) {
+            $system_prompt .= "\n本轮请使用中文回答，保留型号和单位原文。";
+        }
+        $system_prompt .= "\nDo not answer previous turns again. Only address the latest request.";
         $result = LISUN_Chat_Timing::measure('generation', static fn() => $failover->generate($system_prompt, $messages, $images));
 
         if ($result === null) {
@@ -639,10 +662,6 @@ class LISUN_Online_Chat_Engine {
         // them into "suitable model" was the 2026-12-09 false-positive regression.
         $answer = $result['response'];
         $unverified = self::find_unverified_models($answer, $context);
-        // A reply can silently drop the requested SKU and give a nearby product's specs.
-        if ($consult_type !== 'after_sale' && preg_match('/\bLISUN\s+([A-Z]+-?\d[A-Z0-9-]+)\b/i', $query, $match)) {
-            $unverified = array_unique(array_merge($unverified, self::find_unverified_models(strtoupper($match[1]))));
-        }
         if ($unverified) {
             $answer = self::sanitise_unverified_models($answer, $unverified, $query);
             $sources = [];
@@ -860,6 +879,35 @@ class LISUN_Online_Chat_Engine {
         if (preg_match('/\p{Han}/u', $query)) return "暂时无法核实型号{$sku}，能否提供设备铭牌照片？";
         $subject = $sku !== '' ? trim($sku) : 'the model';
         return "I couldn’t verify {$subject}. Could you share a photo of the nameplate?";
+    }
+
+    /** Only codes from a known product family or explicitly branded SKUs
+     * are customer requests. Do not treat arbitrary DUT identifiers as ours. */
+    private static function requested_products($query) {
+        $tokens = self::extract_model_numbers(strtoupper($query));
+        $exact = $unknown = [];
+        if (!$tokens) return [$exact, $unknown];
+        self::load_products();
+        foreach ($tokens as $code) {
+            if (!preg_match('/\d/', $code)) continue;
+            if (isset(self::$product_index[$code])) {
+                $exact[] = self::$products[self::$product_index[$code]];
+                continue;
+            }
+            if (!self::find_unverified_models($code)) continue;
+            if (preg_match('/\bLISUN\s+' . preg_quote($code, '/') . '\b/i', $query)) {
+                $unknown[] = $code;
+                continue;
+            }
+            if (!preg_match('/^([A-Z]{2,10})-?\d/', $code, $m)) continue;
+            foreach (self::$product_index as $known => $index) {
+                if (preg_match('/^' . $m[1] . '-?\d/', $known)) {
+                    $unknown[] = $code;
+                    break;
+                }
+            }
+        }
+        return [$exact, $unknown];
     }
 
     private static function requested_format($answer, $query, $context) {

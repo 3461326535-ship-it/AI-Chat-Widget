@@ -401,13 +401,15 @@ class LISUN_Online_Chat_API {
             ];
         }
 
-        $last_reply = '';
-        if (($consult_type ?: ($profile['consultationType'] ?? '')) === 'pre_sale') {
-            $recent = LISUN_Online_Chat_Session::get_recent_history($sid, 1);
-            $last = end($recent);
-            if (($last['role'] ?? '') === 'assistant') $last_reply = mb_substr($last['content'] ?? '', -600);
+        $plan = null;
+        if (($consult_type ?: ($profile['consultationType'] ?? '')) !== 'after_sale') {
+            $recent = LISUN_Online_Chat_Session::get_recent_history($sid, 10);
+            [$choice, $closing, $plan] = LISUN_Chat_Orchestrator::presale(
+                $sid, $query, $profile, $recent, !empty($documents) || !empty($images)
+            );
+        } else {
+            [$choice, $closing] = LISUN_Chat_Preference::turn($query, $profile['chatPreference'] ?? '');
         }
-        [$choice, $closing] = LISUN_Chat_Preference::turn($query, $profile['chatPreference'] ?? '', $last_reply);
         if ($choice !== ($profile['chatPreference'] ?? '')) {
             if (!isset($profile['chatPreference'])) LISUN_Online_Chat_Session::save_profile($sid, $profile);
             if (!LISUN_Online_Chat_Session::set_chat_preference($sid, $choice, $profile['chatPreference'] ?? '')
@@ -502,18 +504,7 @@ class LISUN_Online_Chat_API {
             $query, $history, current_time('mysql'), (int) get_option('lisun_online_message_buffer_ms', 8000)
         );
         $effective_query = $merged_query;
-        $stage_result = null;
-        if ($consult_type !== 'after_sale' && LISUN_Chat_Orchestrator::mode('pre_sale') !== 'legacy') {
-            $context = LISUN_Chat_Context::turn($effective_query, $history, []);
-            $context['request'] = mb_substr((string) ($profile['application'] ?? ''), 0, 1200);
-            $context['has_attachment'] = !empty($documents) || !empty($images);
-            // Greetings and acknowledgements can carry a real request
-            // ("Hello, what is the power supply?"). Let the existing planner
-            // read the whole latest message and decide the route instead of
-            // short-circuiting on the opening word.
-            $plan = LISUN_Chat_Orchestrator::decide('pre_sale', $context);
-            if ($plan) $stage_result = ['route' => $plan['action']];
-        }
+        $stage_result = $plan ? ['route' => $plan['action']] : null;
         if (!$stage_result) {
             // ★ Run stage analysis BEFORE generating response
             // This determines: current stage, whether quota is exhausted, and what (if any)
@@ -738,7 +729,9 @@ class LISUN_Online_Chat_API {
         LISUN_Online_Chat_Session::save_profile($sid, $profile);
 
         if ($message) {
-            [$choice] = LISUN_Chat_Preference::turn($message, $profile['chatPreference'] ?? '');
+            [$choice] = $consult_type === 'pre_sale'
+                ? LISUN_Chat_Orchestrator::presale($sid, $message, $profile, [], false, true)
+                : LISUN_Chat_Preference::turn($message, $profile['chatPreference'] ?? '');
             if ($choice !== ($profile['chatPreference'] ?? '')) {
                 if (!LISUN_Online_Chat_Session::set_chat_preference($sid, $choice, $profile['chatPreference'] ?? '')
                     || (LISUN_Online_Chat_Session::get_profile($sid)['chatPreference'] ?? null) !== $choice) {
