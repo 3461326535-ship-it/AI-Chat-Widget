@@ -114,7 +114,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('LISUN_ONLINE_CHAT_VERSION', '1.3.8.19');
+define('LISUN_ONLINE_CHAT_VERSION', '1.3.8.20');
 define('LISUN_ONLINE_CHAT_DIR', plugin_dir_path(__FILE__));
 define('LISUN_ONLINE_CHAT_URL', plugin_dir_url(__FILE__));
 define('LISUN_ONLINE_CHAT_COOKIE', 'lisun_sid');
@@ -197,7 +197,6 @@ function lisun_online_chat_activate() {
         quantity VARCHAR(60) DEFAULT NULL,
         application TEXT DEFAULT NULL,
         lead_status VARCHAR(20) DEFAULT 'new',
-        chat_preference VARCHAR(16) NOT NULL DEFAULT '',
         abandoned_at DATETIME DEFAULT NULL,
         lead_attribution MEDIUMTEXT DEFAULT NULL,
         site_host VARCHAR(100) DEFAULT NULL,
@@ -556,7 +555,7 @@ function lisun_online_chat_ensure_columns() {
     // v3: adding `bubbles` (+ customer_email_* columns) must invalidate the old
     // revision's marker; otherwise an existing install skips the ALTER TABLE
     // while add_message() starts writing bubbles unconditionally.
-    if (get_transient('lisun_online_columns_verified_v5')) return;
+    if (get_transient('lisun_online_columns_verified_v4')) return;
 
     global $wpdb;
     $suppress = $wpdb->suppress_errors(true);
@@ -688,9 +687,6 @@ function lisun_online_chat_ensure_columns() {
             $wpdb->query("ALTER TABLE {$table2} ADD COLUMN email_last_user_msg_id BIGINT UNSIGNED DEFAULT 0 AFTER email_msg_count");
         }
         // ── Three-stage conversation state machine columns ──
-        if (!in_array('chat_preference', $cols2)) {
-            $wpdb->query("ALTER TABLE {$table2} ADD COLUMN chat_preference VARCHAR(16) NOT NULL DEFAULT ''");
-        }
         if (!in_array('conversation_stage', $cols2)) {
             $wpdb->query("ALTER TABLE {$table2} ADD COLUMN conversation_stage TINYINT DEFAULT 0 AFTER lead_status");
         }
@@ -710,7 +706,7 @@ function lisun_online_chat_ensure_columns() {
     }
 
     $wpdb->suppress_errors($suppress);
-    set_transient('lisun_online_columns_verified_v5', '1', HOUR_IN_SECONDS);
+    set_transient('lisun_online_columns_verified_v4', '1', HOUR_IN_SECONDS);
 }
 
 function lisun_online_chat_ensure_tables() {

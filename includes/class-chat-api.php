@@ -401,30 +401,6 @@ class LISUN_Online_Chat_API {
             ];
         }
 
-        $plan = null;
-        if (($consult_type ?: ($profile['consultationType'] ?? '')) !== 'after_sale') {
-            $recent = LISUN_Online_Chat_Session::get_recent_history($sid, 10);
-            [$choice, $closing, $plan] = LISUN_Chat_Orchestrator::presale(
-                $sid, $query, $profile, $recent, !empty($documents) || !empty($images)
-            );
-        } else {
-            [$choice, $closing] = LISUN_Chat_Preference::turn($query, $profile['chatPreference'] ?? '');
-        }
-        if ($choice !== ($profile['chatPreference'] ?? '')) {
-            if (!isset($profile['chatPreference'])) LISUN_Online_Chat_Session::save_profile($sid, $profile);
-            if (!LISUN_Online_Chat_Session::set_chat_preference($sid, $choice, $profile['chatPreference'] ?? '')
-                || (LISUN_Online_Chat_Session::get_profile($sid)['chatPreference'] ?? null) !== $choice) {
-                return new WP_REST_Response(['response' => 'Please retry your request.', 'sources' => [], 'source' => 'fallback'], 503);
-            }
-            $profile['chatPreference'] = $choice;
-        }
-        if ($closing !== null && !$images && !$documents) {
-            LISUN_Online_Chat_Session::add_message($sid, 'user', $query);
-            LISUN_Online_Chat_Session::add_message($sid, 'assistant', $closing);
-            LISUN_Online_Chat_Session::touch_session($sid);
-            return new WP_REST_Response(['response' => $closing, 'source' => 'closing', 'sources' => [], 'quiet' => true], 200);
-        }
-
         // Extract profile info from message
         $had_contact = !empty($profile['email']) || !empty($profile['phone']);
         $extract = LISUN_Online_Chat_Session::extract_profile_info($query, $profile);
@@ -477,7 +453,6 @@ class LISUN_Online_Chat_API {
                 LISUN_Online_Chat_After_Sale::note_verification_boundary($sid, $new_msg_id);
                 LISUN_Online_Chat_Session::touch_session($sid);
                 return new WP_REST_Response([
-                    'quiet' => $choice !== '',
                     'response' => $as_reply['response'],
                     'source'   => $as_reply['source'] ?? 'after_sale',
                     'sources'  => $as_reply['sources'] ?? [],
@@ -500,10 +475,17 @@ class LISUN_Online_Chat_API {
         }
 
         // Merge only consecutive unanswered turns in the same WordPress timezone.
-        $merged_query = $consult_type === 'after_sale' ? $query : LISUN_Chat_Preference::merge(
+        $merged_query = $consult_type === 'after_sale' ? $query : LISUN_Chat_Context::merge(
             $query, $history, current_time('mysql'), (int) get_option('lisun_online_message_buffer_ms', 8000)
         );
         $effective_query = $merged_query;
+        $plan = null;
+        if ($consult_type !== 'after_sale' && LISUN_Chat_Orchestrator::mode('pre_sale') !== 'legacy') {
+            $context = LISUN_Chat_Context::turn($effective_query, $history, []);
+            $context['request'] = mb_substr((string) ($profile['application'] ?? ''), 0, 1200);
+            $context['has_attachment'] = !empty($documents) || !empty($images);
+            $plan = LISUN_Chat_Orchestrator::decide('pre_sale', $context);
+        }
         $stage_result = $plan ? ['route' => $plan['action']] : null;
         if (!$stage_result) {
             // ★ Run stage analysis BEFORE generating response
@@ -561,7 +543,6 @@ class LISUN_Online_Chat_API {
         LISUN_Online_Chat_Session::touch_session($sid);
 
         $resp = [
-            'quiet' => $choice !== '',
             'response' => $result['response'],
             'source'   => $result['source'],
             'sources'  => $result['sources'],
@@ -728,18 +709,6 @@ class LISUN_Online_Chat_API {
         }
         LISUN_Online_Chat_Session::save_profile($sid, $profile);
 
-        if ($message) {
-            [$choice] = $consult_type === 'pre_sale'
-                ? LISUN_Chat_Orchestrator::presale($sid, $message, $profile, [], false, true)
-                : LISUN_Chat_Preference::turn($message, $profile['chatPreference'] ?? '');
-            if ($choice !== ($profile['chatPreference'] ?? '')) {
-                if (!LISUN_Online_Chat_Session::set_chat_preference($sid, $choice, $profile['chatPreference'] ?? '')
-                    || (LISUN_Online_Chat_Session::get_profile($sid)['chatPreference'] ?? null) !== $choice) {
-                    return new WP_REST_Response(['ok' => false, 'response' => 'Please retry your request.'], 503);
-                }
-                $profile['chatPreference'] = $choice;
-            }
-        }
         LISUN_Lead_Attribution::record($sid, 'widget');
 
         // For pre-sale enquiries with a form message, /chat will generate the
@@ -885,7 +854,6 @@ class LISUN_Online_Chat_API {
         $profile = LISUN_Online_Chat_Session::get_profile($sid);
         if (!$profile) return;
 
-        if (in_array($profile['chatPreference'] ?? '', ['no_followup', 'no_quote'], true)) return;
         // Only send if still abandoned (user hasn't come back and submitted)
         $current_status = $profile['leadStatus'] ?? ($profile['lead_status'] ?? '');
         if ($current_status !== 'abandoned') {
@@ -998,10 +966,6 @@ class LISUN_Online_Chat_API {
         $profile  = LISUN_Online_Chat_Session::get_profile($sid);
         $messages = LISUN_Online_Chat_Session::get_messages($sid);
         $msg_count = LISUN_Online_Chat_Session::get_message_count($sid);
-
-        if (in_array($profile['chatPreference'] ?? '', ['no_followup', 'no_quote'], true)) {
-            return new WP_REST_Response(['response' => 'Thanks for getting in touch.', 'quiet' => true, 'sent' => false], 200);
-        }
 
         // Dedupe on the last customer message id (not total msg count): an AI
         // reply added after a sent notification must not look like new content.

@@ -626,11 +626,11 @@ class LISUN_Online_Chat_Engine {
             $system_prompt .= "\nFINAL RESPONSE RULES supersede sales stages and greetings. Respond in the customer's language. "
                 . "For a direct question, answer only that question and stop. Respect brevity and format requests, including just a code or one sentence. "
                 . "No introduction, selection questions, recommendation or sales pitch for such requests. Never assume contact details or promise delivery, quotations or follow-up.";
-            if (!empty($profile['chatPreference'])) $system_prompt .= " The customer declined outreach. Do not propose contact or a quote.";
         } else {
             $system_prompt .= "\nFINAL RESPONSE RULES: respond in the same language as the customer's latest message. "
                 . "Answer only what the customer asked, using the verified after-sales information above.";
         }
+        $system_prompt .= "\nYou cannot change contact or email settings. Never promise to stop follow-up or say a contact request has been recorded. For a standalone contact request simply say 'Understood, thank you.' in the customer's language. Do not restate the request. If a technical question accompanies a declined quote, answer the question directly.";
         if ($identity !== '') {
             $system_prompt .= "\nThese exact catalogue records supersede earlier replies and nearby models. Never substitute a different device. Use only the listed product page when asked for a link. If absent, say the link is unverified.{$identity}";
         }
@@ -660,7 +660,7 @@ class LISUN_Online_Chat_Engine {
         // ERP-only code list. Codes such as ESD61000-2C / LSP-3KVAS / EMI-9KC are
         // real parts that are intentionally not published on the website; rewriting
         // them into "suitable model" was the 2026-12-09 false-positive regression.
-        $answer = $result['response'];
+        $answer = LISUN_Chat_Reply::without_contact_promises($result['response']);
         $unverified = self::find_unverified_models($answer, $context);
         if ($unverified) {
             $answer = self::sanitise_unverified_models($answer, $unverified, $query);

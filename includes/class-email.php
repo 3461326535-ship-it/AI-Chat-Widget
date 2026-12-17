@@ -7,14 +7,6 @@
  */
 
 class LISUN_Online_Chat_Email {
-    private static function suppressed($sid, $profile) {
-        if (in_array($profile['chatPreference'] ?? '', ['no_followup', 'no_quote'], true)) return true;
-        // Queued work may have captured the profile before the refusal.
-        if (!method_exists('LISUN_Online_Chat_Session', 'set_chat_preference')) return false;
-        $fresh = LISUN_Online_Chat_Session::get_profile($sid);
-        return in_array($fresh['chatPreference'] ?? '', ['no_followup', 'no_quote'], true);
-    }
-
 
     /**
      * Initialize SMTP configuration hook.
@@ -62,12 +54,7 @@ class LISUN_Online_Chat_Email {
      * @param array  $messages     Array of message rows [{role, content, timestamp?}]
      * @return bool Success/failure
      */
-    public static function send_lead_notification($session_id, $profile, $messages, $for_handoff = false) {
-        // A customer who declined marketing follow-up can still ask for help
-        // or be transferred because the manual has no answer. The internal
-        // team notification is part of that service, not a marketing email to
-        // the customer, so do not turn it into a permanent delivery failure.
-        if (!$for_handoff && self::suppressed($session_id, $profile)) return false;
+    public static function send_lead_notification($session_id, $profile, $messages) {
         $default_to = get_option('lisun_online_email_recipient_to', '');
         $cc         = get_option('lisun_online_email_recipient_cc', '');
         $from_name  = get_option('lisun_online_email_sender_name', 'lisun online bot');
@@ -245,7 +232,6 @@ class LISUN_Online_Chat_Email {
      * @return bool  Success/failure
      */
     public static function send_customer_recap($session_id, $profile, $messages) {
-        if (self::suppressed($session_id, $profile)) return false;
         $customer_email = $profile['email'] ?? '';
         if (empty($customer_email)) {
             error_log("[lisun online chat] Customer recap skipped: no customer email for session {$session_id}");
@@ -757,7 +743,6 @@ PROMPT;
      * @return bool
      */
     public static function send_correction_recap($session_id, $profile, $corrected_content) {
-        if (self::suppressed($session_id, $profile)) return false;
         $customer_email = $profile['email'] ?? '';
         if (empty($customer_email)) {
             error_log("[lisun online chat] Correction recap skipped: no customer email for session {$session_id}");
@@ -1647,7 +1632,6 @@ TRACKING;
              LEFT JOIN {$t_profiles} p ON p.session_id = s.id
              LEFT JOIN {$t_checks} pc ON pc.session_id = s.id
              WHERE s.source = 'chat'
-               AND p.chat_preference NOT IN ('no_followup','no_quote')
                AND ((p.email_sent = 0 OR p.email_sent IS NULL) OR ({$pending_cond}))
              GROUP BY s.id
              HAVING user_cnt > 0

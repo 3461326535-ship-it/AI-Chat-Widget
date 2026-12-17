@@ -1070,12 +1070,7 @@ class LISUN_Online_Chat_After_Sale {
         return self::fixed_text('handoff_text', "Thanks — I've passed this to our after-sales team.");
     }
 
-    /**
-     * Explicit staff handoff. The customer can still ask for a technician after
-     * declining marketing email; that does not cancel service. We always notify
-     * the internal team here, and explain (without a fixed script) that detailed
-     * technical support usually works by email or phone.
-     */
+    /** Confirm a technical handoff only after the internal notification succeeds. */
     private static function request_support($sid, array $state, &$profile, $history, $query) {
         $result = self::handoff($sid, $state, $profile, 'customer_requested');
         $fresh = self::get_state($sid);
@@ -1084,16 +1079,16 @@ class LISUN_Online_Chat_After_Sale {
         $system = 'You are the LISUN after-sales support assistant. The customer explicitly asked for a technical specialist, and the request has been passed to the after-sales team. '
             . 'Reply in the customer\'s language, in one or two short natural sentences. '
             . 'Say the request has been passed to the technical team. Explain that our technical specialists usually prefer email or phone for detailed technical questions, so a specialist may follow up through those channels. '
-            . 'If the customer previously declined email or phone, acknowledge that wish briefly but still explain how the specialist team generally works. '
+            . 'Do not promise to stop emails, calls or follow-up. '
             . 'Never promise an immediate reply or a response time, never give technical advice, and do not call yourself an AI. Output only the customer-facing reply.';
         $input = json_encode([
-            'customer_preference' => (string) ($profile['chatPreference'] ?? ''),
             'customer_message' => $query,
             'conversation' => self::planner_history($history, 6),
         ], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
         $text = trim(self::llm_text($system, (string) $input));
         if ($text === '') return $result;
         if (mb_strlen($text) > 600) $text = mb_substr($text, 0, 600);
+        $text = LISUN_Chat_Reply::without_contact_promises($text);
         $fresh['flow']['last_answer'] = $text;
         self::persist_state($sid, $fresh);
         $profile['piData'] = $fresh;
@@ -1131,7 +1126,7 @@ class LISUN_Online_Chat_After_Sale {
         $sent = false;
         if (class_exists('LISUN_Online_Chat_Email') && class_exists('LISUN_Online_Chat_Session')) {
             $messages = LISUN_Online_Chat_Session::get_messages($sid);
-            $sent = LISUN_Online_Chat_Email::send_lead_notification($sid, $profile, $messages, true);
+            $sent = LISUN_Online_Chat_Email::send_lead_notification($sid, $profile, $messages);
             if ($sent) {
                 $last_uid = 0;
                 foreach ($messages as $m) {

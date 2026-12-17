@@ -35,24 +35,12 @@ $model = LISUN_Online_Chat_LLM_Failover::class;
 $router = LISUN_Chat_Orchestrator::class;
 $engine = LISUN_Online_Chat_Engine::class;
 $q = 'Can you tell me what ZRS-3H tests?';
-$model::$output = '{"action":"search_products","choice":"no_quote","end":false}';
-$first = $router::presale('a', $q, [], [], false, true);
-$replay = $router::presale('a', $q, ['chatPreference'=>'no_quote'], [], false);
-verify_live_case($first === $replay && $first[0] === 'no_quote' && $first[2]['action'] === 'search_products'
-    && $model::$calls === 1, 'form and chat share one preference and routing decision');
-$router::presale('b', $q, [], [], false);
-verify_live_case($model::$calls === 2, 'cache does not cross sessions');
-$mode = 'shadow';
-verify_live_case($router::presale('b', $q, [], [], false)[2] === null, 'shadow never executes a proposal');
-$model::$output = 'invalid';
-foreach (['Do not contact me again.', '请不要再给我发邮件或打电话，也不要跟进。谢谢。'] as $stop) {
-    [$choice,$closing] = $router::presale('b', $stop, [], [], false);
-    verify_live_case($choice === 'no_followup' && $closing, 'opt-out survives malformed decision: ' . $stop);
-}
-verify_live_case(LISUN_Chat_Preference::turn('Do not email me. What does ZRS-3H test?') === ['no_followup',null], 'mixed question stays open');
-foreach (['No follow-up questions please.', 'No follow-up yet, please contact me.'] as $msg) {
-    verify_live_case(LISUN_Chat_Preference::turn($msg)[0] === '', 'avoid false refusal: ' . $msg);
-}
+$model::$output = '{"action":"search_products"}';
+$ctx = LISUN_Chat_Context::turn('No quote needed. ' . $q, [], []);
+$plan = $router::decide('pre_sale', $ctx);
+verify_live_case($plan['action'] === 'search_products' && $model::$calls === 1, 'one product route for a mixed question');
+$mode = 'legacy';
+verify_live_case($router::decide('pre_sale', $ctx) === null && $model::$calls === 1, 'no extra classification in legacy mode');
 foreach ([$q, 'Tell me more about ZRS-3H.'] as $question) {
     $engine::generate_response($question, [], '', 'pre_sale');
     verify_live_case(in_array($question, LISUN_Online_Chat_RAG::$queries, true)

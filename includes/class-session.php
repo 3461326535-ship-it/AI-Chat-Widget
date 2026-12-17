@@ -193,16 +193,6 @@ class LISUN_Online_Chat_Session {
      * @param string $session_id
      * @return array|null Profile array or null if not found
      */
-    public static function set_chat_preference($sid, $choice, $previous = '') {
-        global $wpdb;
-        // A late response or profile save must never undo an opt-out.
-        return $wpdb->query($wpdb->prepare(
-            "UPDATE {$wpdb->prefix}lisun_profiles SET chat_preference = %s WHERE session_id = %s AND chat_preference <> 'no_followup'
-             AND (chat_preference <> 'no_quote' OR %s = 'no_quote' OR %s = 'no_followup')",
-            $choice, $sid, $previous, $choice
-        )) !== false;
-    }
-
     public static function get_profile($session_id) {
         global $wpdb;
 
@@ -940,7 +930,7 @@ class LISUN_Online_Chat_Session {
             p.product_interest,
             p.application,
             p.consultation_type,
-            p.lead_status, p.chat_preference,
+            p.lead_status,
             p.email_sent,
             p.email_msg_count,
             p.site_host,
@@ -1023,7 +1013,6 @@ class LISUN_Online_Chat_Session {
             'consultationType' => $row['consultation_type'] ?? '',
             'leadId'          => $row['lead_id'] ?? '',
             'leadStatus'      => $row['lead_status'] ?? 'new',
-            'chatPreference' => $row['chat_preference'] ?? '',
             'conversationStage'    => (int) ($row['conversation_stage'] ?? 0),
             'stageQuestionsAsked'  => (int) ($row['stage_questions_asked'] ?? 0),
             'stagePendingQuestions' => $row['stage_pending_questions'] ?? '',

@@ -128,8 +128,7 @@ class LISUN_Online_Chat_Session {
 }
 class LISUN_Online_Chat_Email {
     public static $sent = 0, $ok = true;
-    static function send_lead_notification($sid, $p, $m, $for_handoff = false) {
-        if (!$for_handoff && in_array($p['chatPreference'] ?? '', ['no_quote', 'no_followup'], true)) return false;
+    static function send_lead_notification($sid, $p, $m) {
         self::$sent++; return self::$ok;
     }
 }
@@ -741,11 +740,10 @@ LISUN_Online_Chat_Manual_Index::$hits = [];
 // A customer who refused outreach can still request a technician; the internal notification must not be suppressed.
 $wpdb->row = null; $profile = []; $lookup = $one;
 $as::handle('sup', 'PILS333333', $profile, 'after_sale');
-$profile['chatPreference'] = 'no_followup';
 $planner::$plan = ['action'=>'request_support'];
 $before = LISUN_Online_Chat_Email::$sent;
 $r = $as::handle('sup', 'Do not email me or call me. I want to speak with a technician here.', $profile, 'after_sale');
-verify_step(LISUN_Online_Chat_Email::$sent === $before + 1 && $as::get_state('sup')['flow']['stage'] === 'handoff', 'explicit technician request is handed off despite no_followup');
+verify_step(LISUN_Online_Chat_Email::$sent === $before + 1 && $as::get_state('sup')['flow']['stage'] === 'handoff', 'explicit technician request is handed off exactly once');
 verify_step(str_contains($r['response'], 'technical team') && str_contains($r['response'], 'email or phone'), 'handoff reply explains how technical specialists follow up');
 
 // The unified reply path translates an English template for a Chinese customer.

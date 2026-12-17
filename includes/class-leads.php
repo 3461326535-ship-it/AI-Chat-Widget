@@ -1254,8 +1254,6 @@ class LISUN_Online_Leads_Table extends WP_List_Table {
                 return $country ? esc_html($country) : '<span class="empty">&mdash;</span>';
 
             case 'send_status':
-                if (($item['chat_preference'] ?? '') === 'no_followup') return '<strong>客户拒绝跟进</strong>';
-                if (($item['chat_preference'] ?? '') === 'no_quote') return '<strong>客户无需报价</strong>';
                 $sent  = $item['email_sent'] ?? false;
                 $count = (int) ($item['email_msg_count'] ?? 0);
                 if ($sent) {
