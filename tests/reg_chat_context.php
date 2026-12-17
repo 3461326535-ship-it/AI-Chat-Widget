@@ -1,0 +1,19 @@
+<?php
+require_once __DIR__ . '/../includes/class-conversation.php';
+function expect_chat($ok, $label) {
+    if (!$ok) throw new RuntimeException($label);
+}
+$first = ['role'=>'user','content'=>'A','created_at'=>'2026-12-16 12:00:00'];
+$last = ['role'=>'user','content'=>'B'];
+$merge = static fn($history, $now) => LISUN_Chat_Context::merge('B', $history, $now, 8000);
+expect_chat($merge([$first, $last], '2026-12-16 12:00:04') === "A\n---\nB", 'rapid fragments');
+expect_chat($merge([$first, ['role'=>'assistant'], $last], '2026-12-16 12:00:04') === 'B', 'answered turn');
+expect_chat($merge([$first, $last], '2026-12-16 11:59:59') === 'B', 'future timestamp');
+function do_action($name, $steps) { $GLOBALS['timings'] = $steps; }
+LISUN_Chat_Timing::request(static fn() => LISUN_Chat_Tools::read('search_manual', static fn() => ['private']));
+expect_chat(array_keys($GLOBALS['timings']) === ['search_manual', 'total'], 'timing fields only');
+
+$clean = [LISUN_Chat_Reply::class, 'without_contact_promises'];
+expect_chat($clean("Understood. I won't reach out to you.") === 'Understood.', 'no implied delivery guarantee');
+expect_chat($clean('好的，不会主动打扰您。ZRS-3H 用于灼热丝试验。') === 'ZRS-3H 用于灼热丝试验。', 'keep the technical answer');
+expect_chat($clean('Please contact support.') === 'Please contact support.', 'keep public support guidance');

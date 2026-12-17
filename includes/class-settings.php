@@ -11,6 +11,7 @@ class LISUN_Online_Chat_Settings {
         add_action('admin_menu', [__CLASS__, 'add_menu']);
         add_action('admin_init', [__CLASS__, 'register_settings']);
         add_filter('plugin_action_links_' . plugin_basename(LISUN_ONLINE_CHAT_DIR . 'lisun-online-chat.php'), [__CLASS__, 'add_settings_link']);
+        add_action('wp_ajax_lisun_preview_route', [__CLASS__, 'ajax_preview_route']);
         add_action('wp_ajax_lisun_test_email', [__CLASS__, 'ajax_test_email']);
         add_action('wp_ajax_lisun_test_deepseek', [__CLASS__, 'ajax_test_deepseek']);
         add_action('wp_ajax_lisun_test_openai', [__CLASS__, 'ajax_test_openai']);
@@ -39,8 +40,8 @@ class LISUN_Online_Chat_Settings {
         );
         add_submenu_page(
             'lisun-online-chat-settings',
-            '设置',
-            '设置',
+            '工作台',
+            '工作台',
             'manage_options',
             'lisun-online-chat-settings',
             [__CLASS__, 'render_settings']
@@ -85,6 +86,17 @@ class LISUN_Online_Chat_Settings {
         self::add_field('lisun_online_email_sender_name_aftersale', '售后发件人名称', 'email', 'text', ['description' => '售后邮件使用的发件人名称。留空则使用上方"发件人名称"。']);
         self::add_field('lisun_online_email_sender_email_aftersale', '售后发件人邮箱', 'email', 'text', ['description' => '售后邮件使用的发件人邮箱。留空则使用上方"发件人邮箱"。']);
 
+        // Keep the original option group: collapsed sections still submit all fields.
+        $modes = ['legacy' => '原流程', 'shadow' => '仅比较决策', 'active' => '启用新流程'];
+        foreach (['pre_sale' => '售前', 'after_sale' => '售后'] as $channel => $label) {
+            self::add_field('lisun_online_routing_' . $channel, $label, 'routing', 'select',
+                ['options' => $modes, 'default' => 'legacy']);
+        }
+        self::add_field('lisun_online_reply_style', '回复详略', 'routing', 'select', [
+            'options' => ['balanced' => '按问题需要', 'brief' => '尽量简短'], 'default' => 'balanced',
+            'description' => '适用于新流程的模型回答。']);
+        self::add_field('lisun_online_public_email', '公开联系邮箱', 'agent', 'text', [
+            'default' => 'Sales@Lisungroup.com', 'description' => '客户可见。与内部线索收件人相互独立。']);
         // 客服身份
         add_settings_section('lisun_online_agent', '客服身份', function() {
             echo '<p class="description">配置售前/售后客服的姓名和职位，用于表单提交后 AI 招呼语和邮件通知。</p>';
@@ -271,12 +283,12 @@ class LISUN_Online_Chat_Settings {
         self::add_field('lisun_online_widget_close_msg', '关闭消息', 'widget_content', 'textarea', ['rows' => '3']);
         self::add_field('lisun_online_widget_nudge_msg_aftersale', '提醒消息（售后）', 'widget_content', 'textarea', ['rows' => '2']);
         self::add_field('lisun_online_widget_close_msg_aftersale', '关闭消息（售后）', 'widget_content', 'textarea', ['rows' => '3']);
-        self::add_field('lisun_online_fallback_msg', '接口失败兜底（小窗）', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_fallback_msg', '暂时无法回复时的留言', 'widget_content', 'textarea', ['rows' => '2']);
         self::add_field('lisun_online_aftersale_handoff_text', '售后转人工成功文案', 'widget_content', 'textarea', ['rows' => '2']);
         self::add_field('lisun_online_aftersale_handoff_pending_text', '售后转人工等待文案', 'widget_content', 'textarea', ['rows' => '2']);
         self::add_field('lisun_online_aftersale_ask_pi_text', '售后 — 询问 PI', 'widget_content', 'textarea', ['rows' => '2']);
         self::add_field('lisun_online_aftersale_not_found_text', '售后 — 找不到订单（{pi} 占位）', 'widget_content', 'textarea', ['rows' => '2']);
-        self::add_field('lisun_online_aftersale_unavailable_text', '售后 — 订单系统不可用', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_unavailable_text', '售后 — 暂时无法核实订单', 'widget_content', 'textarea', ['rows' => '2']);
         self::add_field('lisun_online_aftersale_no_products_text', '售后 — 订单无产品', 'widget_content', 'textarea', ['rows' => '2']);
         self::add_field('lisun_online_aftersale_invalid_number_text', '售后 — 无效设备编号', 'widget_content', 'textarea', ['rows' => '2']);
         self::add_field('lisun_online_aftersale_which_device_text', '售后 — 询问哪台设备', 'widget_content', 'textarea', ['rows' => '2']);
@@ -284,7 +296,7 @@ class LISUN_Online_Chat_Settings {
         self::add_field('lisun_online_aftersale_confirm_unclear_text', '售后 — 确认失败兜底', 'widget_content', 'textarea', ['rows' => '2']);
         self::add_field('lisun_online_aftersale_guide_unclear_text', '售后 — 故障分类不明兜底', 'widget_content', 'textarea', ['rows' => '2']);
         self::add_field('lisun_online_aftersale_solved_text', '售后 — 已解决文案', 'widget_content', 'textarea', ['rows' => '2']);
-        self::add_field('lisun_online_aftersale_manual_unavailable_text', '售后 — 说明书不可用', 'widget_content', 'textarea', ['rows' => '2']);
+        self::add_field('lisun_online_aftersale_manual_unavailable_text', '售后 — 暂时无法核实技术信息', 'widget_content', 'textarea', ['rows' => '2']);
         self::add_field('lisun_online_aftersale_download_text', '售后 — 下载链接回复（{code}/{links} 占位）', 'widget_content', 'textarea', ['rows' => '2']);
         self::add_field('lisun_online_aftersale_download_clarify_text', '售后 — 下载/安装意图澄清', 'widget_content', 'textarea', ['rows' => '2']);
 
@@ -359,6 +371,9 @@ class LISUN_Online_Chat_Settings {
     }
 
     private static function add_field($name, $label, $section, $type = 'text', $extra = []) {
+        if ($section === 'widget_content' && str_starts_with($name, 'lisun_online_aftersale_')) $section = 'support_copy';
+        if ($section === 'widget_content' && !preg_match('/_(header_title|header_subtitle|footer_text|welcome_msg)$/', $name)) $section = 'session_copy';
+        if ($section === 'behavior' && !str_contains($name, 'inactivity_') && !str_contains($name, 'abandoned_')) $section = 'tuning';
         $args = [
             'name'    => $name,
             'label'   => $label,
@@ -385,6 +400,7 @@ class LISUN_Online_Chat_Settings {
         $extra = $args['extra'] ?? [];
         $default_val = $extra['default'] ?? '';
         $value = get_option($name, $default_val);
+        $value = LISUN_Chat_Reply::template(substr($name, strlen('lisun_online_')), $value);
 
         // Pull out non-attribute extras
         $description = $extra['description'] ?? '';
@@ -531,6 +547,13 @@ class LISUN_Online_Chat_Settings {
         <p class="stats-footnote">* 测试环境数据，暂不反映生产流量</p>
         <?php endif; ?>
 
+        <div class="card">
+            <h3 class="card-title">首次接入</h3>
+            <p>先设置接待信息，再连接模型和收件邮箱。启用售后前，请在高级设置中核对订单验证连接。</p>
+            <?php foreach (['conversation' => '1 · 客服与联系邮箱', 'engine' => '2 · AI 与订单连接', 'notification' => '3 · 邮件通知', 'widget' => '4 · 聊天窗口'] as $key => $label): ?>
+                <button type="button" class="button" data-open-tab="<?php echo esc_attr($key); ?>"><?php echo esc_html($label); ?></button>
+            <?php endforeach; ?>
+        </div>
         <div class="two-col">
             <div class="card">
                 <div class="card-header"><h3 class="card-title">系统状态</h3><span class="badge badge-green">运行中</span></div>
@@ -548,16 +571,28 @@ class LISUN_Online_Chat_Settings {
                 <div style="display:flex;gap:8px;flex-wrap:wrap">
                     <button type="button" id="lisun-trigger-crawl-btn" class="button">立即爬取</button>
                     <button type="button" id="lisun-test-email-btn-top" class="button button-secondary">测试邮件</button>
-                    <button type="button" id="lisun-test-chat-btn" class="button button-secondary">测试对话</button>
+                    <button type="button" id="lisun-test-chat-btn" class="button button-secondary">测试模型连接</button>
                     <span id="lisun-crawl-result" style="font-weight:600;align-self:center"></span>
                 </div>
             </div>
         </div>
-        <div class="card" style="margin-top:16px">
-            <h3 class="card-title" style="margin-bottom:8px">REST API</h3>
+        <div class="card">
+            <h3 class="card-title">对话决策预览</h3>
+            <p>用一条模拟消息查看新流程建议。使用已保存的模型配置，可能产生调用费。不会查询真实订单、创建线索或发送邮件。请勿输入客户隐私。</p>
+            <label for="lisun-preview-channel">场景</label>
+            <select id="lisun-preview-channel">
+                <option value="pre_sale">售前咨询</option>
+                <option value="after_sale">售后 · 已验证模拟设备</option>
+            </select>
+            <p><label for="lisun-preview-message">客户消息</label></p>
+            <textarea id="lisun-preview-message" rows="2" maxlength="800" class="large-text" placeholder="例如：软件已经安装，但打不开。"></textarea>
+            <p><button type="button" class="button" id="lisun-preview">预览下一步</button>
+            <output id="lisun-preview-result" aria-live="polite"></output></p>
+        </div>
+        <details class="card"><summary>接口与版本</summary>
             <div style="font-family:Consolas,Monaco,monospace;background:#f6f7f7;padding:10px 12px;border-radius:3px;font-size:12px;color:#2271b1;word-break:break-all"><?php echo esc_html(rest_url('lisun/v1')); ?></div>
             <div style="margin-top:8px;font-size:12px;color:#646970">插件版本: <?php echo esc_html(LISUN_ONLINE_CHAT_VERSION); ?></div>
-        </div>
+        </details>
         <?php
     }
 
@@ -675,20 +710,44 @@ class LISUN_Online_Chat_Settings {
             <?php self::render_section_fields('lisun_online_agent'); ?>
         </div>
         <div class="card">
+            <h3 class="card-title">接待方式</h3>
+            <p>默认沿用原流程。仅比较决策会额外调用模型并记录建议动作，客户仍收到原回复。两种新模式都可能增加耗时与费用。</p>
+            <?php self::render_section_fields('lisun_online_routing'); ?>
+        </div>
+        <div class="card">
+            <h3 class="card-title">会话提醒与结束</h3>
+            <?php self::render_section_fields('lisun_online_behavior'); ?>
+            <details><summary>提醒、结束与留言文案</summary>
+                <?php self::render_section_fields('lisun_online_session_copy'); ?>
+            </details>
+            <details><summary>售后通知与备用文案</summary>
+                <p>保留已保存的自定义内容。{support_email} 用于联系邮箱，{pi} 用于订单号，{code} 和 {links} 用于下载消息。</p>
+                <?php self::render_section_fields('lisun_online_support_copy'); ?>
+            </details>
+        </div>
+        <?php
+    }
+
+    private static function render_tab_advanced() {
+        ?>
+        <details class="card"><summary>订单验证 · ERP 连接</summary>
+            <?php self::render_section_fields('lisun_online_erp'); ?>
+        </details>
+        <details class="card"><summary>检索、消息节奏与原流程追问参数</summary>
+            <?php self::render_section_fields('lisun_online_tuning'); ?>
+        </details>
+        <details class="card"><summary>自定义系统提示词</summary>
+        <div class="card">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-                <div><h3 class="card-title">系统提示词</h3><p class="card-subtitle">售前/售后使用独立的系统提示词，意图由表单提交时确定。AI 以真人身份对话。<br>占位符: <code>{agent_name}</code> <code>{agent_title}</code> — 运行时自动替换。</p></div>
+                <div><h3 class="card-title">系统提示词</h3><p class="card-subtitle">售前/售后使用独立的系统提示词，意图由表单提交时确定。<br>占位符: <code>{agent_name}</code> <code>{agent_title}</code> — 运行时自动替换。</p></div>
                 <button type="button" class="button button-small button-secondary" onclick="if(confirm('重置售前/售后提示词为默认值？已有修改将丢失。')){document.getElementById('lisun_online_system_prompt_presale').value=document.getElementById('lisun_reset_presale').value;document.getElementById('lisun_online_system_prompt_aftersale').value=document.getElementById('lisun_reset_aftersale').value;}">恢复为默认</button>
             </div>
             <?php self::render_section_fields('lisun_online_prompts'); ?>
         </div>
-        <div class="card">
-            <h3 class="card-title" style="margin-bottom:12px">聊天行为</h3>
-            <?php self::render_section_fields('lisun_online_behavior'); ?>
-        </div>
-        <div class="card">
-            <h3 class="card-title" style="margin-bottom:12px">ERP 售后验证</h3>
-            <?php self::render_section_fields('lisun_online_erp'); ?>
-        </div>
+        </details>
+        <details class="card"><summary>模型与备用顺序</summary>
+            <?php self::render_tab_engine(); ?>
+        </details>
         <?php
     }
 
@@ -767,8 +826,7 @@ class LISUN_Online_Chat_Settings {
             <?php endforeach; ?>
         </div>
 
-        <div class="card">
-            <h3 class="card-title" style="margin-bottom:8px">SMTP 服务器 (可选)</h3>
+        <details class="card"><summary>自定义 SMTP 服务器（可选）</summary>
             <p class="card-subtitle">配置外部 SMTP 服务器来发送线索通知邮件。留空则使用 WordPress 默认邮件服务。</p>
             <div class="smtp-presets">
                 <strong>常用 SMTP 配置速查</strong><br>
@@ -778,7 +836,7 @@ class LISUN_Online_Chat_Settings {
                 <strong>密码请填写授权码/应用专用密码，不是邮箱登录密码！</strong>
             </div>
             <?php self::render_section_fields('lisun_online_smtp'); ?>
-        </div>
+        </details>
         <?php
     }
 
@@ -916,13 +974,13 @@ class LISUN_Online_Chat_Settings {
                 <?php settings_fields('lisun_online_chat_options'); ?>
 
                 <div class="nav-tab-wrapper">
-                    <a class="nav-tab nav-tab-active" data-tab="overview">概览</a>
-                    <a class="nav-tab" data-tab="knowledge">知识库</a>
-                    <a class="nav-tab" data-tab="engine">AI 引擎</a>
-                    <a class="nav-tab" data-tab="conversation">对话策略</a>
-                    <a class="nav-tab" data-tab="widget">挂件与外观</a>
-                    <a class="nav-tab" data-tab="notification">通知中心</a>
-                    <a class="nav-tab" data-tab="forms">表单与嵌入</a>
+                    <a class="nav-tab nav-tab-active" data-tab="overview" href="#overview">工作台</a>
+                    <a class="nav-tab" data-tab="conversation" href="#conversation">客服管理</a>
+                    <a class="nav-tab" data-tab="widget" href="#widget">外观与展示</a>
+                    <a class="nav-tab" data-tab="knowledge" href="#knowledge">知识同步</a>
+                    <a class="nav-tab" data-tab="notification" href="#notification">邮件通知</a>
+                    <a class="nav-tab" data-tab="forms" href="#forms">表单与嵌入</a>
+                    <a class="nav-tab" data-tab="engine" href="#engine">高级设置</a>
                     <div class="clear"></div>
                 </div>
 
@@ -932,7 +990,7 @@ class LISUN_Online_Chat_Settings {
                     switch ($tab) {
                         case 'overview':     self::render_tab_overview(); break;
                         case 'knowledge':    self::render_tab_knowledge(); break;
-                        case 'engine':       self::render_tab_engine(); break;
+                        case 'engine':       self::render_tab_advanced(); break;
                         case 'conversation': self::render_tab_conversation(); break;
                         case 'widget':       self::render_tab_widget(); break;
                         case 'notification': self::render_tab_notification(); break;
@@ -957,6 +1015,10 @@ class LISUN_Online_Chat_Settings {
         <style>
         /* ═══ LISUN Settings v2 — scoped to .lisun-settings-v2 ═══ */
         .lisun-settings-v2 { max-width:100% !important }
+        .lisun-settings-v2 summary {cursor:pointer; font-size:14px; font-weight:600; color:#1d2327}
+        .lisun-settings-v2 details:not(.card) {padding:15px 0; border-top:1px solid #e2e4e7}
+        .lisun-settings-v2 details[open] > summary {margin-bottom:14px; color:#2271b1}
+        .lisun-settings-v2 [data-open-tab] {margin:4px 8px 0 0}
         .lisun-settings-v2 .subtitle { color:#646970; margin:0 0 16px; font-size:12px }
         .lisun-settings-v2 .clear { clear:both }
         .lisun-settings-v2 .tab-panel { display:none }
@@ -1069,6 +1131,9 @@ class LISUN_Online_Chat_Settings {
                 panels.forEach(function(p){ p.classList.toggle('active', p.id === 'tab-' + id); });
                 localStorage.setItem('lisun_settings_tab', id);
             }
+            document.querySelectorAll('[data-open-tab]').forEach(function(b) {
+                b.addEventListener('click', function() { switchTab(b.dataset.openTab); });
+            });
             tabs.forEach(function(t){ t.addEventListener('click', function(e){ e.preventDefault(); switchTab(this.dataset.tab); }); });
             if (document.querySelector('.lisun-settings-v2 .nav-tab[data-tab="'+active+'"]')) switchTab(active); else switchTab('overview');
         })();
@@ -1183,6 +1248,24 @@ class LISUN_Online_Chat_Settings {
             });
         })();
 
+        document.getElementById('lisun-preview').addEventListener('click', async function() {
+            const output = document.getElementById('lisun-preview-result');
+            const query = document.getElementById('lisun-preview-message').value.trim();
+            if (!query) { output.textContent = '请输入一条模拟消息。'; return; }
+            this.disabled = true;
+            output.textContent = '正在判断…';
+            try {
+                const body = new URLSearchParams({
+                    action: 'lisun_preview_route', _ajax_nonce: '<?php echo wp_create_nonce('lisun_preview_route'); ?>',
+                    channel: document.getElementById('lisun-preview-channel').value, query
+                });
+                const response = await fetch(ajaxurl, {method:'POST', body});
+                const result = await response.json();
+                output.textContent = result.data || '无法预览，请检查模型连接。';
+            } catch (_) { output.textContent = '请求失败，请稍后重试。'; }
+            finally { this.disabled = false; }
+        });
+
         // Overview test chat button
         (function(){
             var btn = document.getElementById('lisun-test-chat-btn');
@@ -1199,7 +1282,7 @@ class LISUN_Online_Chat_Settings {
                     alert(d.success ? (d.data || '连接成功！') : ('错误：' + (d.data || '未知错误')));
                 })
                 .catch(function(e){ alert('请求失败：' + e.message); })
-                .finally(function(){ btn.disabled = false; btn.textContent = '测试对话'; });
+                .finally(function(){ btn.disabled = false; btn.textContent = '测试模型连接'; });
             });
         })();
 
@@ -1265,6 +1348,23 @@ class LISUN_Online_Chat_Settings {
     }
 
     /* ── AJAX Handlers ── */
+
+    public static function ajax_preview_route() {
+        check_ajax_referer('lisun_preview_route');
+        if (!current_user_can('manage_options')) wp_send_json_error('权限不足。', 403);
+        $channel = sanitize_key($_POST['channel'] ?? '');
+        $query = mb_substr(sanitize_text_field(wp_unslash($_POST['query'] ?? '')), 0, 800);
+        if ($query === '') wp_send_json_error('请输入消息。', 400);
+        $labels = [
+            'search_knowledge' => '检索知识库', 'search_products' => '查找产品资料',
+            'conversation' => '直接交流', 'search_manual' => '查阅已验证设备的说明书',
+            'get_download_links' => '获取软件下载链接', 'warranty' => '读取保修状态',
+            'clarify' => '补充询问', 'resolved' => '结束当前问题', 'request_support' => '建议转人工',
+        ];
+        $plan = LISUN_Chat_Orchestrator::preview($channel, $query);
+        if (!$plan) wp_send_json_error('没有获得有效决策，实际接待将沿用原流程。');
+        wp_send_json_success($labels[$plan['action']] . ' ' . ($plan['question'] ?? ''));
+    }
 
     public static function ajax_test_email() {
         check_ajax_referer('lisun_test_email');

@@ -33,7 +33,7 @@ echo str_repeat('=', 74), "\n\n";
 
 $cases = [
     ['We recommend the LSG-5060 for your lab.',        ['LSG-5060']],
-    // 变体回退：ESD61000-2A 无独立 SKU，应落到真实主型号 ESD61000-2
+    // 模拟未核实的变体，不得把参数套到主型号上
     ['For calibration, our ESD61000-2A works.',        ['ESD61000-2A']],
     ['The ZRS-3HN is a glow wire tester.',             ['ZRS-3HN']],
     ['LSG-6800 would suit you.',                       ['LSG-6800']],
@@ -67,7 +67,7 @@ foreach ($cases as [$src, $bad]) {
     check('编造型号已移除', !$stillThere);
 
     // 必须带确认语
-    check('含确认提示语', strpos($out, 'Let me confirm the exact model') !== false);
+    check('含确认提示语', strpos($out, 'nameplate') !== false);
     echo "\n";
 }
 
@@ -95,54 +95,15 @@ $unknownSrc = 'For surge testing the T440V100A is the right choice.';
 $unknownBad = $find->invoke(null, $unknownSrc, '');
 check('两个清单都没有的进入替换', !empty($unknownBad), implode(',', $unknownBad));
 $unknownOut = $m->invoke(null, $unknownSrc, $unknownBad);
-check('替换为中性表述', strpos($unknownOut, 'suitable model') !== false, $unknownOut);
-check('带确认提示语', strpos($unknownOut, 'Let me confirm the exact model') !== false, $unknownOut);
-echo "\n";
-
-
-echo str_repeat('=', 74), "\n";
-echo "型号替换可读性\n";
-echo str_repeat('=', 74), "\n\n";
-
-$cases = [
-    ['We recommend the LSG-5060 for your lab.',        ['LSG-5060']],
-    // 变体回退：ESD61000-2A 无独立 SKU，应落到真实主型号 ESD61000-2
-    ['For calibration, our ESD61000-2A works.',        ['ESD61000-2A']],
-    ['The ZRS-3HN is a glow wire tester.',             ['ZRS-3HN']],
-    ['LSG-6800 would suit you.',                       ['LSG-6800']],
-    ['A XD-80X chamber is suitable.',                  ['XD-80X']],
-];
-
-foreach ($cases as [$src, $bad]) {
-    $out = $m->invoke(null, $src, $bad);
-    $out = str_replace("\n", ' ', $out);
-    echo "原文: {$src}\n";
-    echo "替换: {$out}\n";
-
-    // 病句检查
-    $badPatterns = [
-        '/\b(our|your|the|a|an)\s+the\s+/i',   // our the ...
-        '/\brecommended model\s+model\b/i',    // model model
-        '/\bthe\s+the\b/i',
-        '/\ba\s+a\b/i',
-    ];
-    $hasBad = false;
-    foreach ($badPatterns as $p) {
-        if (preg_match($p, $out)) { $hasBad = true; break; }
-    }
-    check('语法通顺（无叠词/错冠词）', !$hasBad, $hasBad ? $out : '');
-
-    // 原型号必须消失
-    $stillThere = false;
-    foreach ($bad as $b) {
-        if (stripos($out, $b) !== false) { $stillThere = true; break; }
-    }
-    check('编造型号已移除', !$stillThere);
-
-    // 必须带确认语
-    check('含确认提示语', strpos($out, 'Let me confirm the exact model') !== false);
-    echo "\n";
-}
+check('无占位文本', strpos($unknownOut, 'suitable model') === false, $unknownOut);
+check('不承诺报价', stripos($unknownOut, 'quot') === false, $unknownOut);
+$question = 'What is the exact shipping weight of LISUN XQ-99999-Z?';
+$out = $m->invoke(null, 'XQ-99999-Z weighs 35kg.', ['XQ-99999-Z'], $question);
+check('只引用客户提供的待核实型号', strpos($out, 'XQ-99999-Z') !== false && strpos($out, '35kg') === false);
+$format = lisun_method('LISUN_Online_Chat_Engine', 'requested_format');
+check('只给已核实型号', $format->invoke(null, 'It is ZRS-3H. More details here.', 'Just the code, please.', 'Model: ZRS-3H') === 'ZRS-3H');
+check('不能从否定句提取型号', $format->invoke(null, 'It is not ZRS-3H.', 'Just the code.', 'ZRS-3H') !== 'ZRS-3H');
+check('一句话', $format->invoke(null, 'ZRS-3H 是灼热丝试验仪。还需要什么？', '一句话就好。', '') === 'ZRS-3H 是灼热丝试验仪。');
 
 echo str_repeat('-', 74), "\n";
 echo $fail === 0 ? "全部通过\n" : "失败项: {$fail}\n";

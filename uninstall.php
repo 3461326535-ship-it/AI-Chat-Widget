@@ -20,6 +20,10 @@ foreach ($tables as $table) {
 
 // Remove options
 $options = [
+    'lisun_online_routing_pre_sale',
+    'lisun_online_routing_after_sale',
+    'lisun_online_reply_style',
+    'lisun_online_public_email',
     'lisun_online_email_sender_name',
     'lisun_online_email_sender_email',
     'lisun_online_email_recipient_to',

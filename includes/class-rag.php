@@ -501,7 +501,88 @@ class LISUN_Online_Chat_RAG {
     /**
      * Resolve a product model code to its real WordPress permalink.
      */
+    public static function exact_product_url($code) {
+        static $urls = [];
+        if (!function_exists('get_posts') || !$code) return '';
+        if (!isset($urls[$code])) {
+            $ids = get_posts(['post_type'=>'products', 'post_status'=>'publish', 'fields'=>'ids',
+                'posts_per_page'=>1, 'meta_key'=>'product-no', 'meta_value'=>$code]);
+            $urls[$code] = $ids ? (string) get_permalink($ids[0]) : '';
+        }
+        return $urls[$code];
+    }
+
+    /**
+     * Render the product page's specification tables with colspan/rowspan
+     * expanded. searchText is produced by collapsing HTML cells to plain text,
+     * which turns a 4-model table with two merged voltage cells into an
+     * ambiguous list ("20kV 30kV"). The hosted HTML carries the actual column
+     * structure, so resolve it here instead of asking the answer model to guess.
+     */
+    public static function exact_product_tables($code) {
+        static $cache = [];
+        if (!function_exists('get_posts') || !class_exists('DOMDocument')) return '';
+        if (array_key_exists($code, $cache)) return $cache[$code];
+        $posts = get_posts(['post_type'=>'products', 'post_status'=>'publish', 'posts_per_page'=>1,
+            'meta_key'=>'product-no', 'meta_value'=>$code]);
+        if (!$posts) return $cache[$code] = '';
+        $html = (string) ($posts[0]->post_content ?? '');
+        if (function_exists('apply_filters')) $html = (string) apply_filters('the_content', $html);
+        $cache[$code] = self::expand_spec_tables($html);
+        return $cache[$code];
+    }
+
+    private static function expand_spec_tables($html) {
+        if (trim((string) $html) === '' || stripos($html, '<table') === false) return '';
+        $old = libxml_use_internal_errors(true);
+        $doc = new DOMDocument('1.0', 'UTF-8');
+        $loaded = $doc->loadHTML('<?xml encoding="utf-8" ?>' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+        libxml_clear_errors(); libxml_use_internal_errors($old);
+        if (!$loaded) return '';
+        $xpath = new DOMXPath($doc);
+        $tables = [];
+        foreach ($xpath->query('//table') as $table) {
+            $grid = [];
+            $row_keys = [];
+            $r = 0;
+            foreach ($xpath->query('./tr|./thead/tr|./tbody/tr|./tfoot/tr', $table) as $tr) {
+                $c = 0;
+                foreach ($xpath->query('./th|./td', $tr) as $cell) {
+                    while (isset($grid[$r][$c])) $c++;
+                    $text = trim(preg_replace('/\s+/u', ' ', $cell->textContent));
+                    $cs = max(1, min(30, (int) $cell->getAttribute('colspan')));
+                    $rs = max(1, min(30, (int) $cell->getAttribute('rowspan')));
+                    for ($ri = 0; $ri < $rs; $ri++) {
+                        for ($ci = 0; $ci < $cs; $ci++) $grid[$r + $ri][$c + $ci] = $text;
+                    }
+                    $c += $cs;
+                }
+                if (!empty($grid[$r])) $row_keys[$r] = true;
+                $r++;
+            }
+            if (count($grid) < 2) continue;
+            $flat = implode(' ', array_map(static fn($vals) => implode(' ', $vals), $grid));
+            if (stripos($flat, 'model') === false && strpos($flat, '型号') === false) continue;
+            ksort($grid);
+            foreach ($grid as &$vals) ksort($vals);
+            unset($vals);
+            $max = 0; foreach ($grid as $vals) $max = max($max, count($vals));
+            if ($max < 2) continue;
+            $lines = [];
+            foreach ($grid as $ri => $vals) {
+                if (!isset($row_keys[$ri])) continue;
+                $row = [];
+                for ($ci = 0; $ci < $max; $ci++) $row[] = trim((string) ($vals[$ci] ?? ''));
+                $lines[] = implode(' | ', $row);
+            }
+            if ($lines) $tables[] = implode("\n", $lines);
+        }
+        return $tables ? "<expanded_source_tables>\n" . implode("\n\n", $tables) . "\n</expanded_source_tables>" : '';
+    }
+
     private static function find_product_url($code, $site_url) {
+        $exact = self::exact_product_url($code);
+        if ($exact) return $exact;
         // First try: search by post title or content containing the model code
         $posts = get_posts([
             'post_type'      => 'products',

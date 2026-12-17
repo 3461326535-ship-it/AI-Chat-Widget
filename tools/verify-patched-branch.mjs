@@ -75,6 +75,8 @@ const checks = [
   ['没有再显示固定开场白', noCanned],
 ];
 
+checks.push(['正常启动会话计时器', typing.includes('qt')]);
+
 let failed = 0;
 for (const [label, ok] of checks) {
   console.log((ok ? 'PASS' : 'FAIL') + ' ' + label);
