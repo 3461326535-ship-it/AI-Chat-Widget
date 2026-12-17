@@ -50,4 +50,3 @@ foreach (['LMS-6000-ZZ999', 'LISUN LMS-6000-ZZ999', 'lms-6000-zz999'] as $sku) {
     $out = $engine::generate_response("Wavelength range of $sku?", [], '', 'pre_sale');
     verify_live_case(str_contains($out['response'], 'LMS-6000-ZZ999') && !str_contains($out['response'], '380'), 'no parent specs: ' . $sku);
 }
-

@@ -40,4 +40,3 @@ foreach (['No quote needed. How does this work?', '请不要再跟进了，谢�
     if (LISUN_Online_Chat_Email::$calls !== ['lead','recap']) throw new RuntimeException('Incorrect mail count on repeated close');
 }
 echo "PASS close sends one notification and one recap per conversation\n";
-
