@@ -48,8 +48,9 @@ An explicit known model outside the order is refused by the same precheck as the
 Same 9 after-sale scenarios (34 turns). Because the missing-link branch now performs the
 existing handoff during switch/5, the runner stopped before switch/6; 33 turns executed.
 20 turns went through the new after-sale loop; 13 were PI gate / out-of-order precheck /
-handoff response. 19 tool calls (search_manual 7, get_warranty 7, get_download_links 5),
-0 tool failures. Average turn 1.91 s, maximum 4.36 s.
+handoff response. 19 returned tool results (search_manual 7, get_warranty 7, get_download_links 5),
+plus two missing-link branches that triggered the real handoff; 0 tool failures. Average turn
+1.91 s, maximum 4.36 s.
 
 Observed:
 - `device/1` on a two-device order asks which instrument before using a manual (no guessed

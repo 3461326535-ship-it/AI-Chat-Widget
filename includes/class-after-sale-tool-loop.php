@@ -163,8 +163,6 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                 } else {
                     $called = self::execute_tool($name, $args, $sid, $state, $profile, $history, $query);
                 }
-                if (!empty($called['terminal']) && is_array($called['terminal'])) return $called['terminal'];
-
                 $result = $called['result'];
                 $ok = !empty($result['ok']);
                 $sources = self::merge_sources($sources, $called['sources'] ?? []);
@@ -173,6 +171,7 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                     'ms' => (int) round((microtime(true) - $started) * 1000)];
                 if (function_exists('do_action')) do_action('lisun_chat_tool_call', $event);
                 if (defined('WP_DEBUG_LOG') && WP_DEBUG_LOG) error_log('[LISUN Chat] tool ' . json_encode($event));
+                if (!empty($called['terminal']) && is_array($called['terminal'])) return $called['terminal'];
 
                 $messages[] = ['role' => 'tool', 'tool_call_id' => (string) ($call['id'] ?? ''),
                     'content' => json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)];
