@@ -2,6 +2,7 @@
 // After-sale state machine (v1): describe → confirm → guide → handoff.
 require_once dirname(__DIR__) . '/includes/class-after-sale.php';
 require_once dirname(__DIR__) . '/includes/class-erp.php';
+require_once dirname(__DIR__) . '/includes/class-after-sale-tool-loop.php';
 define('ARRAY_A', 'ARRAY_A');
 define('LISUN_ONLINE_CHAT_DIR', dirname(__DIR__) . '/');
 $GLOBALS['as_options'] = [
@@ -45,6 +46,14 @@ class LISUN_Online_Chat_Manual_Index {
 class LISUN_Online_Chat_LLM_Failover {
     public static $lastImages = [], $lastUser = '';
     public static $plan = [], $calls = 0;
+    public static $toolTurns = [], $lastToolMessages = [], $lastToolPrompt = '';
+    public function has_tool_providers() { return !empty(self::$toolTurns); }
+    public function generate_tool_turn($system, $messages, $tools, $images = []) {
+        self::$lastToolMessages = $messages;
+        self::$lastToolPrompt = $system;
+        if (empty(self::$toolTurns)) return null;
+        return array_shift(self::$toolTurns);
+    }
     public function generate_plan($system, $messages, $images) {
         self::$calls++;
         self::$lastUser = $messages[0]['content'];
@@ -111,6 +120,8 @@ class LISUN_Online_Chat_Engine {
     public static $n = 0, $lastImages = [], $lastDocs = [], $lastManual = null, $manualRequery = 0, $mentioned = [];
     public static $nextResponse = '';
     static function mentioned_product_codes($text) { return self::$mentioned; }
+    public static function system_prompt_for($type = 'after_sale') { return 'You are a LISUN after-sale engineer.'; }
+    public static function guard_tool_answer($answer, $context, $query) { return ['response' => (string) $answer, 'rejected' => false]; }
     public static function generate_response($q, $h, $ctx, $type = '', $images = [], $docs = [], $profile = [], $stage = null, $manual = null) {
         self::$n++;
         self::$lastImages = $images;
@@ -811,3 +822,124 @@ LISUN_Online_Chat_Engine::$nextResponse = 'Install the driver from the software 
 $r = turn('My PC does not detect the device. How do I install the driver?');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff'
     && !str_contains($r['response'], 'signature'), 'driver-signature bypass advice is sent to technical review, not the customer');
+
+// ── Experimental after-sales tool loop (default off; tests opt in here) ──
+$as_options['lisun_online_aftersale_tool_loop'] = 'active';
+$as_options['lisun_online_routing_after_sale'] = 'legacy';
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_Engine::$mentioned = [];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+LISUN_Online_Chat_LLM_Failover::$lastToolMessages = [];
+function after_tool_turn($id, $name, $args = []) {
+    return ['type' => 'tool', 'source' => 'mock',
+        'calls' => [['id' => $id, 'name' => $name, 'arguments' => $args]],
+        'assistant_message' => ['role' => 'assistant', 'content' => '', 'tool_calls' => [[
+            'id' => $id, 'type' => 'function', 'function' => ['name' => $name, 'arguments' => json_encode($args)],
+        ]]]];
+}
+function after_final_turn($text) {
+    return ['type' => 'final', 'content' => $text, 'source' => 'mock'];
+}
+
+turn('PILS111111');
+$before_planner = LISUN_Online_Chat_LLM_Failover::$calls;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('oit', 'get_order_items'),
+    after_final_turn('I can see both instruments on your verified order.'),
+];
+$r = turn('Which instruments are on my order?');
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+verify_step(str_contains(($last['content'] ?? ''), 'AA-1') && str_contains(($last['content'] ?? ''), 'AA-12')
+    && str_contains(($last['content'] ?? ''), 'get_order_items'), 'after-sale loop: get_order_items returns only verified items');
+verify_step(LISUN_Online_Chat_LLM_Failover::$calls === $before_planner, 'after-sale tool loop bypasses the old planner');
+verify_step(str_contains(LISUN_Online_Chat_LLM_Failover::$lastToolPrompt, 'LISUN AFTER-SALES TOOL SKILL')
+    && str_contains(LISUN_Online_Chat_LLM_Failover::$lastToolPrompt, 'AA-12'),
+    'after-sale skill prompt carries the verified order context');
+
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('w1', 'get_warranty', ['product_code' => 'AA-1']),
+    after_final_turn('I checked the warranty record for this order.'),
+];
+$r = turn('Is the first one still under warranty?');
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+verify_step(str_contains(($last['content'] ?? ''), 'get_warranty')
+    && str_contains(($last['content'] ?? ''), 'contract_date_estimate')
+    && str_contains(($last['content'] ?? ''), 'estimated'), 'after-sale loop: get_warranty returns the stored ERP warranty basis');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-1',
+    'after-sale loop: valid product code in a tool call becomes the selected device');
+
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'AA manual', 'section' => 'Power', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+LISUN_Online_Chat_Manual_Index::$hitsOnce = false;
+LISUN_Online_Chat_Manual_Index::$searchCount = 0;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('m1', 'search_manual', ['query' => 'device will not power on', 'product_code' => 'AA-12']),
+    after_final_turn('Check that the power switch is on and the indicator lights.'),
+];
+$r = turn('The AA-12 receiver will not power on.');
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+verify_step(str_contains(($last['content'] ?? ''), '"has_manual_excerpt":true')
+    && str_contains(($last['content'] ?? ''), 'Check the power switch.'), 'after-sale loop: search_manual returns a real excerpt');
+verify_step(!empty($r['sources']) && str_contains(($r['sources'][0]['nameEn'] ?? ''), 'AA manual'),
+    'after-sale tool sources reach the response');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12',
+    'after-sale loop: switching device through a tool result persists');
+
+LISUN_Online_Chat_Manual_Index::$software = ['- AA-12: https://example.test/aa12-software'];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('d1', 'get_download_links', ['product_code' => 'AA-12']),
+    after_final_turn('Use the recorded link: https://example.test/aa12-software'),
+];
+$r = turn('Please send the AA-12 software link.');
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+verify_step(str_contains(($last['content'] ?? ''), 'https://example.test/aa12-software')
+    && str_contains(($last['content'] ?? ''), 'get_download_links'), 'after-sale loop: get_download_links returns the order device link');
+verify_step(!empty($r['sources']) && ($r['sources'][0]['url'] ?? '') === 'https://example.test/aa12-software',
+    'after-sale download source reaches the response');
+
+LISUN_Online_Chat_Engine::$mentioned = ['SG61000-5'];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+$r = turn('Tell me about the SG61000-5 from another order.');
+verify_step(str_contains($r['response'], 'not on this order') && empty(LISUN_Online_Chat_LLM_Failover::$toolTurns),
+    'after-sale loop: out-of-order model is refused before any tool call');
+LISUN_Online_Chat_Engine::$mentioned = [];
+
+$sent_before = LISUN_Online_Chat_Email::$sent;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('h1', 'request_human_support', ['reason' => 'manual has no next step']),
+];
+$r = turn('This is still not working after those steps.');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff'
+    && LISUN_Online_Chat_Email::$sent === $sent_before + 1,
+    'after-sale loop: request_human_support uses the existing real handoff');
+
+// Multiple devices but the customer has not said which: the guessed product_code is refused.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('amb1', 'search_manual', ['query' => 'Second device cannot detect USB', 'product_code' => 'AA-12']),
+    after_final_turn('Which instrument are you having trouble with — AA-1 or AA-12?'),
+];
+$r = turn('The PC cannot detect the device when I plug it in.');
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+verify_step(str_contains(($last['content'] ?? ''), 'device_unconfirmed')
+    && ($as::get_state('test')['selected_product_code'] ?? '') === '',
+    'after-sale loop: guessed device on an ambiguous multi-device turn is refused');
+
+// A missing download link uses the same real handoff as the old download branch.
+LISUN_Online_Chat_Manual_Index::$software = [];
+$sent_before = LISUN_Online_Chat_Email::$sent;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('nolink', 'get_download_links', ['product_code' => 'AA-12']),
+];
+$r = turn('Please send the AA-12 software link.');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff'
+    && LISUN_Online_Chat_Email::$sent === $sent_before + 1,
+    'after-sale loop: missing download link triggers the real handoff automatically');
+
+LISUN_Online_Chat_Manual_Index::$software = [];
+LISUN_Online_Chat_Manual_Index::$hits = [];
+$as_options['lisun_online_aftersale_tool_loop'] = 'off';

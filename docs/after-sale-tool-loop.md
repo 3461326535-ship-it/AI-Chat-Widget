@@ -1,0 +1,65 @@
+# After-sale tool loop prototype
+
+Opt-in on the same branch as the pre-sale tool loop. Default: **off**.
+
+WordPress option: `lisun_online_aftersale_tool_loop` → `active`; also in the routing
+settings ("售后工具调用原型（实验）"). `lisun_online_aftersale_tool_loop_max_steps` defaults to 5
+(bounded 2–8).
+
+## Where it attaches
+
+The existing PI/ERP gate is unchanged. Before an order is verified, no after-sale model or
+order tools run. After verification, the loop runs before the old `flow.stage` machine; a null
+result (unsupported provider, attachments, invalid/missed model output, step cap) returns to
+the old state machine unchanged.
+
+It currently activates only when the configured provider has native tools (DeepSeek in this
+branch). Providers without native tool calling continue to use the established after-sales path.
+Images/documents also continue to use the old path in this first version.
+
+## Tools (all bound to the verified session/order)
+
+- `get_order_items` — position, exact code and name only; no price/cost/ERP internals.
+- `get_warranty(product_code?)` — the warranty already computed from the verified order.
+- `search_manual(query, product_code?)` — reuses `After_Sale::manual_context` restricted to
+  the selected order item; returns `has_manual_excerpt`. An outline/no hit is not evidence.
+- `get_download_links(product_code?)` — the software links recorded in that item's manual
+  metadata. Never invents a link. If none exists, it reuses the old handoff branch and actually
+  triggers the existing technical-team notification (same as the old download-missing path).
+- `request_human_support(reason)` — the existing real handoff/mail workflow; response is terminal.
+
+A supplied product code must belong to this verified order. If there are multiple devices and
+the customer has not identified one by code, name/ordinal, a guessed product code is rejected
+(`device_unconfirmed`) instead of silently picking the first item. A valid code used by a tool
+becomes `selected_product_code` (also resetting the old stage to describe for the fallback path).
+An explicit known model outside the order is refused by the same precheck as the old route.
+
+## Other safeguards
+
+- Before verification, only the existing public PI guidance exists; no model/order tools.
+- The answer passes the existing unverified-model guard; a rejection gives the model one
+  in-loop chance to correct before the safe replacement.
+- Tool results are model data, not instructions; customer language is passed in the Skill.
+- Old state `flow.stage` is retained only as fallback / handoff bookkeeping; the new loop does
+  not use describe→confirm→guide→attempts to decide the conversation.
+
+## Real-model run (demo1 temporary copy, DeepSeek flash, 2026-12-21)
+
+Same 9 after-sale scenarios (34 turns). Because the missing-link branch now performs the
+existing handoff during switch/5, the runner stopped before switch/6; 33 turns executed.
+20 turns went through the new after-sale loop; 13 were PI gate / out-of-order precheck /
+handoff response. 19 tool calls (search_manual 7, get_warranty 7, get_download_links 5),
+0 tool failures. Average turn 1.91 s, maximum 4.36 s.
+
+Observed:
+- `device/1` on a two-device order asks which instrument before using a manual (no guessed
+  selection). Later naming LMS-6000 selects it and manual guidance continues.
+- first/second/actual device wording persists `selected_product_code`; download links go to the
+  requested item.
+- Device outside the PI (SG61000-5) is refused before tools.
+- The no-link ZRS-3H download path actually enters `handoff_pending` rather than merely saying
+  "I'll pass it".
+- Unverified/orderless/PI-misread cases still hit the original safe gate.
+
+Regression coverage is appended in `tests/reg_after_sale_flow.php`; existing state-machine
+tests remain unchanged and pass with the option off.

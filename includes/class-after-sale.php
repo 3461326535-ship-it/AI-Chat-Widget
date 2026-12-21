@@ -261,6 +261,16 @@ class LISUN_Online_Chat_After_Sale {
             return self::attempt_handoff_delivery($sid, $state, $profile);
         }
 
+        // Experimental after-sales tool loop: after PI verification and the
+        // terminal handoff states, let the model call order-bound tools directly.
+        // A null result falls back to the established stage machine below.
+        if (class_exists('LISUN_Chat_After_Sale_Tool_Loop') && LISUN_Chat_After_Sale_Tool_Loop::enabled()) {
+            $profile['piData'] = $state;
+            $loop_reply = LISUN_Chat_After_Sale_Tool_Loop::handle($sid, $query, $state, $profile, $history,
+                self::$attachments['images'] ?? [], self::$attachments['documents'] ?? []);
+            if (is_array($loop_reply)) return $loop_reply;
+        }
+
         // Once a device is chosen, only an explicit model code or a multi-word
         // name match may switch it. A generic word from a symptom ("temperature")
         // must not jump to another instrument (it matched TMP-8 before).
@@ -479,9 +489,23 @@ class LISUN_Online_Chat_After_Sale {
         return null;
     }
 
-    private static function outside_order_reply($model) {
+    public static function outside_order_reply($model) {
         $email = LISUN_Chat_Reply::public_email();
         return self::reply("I can only provide downloads and support for the products on the order verified by this PI. {$model} is not on this order. Please use the PI from its own order, or contact {$email}.");
+    }
+
+    /** Record a device explicitly resolved through an after-sales tool call. */
+    public static function select_product_for_tool($sid, array &$state, $code) {
+        foreach (($state['order']['items'] ?? []) as $it) {
+            if (strcasecmp((string) ($it['code'] ?? ''), (string) $code) !== 0) continue;
+            $canonical = (string) $it['code'];
+            if (($state['selected_product_code'] ?? '') === $canonical) return true;
+            $state['selected_product_code'] = $canonical;
+            $state = self::reset_flow_keeping_boundary($state, 'describe');
+            self::persist_state($sid, $state);
+            return true;
+        }
+        return false;
     }
 
     /* ── use the pre-chat form's message as the first description ── */
@@ -1127,6 +1151,11 @@ class LISUN_Online_Chat_After_Sale {
         self::persist_state($sid, $fresh);
         $profile['piData'] = $fresh;
         return self::reply($text);
+    }
+
+    /** Public bridge for the experimental after-sales tool loop. */
+    public static function request_support_for_tool($sid, array $state, &$profile, $history, $query) {
+        return self::request_support($sid, $state, $profile, $history, $query);
     }
 
     public static function handoff_pending_text() {
