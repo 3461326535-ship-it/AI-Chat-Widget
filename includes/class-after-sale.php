@@ -209,9 +209,6 @@ class LISUN_Online_Chat_After_Sale {
             $res['warranty'] = LISUN_Online_Chat_ERP::warranty_for($res['order']);
             $state = self::save_verified($sid, $res);
             if (!$state) return self::reply(self::unavailable_text());
-            if (class_exists('LISUN_Chat_After_Sale_Tool_Loop')) {
-                LISUN_Chat_After_Sale_Tool_Loop::reset_unverified_state($sid);
-            }
             $profile['piData'] = $state;
             // A replacement PI starts a new order — never let the planner/engine
             // see symptoms or advice from the previous order.
@@ -514,20 +511,6 @@ class LISUN_Online_Chat_After_Sale {
             return true;
         }
         return false;
-    }
-
-    /** Turn a customer-confirmed ERP candidate into the normal verified order state. */
-    public static function confirm_candidate_order_for_tool($sid, $code) {
-        $res = LISUN_Online_Chat_ERP::lookup_pi($code);
-        if (empty($res['ok'])) return ['ok' => false, 'error' => 'erp_unavailable'];
-        if (empty($res['found']) || empty($res['order']['items'])) return ['ok' => false, 'error' => 'not_found'];
-        if (empty($res['warranty'])) $res['warranty'] = LISUN_Online_Chat_ERP::warranty_for($res['order']);
-        $state = self::save_verified($sid, $res);
-        if (!$state) return ['ok' => false, 'error' => 'state_failed'];
-        if (class_exists('LISUN_Chat_After_Sale_Tool_Loop')) {
-            LISUN_Chat_After_Sale_Tool_Loop::reset_unverified_state($sid);
-        }
-        return ['ok' => true, 'state' => $state];
     }
 
     /* ── use the pre-chat form's message as the first description ── */

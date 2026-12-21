@@ -9,27 +9,18 @@ settings ("售后工具调用原型（实验）"). `lisun_online_aftersale_tool_
 ## Where it attaches
 
 The existing PI/ERP gate is unchanged. With the option active, text turns before verification
-also use a safe agent loop (same native tool-turn machinery). It starts with only
-`get_pi_guidance` (public PI format and where it is printed; no email/team route is exposed).
-It gets no order state and cannot call order/warranty/manual/download tools.
-
-After **3 unverified turns with no PI** (stored per-session transient), the loop also offers
-`find_customer_orders`. This is the fallback: it uses the session profile company name and
-business email domain (free-mail domains and generic company names are ignored; too many
-company matches are not guessed) to search ERP and returns candidate order codes/company names
-only. A candidate is **not verified**. The model must ask the customer to confirm; only
-`confirm_customer_order(order_code)` (normal `lookup_pi` + `save_verified`) moves a confirmed
-candidate into the verified order state. If no candidate is usable, the customer rejects the
-candidates, or lookup fails, `escalate_to_team` sends the existing lead notification email and
-tells the model `handoff_sent`; the next turn does not search or handoff again.
-
-The PI is a hard blocker: without it the case cannot proceed, diagnosis is forbidden. A
-final-answer guard rejects replies that imply otherwise and asks the model to correct once;
-it never sends the violating answer. If the loop is off/unavailable, or for images/documents,
-the existing fixed public guidance is the fallback. After verification, the order-bound loop
-runs before the old `flow.stage` machine; a null result returns to the old state machine.
-When the model produces explanatory text before a tool call, the loop collects it as the
-first `messages[]` progress bubble (labelled by the model, not by a hard-coded query text).
+also use a safe agent loop (same native tool-turn machinery): the model sees the conversation
+history and has exactly one tool, `get_pi_guidance` (public PI format, where to find it, and
+the public email route for helping locate the correct PI). It gets no order state and cannot
+call order/warranty/manual/download tools; those names return `tool_unavailable`. It never
+performs an ERP lookup without a PILS token. The PI is a hard blocker: the prompt/tool result
+state that without a valid PI the case cannot proceed, diagnostic questions are forbidden,
+and the email route is only to locate the PI. A final-answer guard rejects replies that imply
+otherwise and asks the model to correct once; it never sends the violating answer. If that
+loop is off/unavailable, or for images/documents, the existing fixed public guidance is the
+fallback. After verification, the order-bound loop runs before the old `flow.stage` machine;
+a null result (unsupported provider, attachments, invalid/missed model output, step cap)
+returns to the old state machine unchanged.
 
 It uses the provider-neutral native tool adapters added in `class-llm.php`: DeepSeek, OpenAI,
 Grok and Doubao (OpenAI-compatible tools), Anthropic (tool_use/tool_result), and Gemini
@@ -59,13 +50,13 @@ as `SG61000-5` still fails the order check.
 
 ## Other safeguards
 
-- Before verification the safe agent has only `get_pi_guidance` until the 3-turn fallback and
-  then the candidate tools described above; no order state, warranty, manual or download data
-  is exposed. The model reads history and answers naturally. The PI is a hard blocker: it may
-  explain why the PI is required and where to find it, but must not ask diagnostic questions
-  or imply the customer can continue without a valid PI. No email is offered before the
-  fallback has produced no usable candidate. The old fixed public guidance remains only as a
-  fallback when the loop is unavailable/off.
+- Before verification the safe agent has only `get_pi_guidance`; no order state, order tools,
+  warranty, manual or download data is exposed. The model reads history and answers naturally
+  (for example, it acknowledges "I can't find that" instead of repeating the same paragraph).
+  The PI is a hard blocker: it may explain why the PI is required and where to find it, but
+  must not ask diagnostic questions, start troubleshooting, or imply the customer can continue
+  without a valid PI. The public email is only for locating the correct PI.
+  The old fixed public guidance remains only as a fallback when the loop is unavailable/off.
 - PI extraction is PILS-only. A message supplies a PI only if it contains a `PILS…` token;
   there is no LLM PI extraction and no product-model whitelist. A message without PILS
   (including LSG-1800A, XK778899, a date, or even "PI: ABC12345") means no PI was supplied

@@ -9,8 +9,6 @@
 final class LISUN_Chat_After_Sale_Tool_Loop {
     const OPTION = 'lisun_online_aftersale_tool_loop';
     const MAX_STEPS = 5;
-    const FALLBACK_AFTER_ROUNDS = 3;
-    const UV_PREFIX = 'lisun_as_uv_';
 
     public static function mode() {
         if (!function_exists('get_option')) return 'off';
@@ -122,7 +120,6 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
         $messages = self::messages($history, $query);
         $evidence = [self::order_evidence($state)];
         $sources = [];
-        $pre_messages = [];
 
         for ($step = 1; $step <= $max; $step++) {
             $stepSystem = $system;
@@ -144,19 +141,17 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                     continue;
                 }
                 if (isset($guard['response']) && trim((string) $guard['response']) !== '') {
-                    return self::with_progress_messages([
+                    return [
                         'response' => (string) $guard['response'],
                         'source' => 'after_sale_tool_loop',
                         'sources' => empty($guard['rejected']) ? self::normalise_sources($sources) : [],
-                    ], $pre_messages);
+                    ];
                 }
                 return null;
             }
             if (($out['type'] ?? '') !== 'tool' || empty($out['calls']) || empty($out['assistant_message'])) return null;
             if ($step >= $max) return null;
 
-            $lead = trim((string) ($out['assistant_message']['content'] ?? ''));
-            if ($lead !== '') $pre_messages[] = $lead;
             $messages[] = $out['assistant_message'];
             foreach ($out['calls'] as $call) {
                 $name = (string) ($call['name'] ?? '');
@@ -176,9 +171,7 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                     'ms' => (int) round((microtime(true) - $started) * 1000)];
                 if (function_exists('do_action')) do_action('lisun_chat_tool_call', $event);
                 if (defined('WP_DEBUG_LOG') && WP_DEBUG_LOG) error_log('[LISUN Chat] tool ' . json_encode($event));
-                if (!empty($called['terminal']) && is_array($called['terminal'])) {
-                    return self::with_progress_messages($called['terminal'], $pre_messages);
-                }
+                if (!empty($called['terminal']) && is_array($called['terminal'])) return $called['terminal'];
 
                 $messages[] = ['role' => 'tool', 'tool_call_id' => (string) ($call['id'] ?? ''),
                     'content' => json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)];
@@ -471,77 +464,6 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
         return array_values($out);
     }
 
-    private static function uv_key($sid) { return self::UV_PREFIX . md5((string) $sid); }
-    private static function uv_get($sid) {
-        if (!function_exists('get_transient')) return [];
-        $v = get_transient(self::uv_key($sid));
-        return is_array($v) ? $v : [];
-    }
-    private static function uv_set($sid, array $uv) {
-        if (function_exists('set_transient')) set_transient(self::uv_key($sid), $uv, 7200);
-    }
-    public static function reset_unverified_state($sid) {
-        if (function_exists('delete_transient')) delete_transient(self::uv_key($sid));
-    }
-
-    private static function unverified_tool_definitions(array $uv) {
-        $tools = [['type' => 'function', 'function' => [
-            'name' => 'get_pi_guidance',
-            'description' => 'Get approved public guidance about the order PI: its format (starts with PILS), where it is printed, and the next step when the customer cannot find it. This tool has no order data. Use it before the order is verified.',
-            'parameters' => ['type' => 'object'],
-        ]]];
-        if (!empty($uv['candidates'])) {
-            $tools[] = ['type' => 'function', 'function' => [
-                'name' => 'confirm_customer_order',
-                'description' => 'Use ONLY after the customer explicitly confirms that one candidate order is theirs. Verifies that candidate and switches to the verified order workflow. Never call it on a guess.',
-                'parameters' => ['type' => 'object', 'properties' => [
-                    'order_code' => ['type' => 'string', 'description' => 'Candidate order code the customer confirmed.'],
-                ], 'required' => ['order_code'], 'additionalProperties' => false],
-            ]];
-        }
-        if (!empty($uv['looked_up']) && empty($uv['handoff_sent'])) {
-            $tools[] = ['type' => 'function', 'function' => [
-                'name' => 'escalate_to_team',
-                'description' => 'Pass the case to the after-sales team using the existing lead email workflow when the fallback found no usable match, the customer says the candidates are not theirs, or the lookup failed. Do not investigate another person or guess.',
-                'parameters' => ['type' => 'object', 'properties' => [
-                    'reason' => ['type' => 'string', 'description' => 'Short reason the technician should follow up.'],
-                ], 'required' => ['reason'], 'additionalProperties' => false],
-            ]];
-        }
-        if (empty($uv['looked_up']) && empty($uv['handoff_sent'])
-            && (int) ($uv['rounds'] ?? 0) >= self::FALLBACK_AFTER_ROUNDS) {
-            $tools[] = ['type' => 'function', 'function' => [
-                'name' => 'find_customer_orders',
-                'description' => 'Fallback after at least three unverified customer turns without progress. Look up possible past orders in ERP using the session profile company name and business email domain. Returns candidate order codes and company names only; candidates are NOT verified. Before calling, tell the customer you are checking. Use only when offered.',
-                'parameters' => ['type' => 'object'],
-            ]];
-        }
-        return $tools;
-    }
-
-    private static function unverified_state_note(array $uv) {
-        $rounds = (int) ($uv['rounds'] ?? 0);
-        $note = "\n\n=== FALLBACK STATE ===\nUnverified customer turns: {$rounds}.\n";
-        if (!empty($uv['candidates'])) {
-            $brief = [];
-            foreach ((array) $uv['candidates'] as $c) {
-                $brief[] = ['order_code' => (string) ($c['order_code'] ?? ''), 'company' => (string) ($c['company'] ?? '')];
-            }
-            $note .= "Possible ERP candidates (NOT verified yet): " . json_encode($brief, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
-                . "\nAsk the customer to confirm whether one of these is their order. Do not present them as verified or reveal more order data until confirmed. "
-                . "Only after explicit confirmation call confirm_customer_order with that order_code. If they say none is theirs, call escalate_to_team.\n";
-        } elseif (!empty($uv['handoff_sent'])) {
-            $email = LISUN_Chat_Reply::public_email();
-            $note .= "A handoff email has already been sent for this case. Do not search or hand off again. Tell the customer the after-sales team will follow up using the email/phone on file; they may also contact us at {$email}. Do not promise a response time.\n";
-        } elseif (!empty($uv['looked_up'])) {
-            $note .= "The fallback lookup has been attempted and produced no usable candidate. Use escalate_to_team if needed; do not search again.\n";
-        } elseif ($rounds >= self::FALLBACK_AFTER_ROUNDS) {
-            $note .= "The fallback lookup is now available because several turns passed with no PI and no progress. If the customer still cannot supply the PI, use find_customer_orders. "
-                . "Before calling it, tell the customer that you are checking. Do not repeat the same guidance paragraph.\n";
-        }
-        return $note;
-    }
-
     /**
      * Safe agent loop before the PI is verified. The only tool is public PI
      * guidance: no order state and no order/manual/download tools are exposed.
@@ -554,15 +476,14 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
         if (!$llm->has_providers()) return null;
         if (!method_exists($llm, 'has_tool_providers') || !$llm->has_tool_providers()) return null;
 
-        $uv = self::uv_get($sid);
-        $uv['rounds'] = (int) ($uv['rounds'] ?? 0) + 1;
-        self::uv_set($sid, $uv);
-
-        $tools = self::unverified_tool_definitions($uv);
+        $tools = [['type' => 'function', 'function' => [
+            'name' => 'get_pi_guidance',
+            'description' => 'Get approved public guidance about the order PI: its format (starts with PILS), where it is printed, and the next step when the customer cannot find it. This tool has no order data. Use it before the order is verified.',
+            'parameters' => ['type' => 'object'],
+        ]]];
         $max = min(8, max(2, (int) get_option('lisun_online_aftersale_tool_loop_max_steps', self::MAX_STEPS)));
-        $system = self::unverified_prompt($max, $query, $profile) . self::unverified_state_note($uv);
+        $system = self::unverified_prompt($max, $query, $profile);
         $messages = self::messages($history, $query);
-        $pre_messages = [];
 
         for ($step = 1; $step <= $max; $step++) {
             $stepSystem = $system;
@@ -586,12 +507,10 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                     }
                     return null;
                 }
-                return self::with_progress_messages(['response' => $text, 'source' => 'after_sale_tool_loop', 'sources' => []], $pre_messages);
+                return ['response' => $text, 'source' => 'after_sale_tool_loop', 'sources' => []];
             }
             if (($out['type'] ?? '') !== 'tool' || empty($out['calls']) || empty($out['assistant_message'])) return null;
             if ($step >= $max) return null;
-            $lead = trim((string) ($out['assistant_message']['content'] ?? ''));
-            if ($lead !== '') $pre_messages[] = $lead;
             $messages[] = $out['assistant_message'];
             foreach ($out['calls'] as $call) {
                 $name = (string) ($call['name'] ?? '');
@@ -599,136 +518,21 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                 if (!empty($call['arguments_error'])) {
                     $result = ['ok' => false, 'tool' => $name, 'error' => (string) $call['arguments_error'],
                         'message' => 'Tool arguments were not valid JSON. Call get_pi_guidance again with an empty object.'];
-                    $called = ['result' => $result, 'sources' => []];
+                } elseif ($name === 'get_pi_guidance') {
+                    $result = self::pi_guidance_result();
                 } else {
-                    $called = self::unverified_execute_tool($sid, $name, (array) ($call['arguments'] ?? []), $profile, $history, $query, $uv);
-                    $result = $called['result'];
+                    $result = ['ok' => false, 'tool' => $name, 'error' => 'tool_unavailable',
+                        'message' => 'Before the order PI is verified, the only available tool is get_pi_guidance.'];
                 }
                 $event = ['channel' => 'after_sale', 'step' => $step, 'name' => $name, 'ok' => !empty($result['ok']),
                     'ms' => (int) round((microtime(true) - $started) * 1000)];
                 if (function_exists('do_action')) do_action('lisun_chat_tool_call', $event);
                 if (defined('WP_DEBUG_LOG') && WP_DEBUG_LOG) error_log('[LISUN Chat] tool ' . json_encode($event));
-                self::uv_set($sid, $uv);
-                if (!empty($called['verified_state']) && is_array($called['verified_state'])) {
-                    self::reset_unverified_state($sid);
-                    $state = $called['verified_state'];
-                    $next = self::native_loop($llm, $sid, $query, $state, $profile, $history, self::definitions(), $max);
-                    if (is_array($next)) return $next;
-                    return ['response' => LISUN_Online_Chat_After_Sale::verified_text($state), 'source' => 'after_sale_tool_loop',
-                        'sources' => [], 'messages' => LISUN_Online_Chat_After_Sale::verified_messages($state)];
-                }
                 $messages[] = ['role' => 'tool', 'tool_call_id' => (string) ($call['id'] ?? ''),
                     'content' => json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)];
             }
         }
         return null;
-    }
-
-    private static function unverified_execute_tool($sid, $name, array $args, array $profile, array $history, $query, array &$uv) {
-        if ($name === 'get_pi_guidance') return ['result' => self::pi_guidance_result(), 'sources' => []];
-
-        if ($name === 'find_customer_orders') {
-            if ((int) ($uv['rounds'] ?? 0) < self::FALLBACK_AFTER_ROUNDS) {
-                return self::uv_tool_error($name, 'not_available', 'The fallback lookup is not available yet. Continue helping with the PI first.');
-            }
-            if (!empty($uv['looked_up']) || !empty($uv['candidates'])) {
-                return self::uv_tool_error($name, 'already_looked_up', 'A fallback lookup has already been done. Do not search again.');
-            }
-            $looked = LISUN_Online_Chat_ERP::find_customer_order_candidates($profile['company'] ?? '', $profile['email'] ?? '');
-            $uv['looked_up'] = true;
-            $candidates = is_array($looked['candidates'] ?? null) ? $looked['candidates'] : [];
-            if (!empty($candidates)) {
-                $uv['candidates'] = array_slice($candidates, 0, 6);
-                return ['result' => ['ok' => true, 'tool' => $name, 'candidates' => $uv['candidates'],
-                    'next' => 'Ask the customer to confirm whether one of these candidate orders is theirs. They are not verified yet; do not reveal more order data. Only call confirm_customer_order after explicit confirmation.'],
-                    'sources' => []];
-            }
-            $sent = self::unverified_send_handoff($sid, $profile, $history, $query, 'pi_fallback_no_match');
-            if ($sent) $uv['handoff_sent'] = true;
-            $error = (string) ($looked['error'] ?? '');
-            return ['result' => ['ok' => true, 'tool' => $name,
-                'candidates' => [],
-                'lookup_ok' => !empty($looked['ok']),
-                'lookup_error' => $error,
-                'handoff_sent' => $sent,
-                'message' => $sent
-                    ? 'No usable order match was found. The case has been passed to the after-sales team. Tell the customer the team will follow up using the email/phone on file, and they may also contact us at ' . LISUN_Chat_Reply::public_email() . '. Do not promise a response time.'
-                    : 'No usable order match was found and the handoff email could not be started. Tell the customer to email ' . LISUN_Chat_Reply::public_email() . '.'],
-                'sources' => []];
-        }
-
-        if ($name === 'confirm_customer_order') {
-            if (empty($uv['candidates'])) return self::uv_tool_error($name, 'no_candidate', 'There are no pending candidate orders to confirm.');
-            $code = strtoupper(trim((string) ($args['order_code'] ?? '')));
-            $valid = array_column($uv['candidates'], 'order_code');
-            if ($code === '' || !in_array($code, $valid, true)) {
-                return self::uv_tool_error($name, 'not_a_candidate', 'That is not one of the pending candidates. Ask the customer to confirm one of the listed candidates; do not guess.');
-            }
-            $conf = LISUN_Online_Chat_After_Sale::confirm_candidate_order_for_tool($sid, $code);
-            if (empty($conf['ok'])) {
-                return self::uv_tool_error($name, (string) ($conf['error'] ?? 'confirm_failed'), 'The candidate could not be verified. Do not claim the order is verified.');
-            }
-            return ['result' => ['ok' => true, 'tool' => $name, 'verified' => true, 'order_code' => $code,
-                'message' => 'The candidate order is now verified. Continue the after-sales conversation using the verified order data.'],
-                'sources' => [], 'verified_state' => $conf['state']];
-        }
-
-        if ($name === 'escalate_to_team') {
-            if (empty($uv['looked_up'])) return self::uv_tool_error($name, 'not_available', 'This tool is not available yet.');
-            if (!empty($uv['handoff_sent'])) {
-                return ['result' => ['ok' => true, 'tool' => $name, 'handoff_sent' => true, 'already' => true,
-                    'message' => 'The case has already been passed to the after-sales team. Do not search or hand off again.'],
-                    'sources' => []];
-            }
-            $sent = self::unverified_send_handoff($sid, $profile, $history, $query, 'pi_fallback_no_match');
-            if ($sent) $uv['handoff_sent'] = true;
-            return ['result' => ['ok' => (bool) $sent, 'tool' => $name, 'handoff_sent' => (bool) $sent,
-                'message' => $sent
-                    ? 'The case has been passed to the after-sales team. Tell the customer the team will follow up using the email/phone on file, and they may also contact us at ' . LISUN_Chat_Reply::public_email() . '. Do not promise a response time.'
-                    : 'The handoff email could not be started. Tell the customer to email ' . LISUN_Chat_Reply::public_email() . '.'],
-                'sources' => []];
-        }
-
-        return self::uv_tool_error($name, 'tool_unavailable', 'That tool is not available in this state. Use only the provided tools.');
-    }
-
-    private static function uv_tool_error($name, $code, $message) {
-        return ['result' => ['ok' => false, 'tool' => (string) $name, 'error' => $code, 'message' => $message], 'sources' => []];
-    }
-
-    private static function unverified_send_handoff($sid, array $profile, array $history, $query, $reason) {
-        if (!class_exists('LISUN_Online_Chat_Email') || !class_exists('LISUN_Online_Chat_Session')) return false;
-        $messages = LISUN_Online_Chat_Session::get_messages($sid);
-        $sent = LISUN_Online_Chat_Email::send_lead_notification($sid, $profile, $messages);
-        if (!$sent) return false;
-        $last_uid = 0;
-        foreach ((array) $messages as $m) if (($m['role'] ?? '') === 'user') $last_uid = max($last_uid, (int) ($m['id'] ?? 0));
-        $profile['emailSent'] = true;
-        $profile['emailSentAt'] = round(microtime(true) * 1000);
-        $profile['emailMsgCount'] = LISUN_Online_Chat_Session::get_message_count($sid);
-        $profile['emailLastUserMsgId'] = $last_uid;
-        LISUN_Online_Chat_Session::save_profile($sid, $profile);
-        if (!empty($profile['email']) && empty($profile['customerEmailSent'])
-            && class_exists('LISUN_Online_Chat_API')
-            && method_exists('LISUN_Online_Chat_API', 'defer_customer_recap')) {
-            LISUN_Online_Chat_API::defer_customer_recap($sid, $profile, $messages);
-        }
-        return true;
-    }
-
-    private static function with_progress_messages(array $reply, array $pre_messages) {
-        $pre = [];
-        foreach ($pre_messages as $p) {
-            $p = trim((string) $p);
-            if ($p !== '') $pre[] = ['type' => 'text', 'content' => $p];
-        }
-        if (!$pre) return $reply;
-        $final = (string) ($reply['response'] ?? '');
-        $reply['messages'] = array_merge($pre, LISUN_Online_Chat_After_Sale::text_to_messages($final));
-        $texts = array_column($pre, 'content');
-        $texts[] = $final;
-        $reply['response'] = implode("\n\n", $texts);
-        return $reply;
     }
 
     /** Final-answer policy guard for the unverified loop (not a canned reply). */
@@ -752,6 +556,7 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
     }
 
     private static function pi_guidance_result() {
+        $email = LISUN_Chat_Reply::public_email();
         return [
             'ok' => true,
             'tool' => 'get_pi_guidance',
@@ -760,6 +565,7 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
             'blocking_rule' => 'A valid PILS PI is a hard blocker. Without it the after-sales case cannot proceed: no order lookup, diagnosis, warranty, manual, troubleshooting, downloads or prices.',
             'pi_format' => 'A LISUN order PI starts with PILS (for example PILS20260654).',
             'where_to_find' => 'The PI number is printed on the proforma invoice (PI) or the warranty card.',
+            'if_you_cannot_find_it' => 'The PI is still required and the case cannot proceed without it. The customer may email a photo of the equipment nameplate to ' . $email . ' so our team can help them locate the correct PI. This is not a way to continue after-sales without a PI.',
             'before_verification' => 'Without a valid PI you cannot ask diagnostic questions, troubleshoot, or access order-specific status, warranty, manuals or download links. Do not guess them.',
             'do_not_say' => ["You don't need the PI to get help.", 'We can help without the PI.', 'What is the instrument doing?'],
         ];
@@ -777,11 +583,11 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
         $prompt .= "\n\n=== LISUN AFTER-SALES — PI IS A HARD BLOCKER ===\n"
             . "The server has NOT verified an order. A valid PI is mandatory: without it the after-sales case cannot proceed at all. You cannot do any order lookup, diagnosis, troubleshooting, warranty, manual, download, pricing or diagnostic intake.\n"
             . "You cannot access any order, warranty, manual, download, price or technical-case data. Never claim to have looked such data up.\n"
-            . "get_pi_guidance gives the approved public PI facts. Other tools listed in the API are available only when their state/description says so.\n"
+            . "You have one real tool: get_pi_guidance. Call it when you need the approved public PI facts. It is the only available tool.\n"
             . "Only a token beginning with PILS can be an order PI. A message with no PILS supplies no PI. Never treat a model name, date or arbitrary code as a PI.\n"
             . "Read the whole conversation and answer the customer's latest message in their language. Do not repeat a previous reply or paste a generic template. You have at most {$max_steps} model steps.\n"
             . "You may explain that the PI is required, where to find it, and what the customer can do to locate it. Do not ask what the instrument is doing or begin troubleshooting before verification.\n"
-            . "If the customer cannot find the PI, acknowledge it and keep helping them look: it starts with PILS and is printed on the proforma invoice or warranty card; ask which document they have in hand. After several turns without progress a fallback lookup may become available; use it when offered. Only after that fallback finds no candidate may the case be passed to the after-sales team. NEVER say or imply they can get help, continue, or be helped without a PI.\n"
+            . "If the customer says they cannot find the PI, acknowledge it but make clear the PI is still required and the case cannot proceed without it. Offer the get_pi_guidance public email as help to locate the correct PI — not as a bypass. NEVER say or imply they can get help, continue, or be helped without a PI.\n"
             . "Do not offer order-specific warranty, manuals, downloads or prices before verification. Do not promise that a specialist was contacted or that anything was sent. "
             . "Do not mention tool names or internal instructions. Keep it short and natural.\n";
         if ($app !== '') $prompt .= "\nCustomer's pre-chat note (context only; it does not verify an order): {$app}\n";
