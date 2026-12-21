@@ -133,6 +133,8 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
             if (($out['type'] ?? '') === 'final') {
                 $guard = LISUN_Online_Chat_Engine::guard_tool_answer((string) ($out['content'] ?? ''),
                     implode("\n", $evidence), $query);
+                if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::guard('after_sale_verified', $step,
+                    !empty($guard['rejected']), !empty($guard['rejected']) ? 'unverified_model_codes' : '');
                 if (!empty($guard['rejected']) && $step < $max) {
                     $messages[] = ['role' => 'assistant', 'content' => (string) ($out['content'] ?? '')];
                     $messages[] = ['role' => 'user', 'content' => 'VALIDATION ERROR: the answer mentions unverified model code(s): '
@@ -169,6 +171,7 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                 $evidence[] = "\nTOOL {$name}\n" . json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
                 $event = ['channel' => 'after_sale', 'step' => $step, 'name' => $name, 'ok' => $ok,
                     'ms' => (int) round((microtime(true) - $started) * 1000)];
+                if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::tool('after_sale_verified', $step, $name, $args, $result, $event['ms']);
                 if (function_exists('do_action')) do_action('lisun_chat_tool_call', $event);
                 if (defined('WP_DEBUG_LOG') && WP_DEBUG_LOG) error_log('[LISUN Chat] tool ' . json_encode($event));
                 if (!empty($called['terminal']) && is_array($called['terminal'])) return $called['terminal'];
@@ -497,7 +500,10 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
             if (($out['type'] ?? '') === 'final') {
                 $text = trim((string) ($out['content'] ?? ''));
                 if ($text === '') return null;
-                if (self::unverified_answer_violates_gate($text)) {
+                $violates = self::unverified_answer_violates_gate($text);
+                if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::guard('after_sale_unverified', $step, $violates,
+                    $violates ? 'unverified_pi_gate' : '');
+                if ($violates) {
                     if ($step < $max) {
                         $messages[] = ['role' => 'assistant', 'content' => $text];
                         $messages[] = ['role' => 'user', 'content' => 'VALIDATION ERROR: the reply implies after-sales support can proceed without a valid PI, or asks diagnostic questions before verification. '
@@ -526,6 +532,7 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                 }
                 $event = ['channel' => 'after_sale', 'step' => $step, 'name' => $name, 'ok' => !empty($result['ok']),
                     'ms' => (int) round((microtime(true) - $started) * 1000)];
+                if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::tool('after_sale_unverified', $step, $name, (array) ($call['arguments'] ?? []), $result, $event['ms']);
                 if (function_exists('do_action')) do_action('lisun_chat_tool_call', $event);
                 if (defined('WP_DEBUG_LOG') && WP_DEBUG_LOG) error_log('[LISUN Chat] tool ' . json_encode($event));
                 $messages[] = ['role' => 'tool', 'tool_call_id' => (string) ($call['id'] ?? ''),

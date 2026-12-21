@@ -20,7 +20,11 @@ final class LISUN_Chat_Timing {
         try {
             return $run();
         } finally {
-            self::$steps[$step] = (self::$steps[$step] ?? 0) + (int) round((microtime(true) - $start) * 1000);
+            $ms = (int) round((microtime(true) - $start) * 1000);
+            self::$steps[$step] = (self::$steps[$step] ?? 0) + $ms;
+            if ($step !== 'total' && class_exists('LISUN_Chat_Trace', false)) {
+                LISUN_Chat_Trace::event('timing', ['name' => (string) $step, 'ms' => $ms]);
+            }
         }
     }
 }

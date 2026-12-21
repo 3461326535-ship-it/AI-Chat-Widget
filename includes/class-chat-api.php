@@ -341,7 +341,18 @@ class LISUN_Online_Chat_API {
     }
 
     public static function handle_chat($request) {
-        return LISUN_Chat_Timing::request(static fn() => self::run_chat($request));
+        $trace = class_exists('LISUN_Chat_Trace');
+        if ($trace) LISUN_Chat_Trace::begin('chat');
+        try {
+            $result = LISUN_Chat_Timing::request(static fn() => self::run_chat($request));
+            if ($trace) LISUN_Chat_Trace::outcome($result);
+            return $result;
+        } catch (Throwable $e) {
+            if ($trace) LISUN_Chat_Trace::error($e);
+            throw $e;
+        } finally {
+            if ($trace) LISUN_Chat_Trace::finish();
+        }
     }
 
     private static function run_chat($request) {
@@ -352,6 +363,15 @@ class LISUN_Online_Chat_API {
         $images = self::sanitize_image_urls($params['images'] ?? [], $sid);
         $documents = $params['documents'] ?? [];
         $consult_type = sanitize_text_field($params['consultType'] ?? '');
+        if (class_exists('LISUN_Chat_Trace')) {
+            LISUN_Chat_Trace::context([
+                'session_hash' => substr(hash('sha256', (string) $sid), 0, 12),
+                'consult_type' => $consult_type,
+                'message_chars' => mb_strlen($query),
+                'has_images' => !empty($images),
+                'has_documents' => !empty($documents),
+            ]);
+        }
 
         // Store consultType in session profile if provided
         if ($consult_type && in_array($consult_type, ['pre_sale', 'after_sale'], true)) {
@@ -437,6 +457,7 @@ class LISUN_Online_Chat_API {
         if (empty($consult_type) && $profile && !empty($profile['consultationType'])) {
             $consult_type = $profile['consultationType'];
         }
+        if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::context(['consult_type' => $consult_type]);
 
         // ── After-sales gate: PI must be verified against ERP before any
         // troubleshooting. This runs before the LLM; when it returns a response

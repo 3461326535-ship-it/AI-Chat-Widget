@@ -119,6 +119,8 @@ final class LISUN_Chat_Tool_Loop {
 
             if ($turn['type'] === 'final') {
                 $guard = LISUN_Online_Chat_Engine::guard_tool_answer($turn['answer'], implode("\n", $evidence), $query);
+                if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::guard('pre_sale', $step,
+                    !empty($guard['rejected']), !empty($guard['rejected']) ? 'unverified_model_codes' : '');
                 if (!empty($guard['rejected']) && $step < $max_steps) {
                     $messages[] = ['role' => 'assistant', 'content' => (string) $out['response']];
                     $messages[] = ['role' => 'user', 'content' => 'VALIDATION ERROR: the answer mentions unverified model code(s): '
@@ -149,6 +151,7 @@ final class LISUN_Chat_Tool_Loop {
             $evidence[] = "\nTOOL {$name}\n" . json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             $event = ['step' => $step, 'name' => $name, 'ok' => $ok,
                 'ms' => (int) round((microtime(true) - $started) * 1000)];
+            if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::tool('pre_sale', $step, $name, $args, $result, $event['ms']);
             if (function_exists('do_action')) do_action('lisun_chat_tool_call', $event);
             if (defined('WP_DEBUG_LOG') && WP_DEBUG_LOG) error_log('[LISUN Chat] tool ' . json_encode($event));
 
@@ -189,6 +192,8 @@ final class LISUN_Chat_Tool_Loop {
             if (($out['type'] ?? '') === 'final') {
                 $guard = LISUN_Online_Chat_Engine::guard_tool_answer((string) ($out['content'] ?? ''),
                     implode("\n", $evidence), $query);
+                if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::guard('pre_sale', $step,
+                    !empty($guard['rejected']), !empty($guard['rejected']) ? 'unverified_model_codes' : '');
                 if (!empty($guard['rejected']) && $step < $max_steps) {
                     $messages[] = ['role' => 'assistant', 'content' => (string) ($out['content'] ?? '')];
                     $messages[] = ['role' => 'user', 'content' => 'VALIDATION ERROR: the answer mentions unverified model code(s): '
@@ -226,6 +231,7 @@ final class LISUN_Chat_Tool_Loop {
                 $evidence[] = "\nTOOL {$name}\n" . json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
                 $event = ['step' => $step, 'name' => $name, 'ok' => $ok,
                     'ms' => (int) round((microtime(true) - $started) * 1000)];
+                if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::tool('pre_sale', $step, $name, $args, $result, $event['ms']);
                 if (function_exists('do_action')) do_action('lisun_chat_tool_call', $event);
                 if (defined('WP_DEBUG_LOG') && WP_DEBUG_LOG) error_log('[LISUN Chat] tool ' . json_encode($event));
                 // OpenAI-compatible tool message: answer every tool_call id from
