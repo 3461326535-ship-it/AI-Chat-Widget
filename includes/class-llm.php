@@ -278,7 +278,12 @@ class LISUN_Online_Chat_DeepSeek_Provider extends LISUN_Online_Chat_LLM_Provider
         return trim($body['choices'][0]['message']['content']);
     }
 
-    public function supports_tool_calls() { return $this->get_id() === 'deepseek'; }
+    public function supports_tool_calls() { return true; }
+
+    /** Provider-specific OpenAI-compatible chat endpoint. */
+    protected function tool_endpoint() {
+        return 'https://api.deepseek.com/chat/completions';
+    }
 
     /**
      * OpenAI-compatible request with real tool definitions. Returns a normalized
@@ -288,7 +293,15 @@ class LISUN_Online_Chat_DeepSeek_Provider extends LISUN_Online_Chat_LLM_Provider
     public function call_with_tools($system_prompt, $messages, $tools, $images = []) {
         if (!$this->supports_tool_calls()) return null;
         $all_messages = [['role' => 'system', 'content' => $system_prompt]];
-        foreach ($messages as $m) $all_messages[] = $m;
+        foreach ($messages as $m) {
+            // Keep only standard OpenAI-compatible message fields. Other
+            // providers' private replay metadata (e.g. Gemini parts) must not
+            // leak into this request on failover.
+            $row = ['role' => $m['role'] ?? 'user', 'content' => $m['content'] ?? ''];
+            if (isset($m['tool_calls'])) $row['tool_calls'] = $m['tool_calls'];
+            if (isset($m['tool_call_id'])) $row['tool_call_id'] = $m['tool_call_id'];
+            $all_messages[] = $row;
+        }
         $body = [
             'model' => $this->get_model(),
             'messages' => $all_messages,
@@ -297,7 +310,7 @@ class LISUN_Online_Chat_DeepSeek_Provider extends LISUN_Online_Chat_LLM_Provider
             'temperature' => $this->get_temperature(),
             'max_tokens' => $this->get_max_tokens(),
         ];
-        $response = wp_remote_post('https://api.deepseek.com/chat/completions', [
+        $response = wp_remote_post($this->tool_endpoint(), [
             'timeout' => $this->request_timeout(45),
             'headers' => [
                 'Content-Type' => 'application/json',
@@ -370,6 +383,10 @@ class LISUN_Online_Chat_OpenAI_Provider extends LISUN_Online_Chat_DeepSeek_Provi
             $messages
         );
     }
+
+    protected function tool_endpoint() {
+        return 'https://api.openai.com/v1/chat/completions';
+    }
 }
 
 
@@ -423,6 +440,109 @@ class LISUN_Online_Chat_Anthropic_Provider extends LISUN_Online_Chat_LLM_Provide
         }
 
         return trim($body['content'][0]['text']);
+    }
+
+    public function supports_tool_calls() { return true; }
+
+    private function anthropic_messages(array $messages) {
+        $out = [];
+        $in_tool_group = false;
+        foreach ($messages as $m) {
+            $role = (string) ($m['role'] ?? 'user');
+            if ($role === 'tool') {
+                $block = ['type' => 'tool_result', 'tool_use_id' => (string) ($m['tool_call_id'] ?? ''),
+                    'content' => (string) ($m['content'] ?? '')];
+                if ($in_tool_group && $out) {
+                    $last = count($out) - 1;
+                    $out[$last]['content'][] = $block;
+                } else {
+                    $out[] = ['role' => 'user', 'content' => [$block]];
+                    $in_tool_group = true;
+                }
+                continue;
+            }
+            $in_tool_group = false;
+            if ($role === 'assistant') {
+                $blocks = [];
+                $text = trim((string) ($m['content'] ?? ''));
+                if ($text !== '') $blocks[] = ['type' => 'text', 'text' => $text];
+                foreach ((array) ($m['tool_calls'] ?? []) as $tc) {
+                    $id = (string) ($tc['id'] ?? ('call_' . count($blocks)));
+                    $fn = $tc['function'] ?? [];
+                    $name = (string) ($fn['name'] ?? '');
+                    $args = json_decode((string) ($fn['arguments'] ?? '{}'), true);
+                    if (!is_array($args)) $args = [];
+                    $blocks[] = ['type' => 'tool_use', 'id' => $id, 'name' => $name, 'input' => $args ?: new stdClass()];
+                }
+                if (!$blocks) $blocks[] = ['type' => 'text', 'text' => ''];
+                $out[] = ['role' => 'assistant', 'content' => $blocks];
+            } else {
+                $out[] = ['role' => 'user', 'content' => [['type' => 'text', 'text' => (string) ($m['content'] ?? '')]]];
+            }
+        }
+        return $out;
+    }
+
+    public function call_with_tools($system_prompt, $messages, $tools, $images = []) {
+        $api_tools = [];
+        foreach ($tools as $t) {
+            $f = $t['function'] ?? $t;
+            $api_tools[] = ['name' => (string) ($f['name'] ?? ''), 'description' => (string) ($f['description'] ?? ''),
+                'input_schema' => $f['parameters'] ?? ['type' => 'object']];
+        }
+        $body = [
+            'model' => $this->get_model(),
+            'system' => $system_prompt,
+            'messages' => $this->anthropic_messages($messages),
+            'max_tokens' => $this->get_max_tokens(),
+            'temperature' => $this->get_temperature(),
+            'tools' => $api_tools,
+        ];
+        $response = wp_remote_post('https://api.anthropic.com/v1/messages', [
+            'timeout' => $this->request_timeout(45),
+            'headers' => [
+                'Content-Type' => 'application/json',
+                'x-api-key' => $this->get_api_key(),
+                'anthropic-version' => '2023-06-01',
+            ],
+            'body' => json_encode($body),
+        ]);
+        if (is_wp_error($response)) {
+            error_log('[LISUN AI] Anthropic tool WP_Error: ' . $response->get_error_message());
+            return null;
+        }
+        $status = wp_remote_retrieve_response_code($response);
+        if ($status !== 200) {
+            error_log('[LISUN AI] Anthropic tool HTTP ' . $status . ': ' . substr(wp_remote_retrieve_body($response), 0, 300));
+            return null;
+        }
+        $data = json_decode(wp_remote_retrieve_body($response), true);
+        $blocks = $data['content'] ?? null;
+        if (!is_array($blocks)) return null;
+        $calls = []; $assistant_calls = []; $texts = [];
+        foreach ($blocks as $i => $block) {
+            if (!is_array($block)) continue;
+            $type = $block['type'] ?? '';
+            if ($type === 'text') {
+                $texts[] = (string) ($block['text'] ?? '');
+            } elseif ($type === 'tool_use') {
+                $id = (string) ($block['id'] ?? ('anthropic_call_' . $i));
+                $name = (string) ($block['name'] ?? '');
+                $args = $block['input'] ?? [];
+                if (is_string($args)) $args = json_decode($args, true);
+                if (!is_array($args)) $args = [];
+                $calls[] = ['id' => $id, 'name' => $name, 'arguments' => $args];
+                $assistant_calls[] = ['id' => $id, 'type' => 'function',
+                    'function' => ['name' => $name, 'arguments' => json_encode($args ?: new stdClass())]];
+            }
+        }
+        if (!$calls) {
+            $text = trim(implode("\n", $texts));
+            if ($text === '') return null;
+            return ['type' => 'final', 'content' => $text, 'source' => $this->get_id()];
+        }
+        return ['type' => 'tool', 'calls' => $calls, 'source' => $this->get_id(),
+            'assistant_message' => ['role' => 'assistant', 'content' => implode("\n", $texts), 'tool_calls' => $assistant_calls]];
     }
 }
 
@@ -492,6 +612,133 @@ class LISUN_Online_Chat_Gemini_Provider extends LISUN_Online_Chat_LLM_Provider {
 
         return trim($body['candidates'][0]['content']['parts'][0]['text']);
     }
+
+    public function supports_tool_calls() { return true; }
+
+    private function gemini_schema($schema) {
+        if (!is_array($schema)) return $schema;
+        $out = [];
+        foreach ($schema as $k => $v) {
+            if ($k === 'additionalProperties') continue;
+            $out[$k] = is_array($v) ? $this->gemini_schema($v) : $v;
+        }
+        return $out;
+    }
+
+    private function gemini_contents(array $messages) {
+        $out = [];
+        $in_tool_group = false;
+        $names_by_id = [];
+        foreach ($messages as $m) {
+            $role = (string) ($m['role'] ?? 'user');
+            if ($role === 'tool') {
+                $id = (string) ($m['tool_call_id'] ?? '');
+                $name = $names_by_id[$id] ?? '';
+                $decoded = json_decode((string) ($m['content'] ?? ''), true);
+                $response = is_array($decoded) ? $decoded : ['result' => (string) ($m['content'] ?? '')];
+                if (!$response) $response = new stdClass();
+                $part = ['functionResponse' => ['name' => $name, 'response' => $response]];
+                if ($in_tool_group && $out) {
+                    $last = count($out) - 1;
+                    $out[$last]['parts'][] = $part;
+                } else {
+                    $out[] = ['role' => 'user', 'parts' => [$part]];
+                    $in_tool_group = true;
+                }
+                continue;
+            }
+            $in_tool_group = false;
+            if ($role === 'assistant') {
+                $parts = [];
+                foreach ((array) ($m['tool_calls'] ?? []) as $tc) {
+                    $id = (string) ($tc['id'] ?? '');
+                    $fn = $tc['function'] ?? [];
+                    $name = (string) ($fn['name'] ?? '');
+                    if ($id !== '') $names_by_id[$id] = $name;
+                }
+                if (isset($m['_gemini_parts']) && is_array($m['_gemini_parts'])) {
+                    // Reuse the model's original parts so thoughtSignature (and
+                    // any other Gemini-native metadata) survives the tool loop.
+                    $out[] = ['role' => 'model', 'parts' => $m['_gemini_parts']];
+                    continue;
+                }
+                $text = trim((string) ($m['content'] ?? ''));
+                if ($text !== '') $parts[] = ['text' => $text];
+                foreach ((array) ($m['tool_calls'] ?? []) as $tc) {
+                    $id = (string) ($tc['id'] ?? '');
+                    $fn = $tc['function'] ?? [];
+                    $name = (string) ($fn['name'] ?? '');
+                    $args = json_decode((string) ($fn['arguments'] ?? '{}'), true);
+                    if (!is_array($args)) $args = [];
+                    if ($id !== '') $names_by_id[$id] = $name;
+                    $parts[] = ['functionCall' => ['name' => $name, 'args' => $args ?: new stdClass()]];
+                }
+                if (!$parts) $parts[] = ['text' => ''];
+                $out[] = ['role' => 'model', 'parts' => $parts];
+            } else {
+                $out[] = ['role' => 'user', 'parts' => [['text' => (string) ($m['content'] ?? '')]]];
+            }
+        }
+        return $out;
+    }
+
+    public function call_with_tools($system_prompt, $messages, $tools, $images = []) {
+        $declarations = [];
+        foreach ($tools as $t) {
+            $f = $t['function'] ?? $t;
+            $declarations[] = ['name' => (string) ($f['name'] ?? ''), 'description' => (string) ($f['description'] ?? ''),
+                'parameters' => $this->gemini_schema($f['parameters'] ?? ['type' => 'object'])];
+        }
+        $body = [
+            'system_instruction' => ['parts' => [['text' => $system_prompt]]],
+            'contents' => $this->gemini_contents($messages),
+            'tools' => [['functionDeclarations' => $declarations]],
+            'toolConfig' => ['functionCallingConfig' => ['mode' => 'AUTO']],
+            'generationConfig' => ['temperature' => $this->get_temperature(), 'maxOutputTokens' => $this->get_max_tokens()],
+        ];
+        $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . urlencode($this->get_model())
+            . ':generateContent?key=' . urlencode($this->get_api_key());
+        $response = wp_remote_post($url, [
+            'timeout' => $this->request_timeout(45),
+            'headers' => ['Content-Type' => 'application/json'],
+            'body' => json_encode($body),
+        ]);
+        if (is_wp_error($response)) {
+            error_log('[LISUN AI] Gemini tool WP_Error: ' . $response->get_error_message());
+            return null;
+        }
+        $status = wp_remote_retrieve_response_code($response);
+        if ($status !== 200) {
+            error_log('[LISUN AI] Gemini tool HTTP ' . $status . ': ' . substr(wp_remote_retrieve_body($response), 0, 300));
+            return null;
+        }
+        $data = json_decode(wp_remote_retrieve_body($response), true);
+        $parts = $data['candidates'][0]['content']['parts'] ?? null;
+        if (!is_array($parts)) return null;
+        $calls = []; $assistant_calls = []; $texts = [];
+        foreach ($parts as $i => $part) {
+            if (!is_array($part) || !empty($part['thought'])) continue;
+            if (isset($part['functionCall']) && is_array($part['functionCall'])) {
+                $name = (string) ($part['functionCall']['name'] ?? '');
+                $args = $part['functionCall']['args'] ?? [];
+                if (!is_array($args)) $args = [];
+                $id = 'gemini_call_' . substr(md5(json_encode($part) . microtime(true) . $i), 0, 14) . '_' . $i;
+                $calls[] = ['id' => $id, 'name' => $name, 'arguments' => $args];
+                $assistant_calls[] = ['id' => $id, 'type' => 'function',
+                    'function' => ['name' => $name, 'arguments' => json_encode($args ?: new stdClass())]];
+            } elseif (isset($part['text'])) {
+                $texts[] = (string) $part['text'];
+            }
+        }
+        if (!$calls) {
+            $text = trim(implode("\n", $texts));
+            if ($text === '') return null;
+            return ['type' => 'final', 'content' => $text, 'source' => $this->get_id()];
+        }
+        return ['type' => 'tool', 'calls' => $calls, 'source' => $this->get_id(),
+            'assistant_message' => ['role' => 'assistant', 'content' => implode("\n", $texts), 'tool_calls' => $assistant_calls,
+                '_gemini_parts' => $parts]];
+    }
 }
 
 
@@ -517,6 +764,10 @@ class LISUN_Online_Chat_Grok_Provider extends LISUN_Online_Chat_DeepSeek_Provide
             $images
         );
     }
+
+    protected function tool_endpoint() {
+        return 'https://api.x.ai/v1/chat/completions';
+    }
 }
 
 
@@ -541,6 +792,10 @@ class LISUN_Online_Chat_Doubao_Provider extends LISUN_Online_Chat_DeepSeek_Provi
             $messages,
             $images
         );
+    }
+
+    protected function tool_endpoint() {
+        return 'https://ark.cn-beijing.volces.com/api/v3/chat/completions';
     }
 }
 

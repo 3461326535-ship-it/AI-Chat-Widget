@@ -34,12 +34,15 @@ loop failure, return to the established flow. No table schema or email template 
 
 ## Native tool calling and fallback
 
-`class-llm.php` now has optional native function-calling support. DeepSeek uses the API's
-real `tools` / `tool_calls` fields: all parallel calls in one assistant turn are executed and
-answered with matching `role=tool` messages (`tool_call_id`), then the loop continues.
-Other providers currently use the JSON fallback loop (one `{"type":"tool",...}` or
-`{"type":"final",...}` object per step). The same tool registry, validation and guard apply
-to both paths.
+`class-llm.php` now gives every configured provider native tool support. DeepSeek, OpenAI,
+Grok and Doubao use their OpenAI-compatible `tools` / `tool_calls` API with their own
+endpoint. Anthropic uses `input_schema` plus `tool_use` / `tool_result` blocks; Gemini uses
+`functionDeclarations` + `functionCall` / `functionResponse`, with Gemini-native parts
+(including `thoughtSignature`) replayed on the next turn and function-calling mode AUTO.
+All parallel calls in one assistant turn are executed and answered with matching tool ids,
+then the loop continues. The strict JSON fallback still exists for a provider that is
+unavailable or has no native implementation. The same tool registry, validation and guard
+apply to both paths.
 
 ## Evidence from demo1 real-model run
 

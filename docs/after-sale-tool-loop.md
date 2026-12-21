@@ -13,9 +13,11 @@ order tools run. After verification, the loop runs before the old `flow.stage` m
 result (unsupported provider, attachments, invalid/missed model output, step cap) returns to
 the old state machine unchanged.
 
-It currently activates only when the configured provider has native tools (DeepSeek in this
-branch). Providers without native tool calling continue to use the established after-sales path.
-Images/documents also continue to use the old path in this first version.
+It uses the provider-neutral native tool adapters added in `class-llm.php`: DeepSeek, OpenAI,
+Grok and Doubao (OpenAI-compatible tools), Anthropic (tool_use/tool_result), and Gemini
+(functionDeclarations/functionCall/functionResponse). Providers without native tool calling
+continue to use the established after-sales path. Images/documents also continue to use the
+old path in this first version.
 
 ## Tools (all bound to the verified session/order)
 

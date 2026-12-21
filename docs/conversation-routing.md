@@ -50,5 +50,5 @@ wp eval-file tools/eval-conversation-routes.php live 96
 - 未核单客户丢失保修卡或要求技术人员协助时，提供公开联系邮箱，不生成已转交承诺。测试时确认不会返回订单、保修、下载或手册内容。
 - 用 XQ-99999-Z 询问运输重量，回复不得给出未经核实的数值或替代型号。用已知型号测试只要编号和一句话两种要求。
 - 在 lisun_chat_timing_ms 钩子读取毫秒数，或在已有 WP_DEBUG_LOG 的测试环境查看日志。total 包含整次聊天处理，planner、generation 和各工具按实际调用出现，子项可能重叠。统计不含客户消息。
-- 实验性的售前 tool loop 默认关闭，由 `lisun_online_presale_tool_loop=active` 启用；它让模型自行调用 `search_products` / `get_product_details` / `search_knowledge`，用真实 tool result 再回答。DeepSeek 走原生 tool_calls，其它 provider 走 JSON 回退；失败、图片和文档仍回旧流程。详见 `docs/pre-sale-tool-loop.md`。
-- 实验性的售后 tool loop 默认关闭，由 `lisun_online_aftersale_tool_loop=active` 启用，仅在 PI 已核验并选定/点明订单内设备后工作。模型可调用 `get_order_items` / `get_warranty` / `search_manual` / `get_download_links` / `request_human_support`；全部按当前已验证订单限定。图片、文档、非原生工具 provider、失败或超步数仍回旧状态机。详见 `docs/after-sale-tool-loop.md`。
+- 实验性的售前 tool loop 默认关闭，由 `lisun_online_presale_tool_loop=active` 启用；它让模型自行调用 `search_products` / `get_product_details` / `search_knowledge`，用真实 tool result 再回答。六家 provider 均有原生工具适配（OpenAI-compatible 四家、Anthropic、Gemini）；失败、图片和文档仍回旧流程。详见 `docs/pre-sale-tool-loop.md`。
+- 实验性的售后 tool loop 默认关闭，由 `lisun_online_aftersale_tool_loop=active` 启用，仅在 PI 已核验并选定/点明订单内设备后工作。模型可调用 `get_order_items` / `get_warranty` / `search_manual` / `get_download_links` / `request_human_support`；全部按当前已验证订单限定。六家 provider 共用原生工具协议适配；图片、文档、不支持工具或失败/超步数仍回旧状态机。详见 `docs/after-sale-tool-loop.md`。
