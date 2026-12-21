@@ -241,6 +241,11 @@ class LISUN_Online_Chat_After_Sale {
             // of "where do I find PI", "I don't have it" and download requests
             // without keyword-detecting the customer's intent. No order-specific
             // troubleshooting, warranty, downloads or RAG before verification.
+            if (class_exists('LISUN_Chat_After_Sale_Tool_Loop') && LISUN_Chat_After_Sale_Tool_Loop::enabled()) {
+                $loop_reply = LISUN_Chat_After_Sale_Tool_Loop::handle_unverified($sid, $query, $profile, $history,
+                    self::$attachments['images'] ?? [], self::$attachments['documents'] ?? []);
+                if (is_array($loop_reply)) return $loop_reply;
+            }
             $email = LISUN_Chat_Reply::public_email();
             return self::reply(preg_match('/\p{Han}/u', $query)
                 ? "订单相关的支持或设备专用下载链接需要先核实订单。PI 号可以在形式发票或保修卡上查找；找不到时，请将设备铭牌照片和故障描述发到 {$email}，请技术人员协助。"

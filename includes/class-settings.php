@@ -100,9 +100,9 @@ class LISUN_Online_Chat_Settings {
             'default' => 'off',
             'description' => '仅影响售前纯文本对话；模型可自行调用产品检索、详情和知识库工具。图片/文档仍走旧流程，关闭即可回退。']);
         self::add_field('lisun_online_aftersale_tool_loop', '售后工具调用原型（实验）', 'routing', 'select', [
-            'options' => ['off' => '关闭（沿用旧状态机）', 'active' => '启用（订单内工具）'],
+            'options' => ['off' => '关闭（沿用旧状态机）', 'active' => '启用（agent 工具调用）'],
             'default' => 'off',
-            'description' => '订单已验证后的售后纯文本对话，模型可调用订单设备、保修、手册和下载工具。仍需先通过 PI 验证；图片/文档或失败时回旧流程。']);
+            'description' => '开启后售后纯文本对话由模型调用工具处理：未核验时仅暴露公开 PI 指引 get_pi_guidance，通过 PI 验证后才可用订单设备、保修、手册和下载工具。图片/文档或失败时回旧流程。']);
         self::add_field('lisun_online_public_email', '公开联系邮箱', 'agent', 'text', [
             'default' => 'Sales@Lisungroup.com', 'description' => '客户可见。与内部线索收件人相互独立。']);
         // 客服身份

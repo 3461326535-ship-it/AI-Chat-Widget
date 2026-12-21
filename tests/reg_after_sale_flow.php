@@ -46,11 +46,12 @@ class LISUN_Online_Chat_Manual_Index {
 class LISUN_Online_Chat_LLM_Failover {
     public static $lastImages = [], $lastUser = '';
     public static $plan = [], $calls = 0;
-    public static $toolTurns = [], $lastToolMessages = [], $lastToolPrompt = '';
+    public static $toolTurns = [], $lastToolMessages = [], $lastToolPrompt = '', $lastToolDefinitions = [];
     public function has_tool_providers() { return !empty(self::$toolTurns); }
     public function generate_tool_turn($system, $messages, $tools, $images = []) {
         self::$lastToolMessages = $messages;
         self::$lastToolPrompt = $system;
+        self::$lastToolDefinitions = $tools;
         if (empty(self::$toolTurns)) return null;
         return array_shift(self::$toolTurns);
     }
@@ -982,6 +983,53 @@ $r = turn('What about the SG61000-5 from another order?');
 verify_step(str_contains($r['response'], 'not on this order') && !str_contains($r['response'], 'esd-software'),
     'after-sale loop: genuinely out-of-order SG61000-5 still refused after hyphen fix');
 LISUN_Online_Chat_Engine::$mentioned = [];
+
+// Before verification the same agent loop handles public guidance with ONE tool:
+// get_pi_guidance. No order state, order tools or ERP lookups are available.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+$GLOBALS['get_transient_calls'] = 0;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('pihelp1', 'get_pi_guidance'),
+    after_final_turn('I understand — the PI is the PILS number on the proforma invoice or warranty card. If you cannot find it, send a nameplate photo and issue description to Sales@Lisungroup.com.'),
+];
+$r = turn("LSG-1800A. but i can't find pi number");
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+$offered = [];
+foreach (LISUN_Online_Chat_LLM_Failover::$lastToolDefinitions as $tool) $offered[] = $tool['function']['name'] ?? '';
+verify_step(($r['source'] ?? '') === 'after_sale_tool_loop' && $offered === ['get_pi_guidance']
+    && str_contains(LISUN_Online_Chat_LLM_Failover::$lastToolPrompt, 'PI NOT VERIFIED')
+    && str_contains(($last['content'] ?? ''), 'get_pi_guidance')
+    && str_contains(($last['content'] ?? ''), 'PILS')
+    && str_contains(($last['content'] ?? ''), 'nameplate')
+    && !$as::get_state('test') && $GLOBALS['get_transient_calls'] === 0,
+    'unverified agent loop exposes only public PI guidance and makes no ERP lookup');
+
+$prior = $r['response'];
+$live_history = [
+    ['role' => 'user', 'content' => "LSG-1800A. but i can't find pi number"],
+    ['role' => 'assistant', 'content' => $prior],
+];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_final_turn('Sorry you could not find it. You can send a nameplate photo and a short description of the fault to Sales@Lisungroup.com; our technicians can help. If you find the PILS number later, send it here and I will check the order.'),
+];
+$r2 = $as::handle('test', "i can't find that", $profile, 'after_sale', $live_history);
+$saw_prior = false;
+foreach (LISUN_Online_Chat_LLM_Failover::$lastToolMessages as $hist_msg) {
+    if (($hist_msg['role'] ?? '') === 'assistant' && ($hist_msg['content'] ?? '') === $prior) $saw_prior = true;
+}
+verify_step(($r2['source'] ?? '') === 'after_sale_tool_loop' && $r2['response'] !== $prior
+    && str_contains($r2['response'], 'nameplate') && $saw_prior,
+    'unverified follow-up is answered by the agent from history, not a second canned template');
+
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('tryorder', 'get_order_items'),
+    after_final_turn('I can only share public PI guidance until the order is verified.'),
+];
+$r = turn('Can you check an order for me?');
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+verify_step(str_contains(($last['content'] ?? ''), 'tool_unavailable')
+    && !str_contains(($last['content'] ?? ''), 'AA-1') && !$as::get_state('test'),
+    'unverified agent loop rejects order tools and exposes no order data');
 
 LISUN_Online_Chat_Manual_Index::$software = [];
 LISUN_Online_Chat_Manual_Index::$hits = [];

@@ -8,10 +8,15 @@ settings ("售后工具调用原型（实验）"). `lisun_online_aftersale_tool_
 
 ## Where it attaches
 
-The existing PI/ERP gate is unchanged. Before an order is verified, no after-sale model or
-order tools run. After verification, the loop runs before the old `flow.stage` machine; a null
-result (unsupported provider, attachments, invalid/missed model output, step cap) returns to
-the old state machine unchanged.
+The existing PI/ERP gate is unchanged. With the option active, text turns before verification
+also use a safe agent loop (same native tool-turn machinery): the model sees the conversation
+history and has exactly one tool, `get_pi_guidance` (public PI format, where to find it, and
+the public email next step). It gets no order state and cannot call order/warranty/manual/
+download tools; those names return `tool_unavailable`. It never performs an ERP lookup
+without a PILS token. If that loop is off/unavailable, or for images/documents, the existing
+fixed public guidance is the fallback. After verification, the order-bound loop runs before
+the old `flow.stage` machine; a null result (unsupported provider, attachments, invalid/missed
+model output, step cap) returns to the old state machine unchanged.
 
 It uses the provider-neutral native tool adapters added in `class-llm.php`: DeepSeek, OpenAI,
 Grok and Doubao (OpenAI-compatible tools), Anthropic (tool_use/tool_result), and Gemini
@@ -41,7 +46,10 @@ as `SG61000-5` still fails the order check.
 
 ## Other safeguards
 
-- Before verification, only the existing public PI guidance exists; no model/order tools.
+- Before verification the safe agent has only `get_pi_guidance`; no order state, order tools,
+  warranty, manual or download data is exposed. The model reads history and answers naturally
+  (for example, it acknowledges "I can't find that" instead of repeating the same paragraph).
+  The old fixed public guidance remains only as a fallback when the loop is unavailable/off.
 - PI extraction is PILS-only. A message supplies a PI only if it contains a `PILS…` token;
   there is no LLM PI extraction and no product-model whitelist. A message without PILS
   (including LSG-1800A, XK778899, a date, or even "PI: ABC12345") means no PI was supplied
