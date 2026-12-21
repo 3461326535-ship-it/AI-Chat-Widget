@@ -990,17 +990,18 @@ $wpdb->row = null; $profile = []; $lookup = $valid;
 $GLOBALS['get_transient_calls'] = 0;
 LISUN_Online_Chat_LLM_Failover::$toolTurns = [
     after_tool_turn('pihelp1', 'get_pi_guidance'),
-    after_final_turn('I understand — the PI is the PILS number on the proforma invoice or warranty card. If you cannot find it, send a nameplate photo and issue description to Sales@Lisungroup.com.'),
+    after_final_turn('A valid PI is required before after-sales can proceed. The PI starts with PILS and is printed on the proforma invoice or warranty card. If you cannot find it, email a photo of the equipment nameplate to Sales@Lisungroup.com so our team can help you locate the correct PI.'),
 ];
 $r = turn("LSG-1800A. but i can't find pi number");
 $last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
 $offered = [];
 foreach (LISUN_Online_Chat_LLM_Failover::$lastToolDefinitions as $tool) $offered[] = $tool['function']['name'] ?? '';
 verify_step(($r['source'] ?? '') === 'after_sale_tool_loop' && $offered === ['get_pi_guidance']
-    && str_contains(LISUN_Online_Chat_LLM_Failover::$lastToolPrompt, 'PI NOT VERIFIED')
+    && str_contains(LISUN_Online_Chat_LLM_Failover::$lastToolPrompt, 'PI IS A HARD BLOCKER')
     && str_contains(($last['content'] ?? ''), 'get_pi_guidance')
     && str_contains(($last['content'] ?? ''), 'PILS')
     && str_contains(($last['content'] ?? ''), 'nameplate')
+    && str_contains(($last['content'] ?? ''), '"blocking":true')
     && !$as::get_state('test') && $GLOBALS['get_transient_calls'] === 0,
     'unverified agent loop exposes only public PI guidance and makes no ERP lookup');
 
@@ -1010,7 +1011,7 @@ $live_history = [
     ['role' => 'assistant', 'content' => $prior],
 ];
 LISUN_Online_Chat_LLM_Failover::$toolTurns = [
-    after_final_turn('Sorry you could not find it. You can send a nameplate photo and a short description of the fault to Sales@Lisungroup.com; our technicians can help. If you find the PILS number later, send it here and I will check the order.'),
+    after_final_turn('The PI is still required and the case cannot proceed without it. If you cannot locate it, you can email a photo of the nameplate to Sales@Lisungroup.com so our team can help you find the correct PI.'),
 ];
 $r2 = $as::handle('test', "i can't find that", $profile, 'after_sale', $live_history);
 $saw_prior = false;
@@ -1030,6 +1031,20 @@ $last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
 verify_step(str_contains(($last['content'] ?? ''), 'tool_unavailable')
     && !str_contains(($last['content'] ?? ''), 'AA-1') && !$as::get_state('test'),
     'unverified agent loop rejects order tools and exposes no order data');
+
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_final_turn("That's fine — you don't need the PI to get help. What's the instrument doing at the moment?"),
+    after_final_turn('A valid PI is required before I can proceed with after-sales support. The PI starts with PILS; you can email a nameplate photo to Sales@Lisungroup.com so our team can help you locate the correct PI.'),
+];
+$r = turn("i can't find that");
+$guard_msgs = LISUN_Online_Chat_LLM_Failover::$lastToolMessages;
+$saw_validation_error = false;
+foreach ($guard_msgs as $gm) {
+    if (str_contains((string) ($gm['content'] ?? ''), 'VALIDATION ERROR') && str_contains((string) ($gm['content'] ?? ''), 'HARD BLOCKER')) $saw_validation_error = true;
+}
+verify_step(!str_contains($r['response'], "don't need the PI") && !str_contains($r['response'], 'What\'s the instrument doing')
+    && str_contains($r['response'], 'valid PI is required') && $saw_validation_error && !$as::get_state('test'),
+    'unverified gate guard rejects "no PI needed" advice and requires the model to correct it');
 
 LISUN_Online_Chat_Manual_Index::$software = [];
 LISUN_Online_Chat_Manual_Index::$hits = [];
