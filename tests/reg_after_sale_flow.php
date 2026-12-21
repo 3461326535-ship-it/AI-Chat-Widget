@@ -3,6 +3,7 @@
 require_once dirname(__DIR__) . '/includes/class-after-sale.php';
 require_once dirname(__DIR__) . '/includes/class-erp.php';
 require_once dirname(__DIR__) . '/includes/class-after-sale-tool-loop.php';
+require_once __DIR__ . '/_reflect.php';
 define('ARRAY_A', 'ARRAY_A');
 define('LISUN_ONLINE_CHAT_DIR', dirname(__DIR__) . '/');
 $GLOBALS['as_options'] = [
@@ -1093,6 +1094,36 @@ $r = turn('What should I do next?');
 verify_step(str_contains(LISUN_Online_Chat_LLM_Failover::$lastToolPrompt, 'LISUN AFTER-SALES TOOL SKILL')
     && !str_contains(LISUN_Online_Chat_LLM_Failover::$lastToolPrompt, 'THE OLD FORM PROBLEM'),
     'PR10 P3: replacement PI tool prompt does not replay the old form application');
+
+// PR #10 review round 2 P2: reload tool-persisted state before legacy fallback.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-1';
+$st['flow'] = ['stage' => 'guide', 'attempts' => 1, 'summary' => ['symptoms' => ['it does not start'], 'goal' => '']];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'AA manual', 'section' => 'Power', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('switch2', 'search_manual', ['query' => 'no power', 'product_code' => 'AA-12']),
+];
+$r = turn('The second one will not power on.');
+$st2 = $as::get_state('test');
+verify_step(($st2['selected_product_code'] ?? '') === 'AA-12' && ($st2['flow']['stage'] ?? '') !== 'guide',
+    'PR10 review2 P2: legacy fallback reloads the tool-persisted device state');
+
+// PR #10 review round 2 P2: compliance statements with negation are not bypasses.
+$gate_method = lisun_method(LISUN_Chat_After_Sale_Tool_Loop::class, 'unverified_answer_violates_gate');
+verify_step(!$gate_method->invoke(null, 'We cannot proceed without your PI.')
+    && !$gate_method->invoke(null, 'Without a PI, we cannot provide support.')
+    && !$gate_method->invoke(null, "You can't proceed without the PI.")
+    && !$gate_method->invoke(null, 'We are unable to help without the PI.')
+    && $gate_method->invoke(null, "You don't need the PI to get help.")
+    && $gate_method->invoke(null, 'We can help without the PI.'),
+    'PR10 review2 P2: PI-bypass guard ignores negated compliance statements and still catches bypasses');
 
 LISUN_Online_Chat_Manual_Index::$software = [];
 LISUN_Online_Chat_Manual_Index::$hits = [];

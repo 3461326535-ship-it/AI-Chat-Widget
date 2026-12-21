@@ -559,8 +559,6 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
         $patterns = [
             '/\b(?:do not|don\'t|dont)\s+need\b[^.?!\n]{0,40}\b(?:pi|p\.?i\.?)\b/i',
             '/\b(?:pi|p\.?i\.?)\s+(?:is\s+)?(?:not\s+(?:needed|required)|not\s+necessary|optional)\b/i',
-            '/\bwithout\s+(?:a\s+|the\s+|your\s+)?(?:pi|p\.?i\.?)\b[^.?!\n]{0,40}\b(?:help|proceed|continue|troubleshoot|support)\b/i',
-            '/\b(?:help|proceed|continue|troubleshoot|support)\b[^.?!\n]{0,30}\bwithout\s+(?:a\s+|the\s+|your\s+)?(?:pi|p\.?i\.?)\b/i',
             '/\bwhat(?:\'s|\s+is)\s+(?:the\s+)?(?:it|[a-z0-9-]{1,24})\s+doing\b/i',
             '/\bwhat(?:\'s|\s+is)\s+going\s+on\b/i',
             '/\bwhat(?:\'s|\s+is)\s+(?:the\s+)?(?:problem|issue|fault|symptom)\b/i',
@@ -570,6 +568,32 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
         ];
         foreach ($patterns as $pattern) {
             if (preg_match($pattern, (string) $text)) return true;
+        }
+        return self::unverified_without_pi_bypass((string) $text);
+    }
+
+    /**
+     * "cannot proceed without PI" / "without PI support is unavailable" is
+     * enforcement, not a bypass. Check the clause around the action verb.
+     */
+    private static function unverified_without_pi_bypass($text) {
+        $patterns = [
+            '/\bwithout\s+(?:a\s+|the\s+|your\s+)?(?:pi|p\.?i\.?)\b[^.?!\n]{0,40}?\b(help|proceed|continue|troubleshoot|support)\b/i',
+            '/\b(help|proceed|continue|troubleshoot|support)\b[^.?!\n]{0,30}?\bwithout\s+(?:a\s+|the\s+|your\s+)?(?:pi|p\.?i\.?)\b/i',
+        ];
+        $neg = '/\b(?:cannot|can[\'’]t|can not|won[\'’]t|will not|would not|could not|couldn[\'’]t|may not|might not|must not|should not|shouldn[\'’]t|unable to|not able to|not possible to|no longer|never)\b/i';
+        foreach ($patterns as $pattern) {
+            if (!preg_match_all($pattern, $text, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) continue;
+            foreach ($matches as $m) {
+                $verb = (string) $m[1][0];
+                $offset = (int) $m[1][1];
+                $before = preg_replace('/\s+/u', ' ', substr($text, 0, $offset));
+                $before = preg_replace('/^.*[.!?]\s*/u', '', $before);
+                if (preg_match($neg, mb_substr($before, -80))) continue;
+                $after = substr($text, $offset + mb_strlen($verb), 80);
+                if (preg_match('/^[\s\w-]{0,24}(?:cannot|can[\'’]t|won[\'’]t|will not|is not|isn[\'’]t|are not|aren[\'’]t|not available|not possible|unavailable)\b/i', $after)) continue;
+                return true;
+            }
         }
         return false;
     }

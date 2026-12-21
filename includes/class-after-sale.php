@@ -279,6 +279,21 @@ class LISUN_Online_Chat_After_Sale {
             $loop_reply = LISUN_Chat_After_Sale_Tool_Loop::handle($sid, $query, $state, $profile, $history,
                 self::$attachments['images'] ?? [], self::$attachments['documents'] ?? []);
             if (is_array($loop_reply)) return $loop_reply;
+            // The loop gets $state by value. A successful tool call can persist
+            // a device/flow change (select_product_for_tool), then a later model
+            // failure returns null. Reload before the legacy flow resumes so it
+            // does not answer for, and write back, the old device.
+            $fresh_state = self::get_state($sid);
+            if (is_array($fresh_state) && !empty($fresh_state['verified'])) {
+                $state = self::ensure_flow($fresh_state);
+                $stage = $state['flow']['stage'] ?? 'describe';
+                $items = $state['order']['items'] ?? $items;
+                $profile['piData'] = $state;
+                $history = self::history_for_order($history, $state);
+                self::$current_history = $history;
+                if ($stage === 'handoff') return self::reply(self::handoff_text());
+                if ($stage === 'handoff_pending') return self::attempt_handoff_delivery($sid, $state, $profile);
+            }
         }
 
         // Once a device is chosen, only an explicit model code or a multi-word
