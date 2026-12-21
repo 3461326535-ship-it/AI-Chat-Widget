@@ -44,6 +44,12 @@ class LISUN_Online_Chat_Manual_Index {
 }
 class LISUN_Online_Chat_LLM_Failover {
     public static $lastImages = [], $lastUser = '';
+    public static $plan = [], $calls = 0;
+    public function generate_plan($system, $messages, $images) {
+        self::$calls++;
+        self::$lastUser = $messages[0]['content'];
+        return ['response' => json_encode(self::$plan)];
+    }
     public function has_providers() { return true; }
     public function generate($system, $messages, $images = []) {
         self::$lastImages = $images;
@@ -55,6 +61,18 @@ class LISUN_Online_Chat_LLM_Failover {
         $reply = $rp === false ? $u : substr($u, strrpos($u, 'customer replied:'));
         if (strpos($system, 'Rewrite the following message in natural English') !== false) {
             return ['response' => 'Is this the first time you have calibrated it, or was it done before?'];
+        }
+        if (strpos($system, 'Translate the customer-service message below') !== false) {
+            if (strpos(self::$lastUser, 'trouble installing') !== false) {
+                return ['response' => '请问你是要下载链接，还是安装遇到问题？'];
+            }
+            return ['response' => '这是给您的回复。'];
+        }
+        if (strpos($system, 'explicitly asked for a technical specialist') !== false) {
+            return ['response' => 'I have passed your request to our technical team. Our specialists usually work by email or phone, so they may follow up that way.'];
+        }
+        if (strpos($system, 'extract a proforma-invoice/order number') !== false) {
+            return ['response' => str_contains($latest, 'xk778899') ? '{"pi":"XK778899"}' : '{"pi":""}'];
         }
         if (strpos($system, '"ready"') !== false) {
             if (strpos($latest, 'vague') !== false) {
@@ -90,7 +108,9 @@ class LISUN_Online_Chat_LLM_Failover {
     }
 }
 class LISUN_Online_Chat_Engine {
-    public static $n = 0, $lastImages = [], $lastDocs = [], $lastManual = null, $manualRequery = 0;
+    public static $n = 0, $lastImages = [], $lastDocs = [], $lastManual = null, $manualRequery = 0, $mentioned = [];
+    public static $nextResponse = '';
+    static function mentioned_product_codes($text) { return self::$mentioned; }
     public static function generate_response($q, $h, $ctx, $type = '', $images = [], $docs = [], $profile = [], $stage = null, $manual = null) {
         self::$n++;
         self::$lastImages = $images;
@@ -101,7 +121,9 @@ class LISUN_Online_Chat_Engine {
             $manual = LISUN_Online_Chat_After_Sale::manual_context($profile, $q, $h);
         }
         self::$lastManual = $manual;
-        return ['response' => 'Step ' . self::$n . ': check the power switch.', 'sources' => [['nameEn' => 'Manual: test', 'categoryName' => 'Manual']]];
+        $text = self::$nextResponse !== '' ? self::$nextResponse : 'Step ' . self::$n . ': check the power switch.';
+        self::$nextResponse = '';
+        return ['response' => $text, 'sources' => [['nameEn' => 'Manual: test', 'categoryName' => 'Manual']]];
     }
 }
 class LISUN_Online_Chat_Session {
@@ -113,7 +135,9 @@ class LISUN_Online_Chat_Session {
 }
 class LISUN_Online_Chat_Email {
     public static $sent = 0, $ok = true;
-    static function send_lead_notification($sid, $p, $m) { self::$sent++; return self::$ok; }
+    static function send_lead_notification($sid, $p, $m) {
+        self::$sent++; return self::$ok;
+    }
 }
 class LISUN_Online_Chat_API {
     public static $deferred = 0;
@@ -125,6 +149,12 @@ function turn($t) { global $as, $profile; return $as::handle('test', $t, $profil
 $valid = ['ok'=>true, 'found'=>true, 'order'=>['code'=>'PILS111111','id'=>'1','shipped'=>true,'contract_date'=>'2020-01-01',
     'items'=>[['code'=>'AA-1','name'=>'First','quantity'=>1],['code'=>'AA-12','name'=>'Second','quantity'=>1]]]];
 $lookup = $valid;
+$lostZh = turn('我找不到 PI 号，请只告诉我去哪里找，以及技术支持的邮箱。');
+verify_step(str_contains($lostZh['response'], '形式发票') && str_contains($lostZh['response'], 'Sales@Lisungroup.com'), 'Chinese PI with whitespace gets public help');
+$blocked = turn('没有 PI，能直接发给我设备专用软件下载链接吗？');
+verify_step(str_contains($blocked['response'], '核实订单') && empty($blocked['sources']) && !$as::get_state('test'), 'no download before verification');
+$lost = turn('I don’t have my warranty card. Can I speak to a technician?');
+verify_step(strpos($lost['response'], 'Sales@Lisungroup.com') !== false && empty($lost['sources']) && !$as::get_state('test'), 'public assistance without PI does not verify an order');
 LISUN_Online_Chat_Manual_Index::$hits = [[
     'manual_title' => 'Test manual', 'section' => 'Troubleshooting', 'content' => 'Check the power switch.',
     'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
@@ -315,7 +345,7 @@ verify_step(strpos($ctx['context'] ?? '', 'manual_software_links') !== false && 
 $before = LISUN_Online_Chat_Engine::$n;
 $r = $as::handle('test', '驱动呢？', $profile, 'after_sale');
 verify_step(($as::get_state('test')['flow']['intent'] ?? '') === 'unclear', '驱动呢？ → planner marks this turn unclear');
-verify_step(strpos($r['response'], 'download link') !== false && strpos($r['response'], 'trouble installing') !== false, 'unclear download vs install intent → one clarifying question');
+verify_step(strpos($r['response'], '下载链接') !== false && strpos($r['response'], '安装遇到问题') !== false, 'unclear download vs install intent → one localized clarifying question');
 verify_step(LISUN_Online_Chat_Engine::$n === $before, 'unclear download vs install intent does not call the model');
 
 // Review: after a download link, "软件打不开" is troubleshooting, not a new
@@ -324,7 +354,7 @@ $before = LISUN_Online_Chat_Engine::$n;
 $r = $as::handle('test', '软件打不开', $profile, 'after_sale');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff', '软件打不开 after download → handoff when only links');
 verify_step(LISUN_Online_Chat_Engine::$n === $before, '软件打不开 does not call the troubleshooting model without manual excerpts');
-verify_step(strpos($r['response'], 'passed this') !== false || strpos($r['response'], 'trying to notify') !== false, '软件打不开 gets handoff text');
+verify_step(preg_match('/\p{Han}/u', $r['response']) === 1, '软件打不开 gets localized handoff text');
 LISUN_Online_Chat_Manual_Index::$software = [];
 
 // Review: link-only context must NOT support a troubleshooting answer.
@@ -616,3 +646,168 @@ $GLOBALS['as_options']['lisun_online_aftersale_handoff_pending_text'] = 'Custom 
 verify_step($as::handoff_pending_text() === 'Custom pending copy.', 'handoff pending text config option is honored');
 unset($GLOBALS['as_options']['lisun_online_aftersale_handoff_pending_text']);
 verify_step(strpos($as::handoff_text(), 'specialist') === false && substr_count(trim($as::handoff_text()), '.') === 1, 'handoff text has no specialist/contact follow-up sentence');
+
+// Opt-in routing uses the same ERP, real flow persistence and email mocks.
+$planner = LISUN_Online_Chat_LLM_Failover::class;
+verify_step($planner::$calls === 0, 'legacy mode adds no planner calls');
+$wpdb->row = null; $profile = []; $lookup = $one;
+$as_options['lisun_online_routing_after_sale'] = 'active';
+$planner::$plan = ['action'=>'request_support'];
+$before = LISUN_Online_Chat_Email::$sent;
+turn('Help');
+verify_step($planner::$calls === 0 && $before === LISUN_Online_Chat_Email::$sent, 'unverified turn never plans or sends');
+turn('PILS333333');
+$as_options['lisun_online_routing_after_sale'] = 'shadow';
+turn('It does not start');
+verify_step($planner::$calls === 1 && $before === LISUN_Online_Chat_Email::$sent && $as::get_state('test')['flow']['stage'] === 'confirm', 'shadow proposal cannot transfer a case');
+$as_options['lisun_online_routing_after_sale'] = 'active';
+$planner::$plan = ['action'=>'warranty'];
+$r = turn('Is it still covered?');
+verify_step($r['response'] === $as::warranty_text($as::get_state('test')['warranty']), 'interrupt confirmation with verified warranty');
+$planner::$plan = ['action'=>'clarify','question'=>'What appears on the display?'];
+$r = turn('The display changed');
+verify_step($r['response'] === $planner::$plan['question'], 'one clarification without an extra answer call');
+$planner::$plan = ['action'=>'search_manual','continuation'=>true];
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title'=>'Test manual','section'=>'Display','content'=>'Inspect the power indicator.',
+    'codes'=>['AA-12'],'manual_url'=>'','score'=>0.9,
+]];
+$answers = LISUN_Online_Chat_Engine::$n;
+$r = turn('Black screen at startup');
+verify_step(LISUN_Online_Chat_Engine::$n === $answers + 1 && str_contains($planner::$lastUser, 'The display changed'), 'planner carries details and uses verified excerpts');
+LISUN_Online_Chat_Manual_Index::$hits = [];
+$answers = LISUN_Online_Chat_Engine::$n;
+LISUN_Online_Chat_Email::$ok = true;
+turn('It still fails');
+verify_step(LISUN_Online_Chat_Engine::$n === $answers && LISUN_Online_Chat_Email::$sent === $before + 1, 'no excerpt prevents unsupported guidance');
+turn('Hello?');
+verify_step(LISUN_Online_Chat_Email::$sent === $before + 1, 'handoff is not sent twice');
+
+$wpdb->row = null; $profile = []; $lookup = $one;
+turn('PILS333333');
+$as::note_verification_boundary('test', 10);
+$planner::$plan = ['action'=>'clarify','question'=>'When does the noise start?'];
+$as::handle('test', 'The fan rattles', $profile, 'after_sale', [], ['fan.jpg'], [['text'=>'fan log']]);
+$planner::$plan = ['action'=>'search_manual','continuation'=>false,'step_failed'=>false];
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title'=>'Test manual','section'=>'Display','content'=>'Inspect the power indicator.',
+    'codes'=>['AA-12'],'manual_url'=>'','score'=>0.9,
+]];
+$history = [['id'=>11,'role'=>'user','content'=>'The fan rattles'], ['id'=>13,'role'=>'user','content'=>'Separate display issue']];
+$as::handle('test', 'Separate display issue', $profile, 'after_sale', $history, ['screen.jpg'], [['text'=>'display log']]);
+$flow = $as::get_state('test')['flow'];
+verify_step($flow['last_query'] === 'Separate display issue' && !str_contains(json_encode($flow), 'fan'), 'new issue excludes abandoned description and evidence');
+verify_step(LISUN_Online_Chat_Engine::$lastImages === ['screen.jpg'] && LISUN_Online_Chat_Engine::$lastDocs === [['text'=>'display log']], 'only current attachments reach the answer');
+verify_step(array_column(LISUN_Chat_Context::for_order($history, $as::get_state('test')), 'id') === [13], 'next turn cannot retrieve the previous issue');
+$before = LISUN_Online_Chat_Email::$sent;
+$answers = LISUN_Online_Chat_Engine::$n;
+$planner::$plan = ['action'=>'search_manual','continuation'=>true,'step_failed'=>false];
+foreach (['Where is the indicator?', 'Which color?', 'What does blinking mean?'] as $question) turn($question);
+verify_step($as::get_state('test')['flow']['attempts'] === 1 && LISUN_Online_Chat_Engine::$n === $answers + 3, 'explanations use the manual without spending attempts');
+$planner::$plan['step_failed'] = true;
+turn('It still fails'); turn('Tried that too, still broken');
+$planner::$plan['step_failed'] = false;
+turn('How long do I wait?');
+verify_step($as::get_state('test')['flow']['attempts'] === 3 && LISUN_Online_Chat_Email::$sent === $before && LISUN_Online_Chat_Engine::$n === $answers + 6, 'explanation at the limit still gets an answer');
+$planner::$plan['step_failed'] = true;
+turn('That failed too');
+verify_step(LISUN_Online_Chat_Email::$sent === $before + 1 && $as::get_state('test')['flow']['stage'] === 'handoff', 'failed final step still hands off');
+
+// Parser ignores harmless unused planner fields.
+$wpdb->row = null; $profile = []; $lookup = $one;
+$as::handle('tol', 'PILS333333', $profile, 'after_sale');
+$planner::$plan = ['action'=>'warranty', 'question' => ''];
+$r = $as::handle('tol', 'Is it under warranty?', $profile, 'after_sale');
+verify_step($r['response'] === $as::warranty_text($as::get_state('tol')['warranty']), 'empty extra question field does not discard warranty action');
+$planner::$plan = ['action'=>'get_download_links', 'question' => '', 'continuation' => false];
+LISUN_Online_Chat_Manual_Index::$hits = [];
+LISUN_Online_Chat_Manual_Index::$software = ['- LMS-6000: https://example.test/lms-software'];
+$before = LISUN_Online_Chat_Engine::$n;
+$r = $as::handle('tol', 'Where can I download the software?', $profile, 'after_sale');
+verify_step(str_contains($r['response'], 'example.test/lms-software') && LISUN_Online_Chat_Engine::$n === $before, 'stray download metadata does not invalidate the direct link branch');
+LISUN_Online_Chat_Manual_Index::$software = [];
+
+// A clarifying question about the current guidance is not a new issue.
+$wpdb->row = null; $profile = []; $lookup = $one;
+$as::handle('clr', 'PILS333333', $profile, 'after_sale');
+$planner::$plan = ['action'=>'search_manual', 'continuation'=>true, 'step_failed'=>false];
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title'=>'Test manual','section'=>'Power','content'=>'Check the power indicator.',
+    'codes'=>['AA-12'],'manual_url'=>'','score'=>0.9,
+]];
+$as::handle('clr', 'The fan rattles.', $profile, 'after_sale');
+$before_flow = $as::get_state('clr')['flow'];
+$planner::$plan = ['action'=>'clarify', 'continuation'=>false, 'question'=>'Which button do you mean?'];
+$r = $as::handle('clr', 'Which button do you mean?', $profile, 'after_sale');
+$after_flow = $as::get_state('clr')['flow'];
+verify_step($after_flow['stage'] === 'guide' && (int) $after_flow['attempts'] === 1 && $after_flow['summary'] === $before_flow['summary'], 'clarifying question keeps the current issue and attempt count');
+verify_step($r['response'] === 'Which button do you mean?', 'planner clarification is delivered unchanged');
+LISUN_Online_Chat_Manual_Index::$hits = [];
+
+// A customer who refused outreach can still request a technician; the internal notification must not be suppressed.
+$wpdb->row = null; $profile = []; $lookup = $one;
+$as::handle('sup', 'PILS333333', $profile, 'after_sale');
+$planner::$plan = ['action'=>'request_support'];
+$before = LISUN_Online_Chat_Email::$sent;
+$r = $as::handle('sup', 'Do not email me or call me. I want to speak with a technician here.', $profile, 'after_sale');
+verify_step(LISUN_Online_Chat_Email::$sent === $before + 1 && $as::get_state('sup')['flow']['stage'] === 'handoff', 'explicit technician request is handed off exactly once');
+verify_step(str_contains($r['response'], 'technical team') && str_contains($r['response'], 'email or phone'), 'handoff reply explains how technical specialists follow up');
+
+// The unified reply path translates an English template for a Chinese customer.
+$wpdb->row = null; $profile = []; $lookup = $one;
+$as::handle('zhlink', 'PILS333333', $profile, 'after_sale');
+$planner::$plan = ['action'=>'get_download_links'];
+LISUN_Online_Chat_Manual_Index::$software = ['- LMS-6000: https://example.test/lms-software'];
+$r = $as::handle('zhlink', '我要下载链接', $profile, 'after_sale');
+verify_step(preg_match('/\p{Han}/u', $r['response']) === 1, 'fixed download text is localized for a Chinese customer');
+LISUN_Online_Chat_Manual_Index::$software = [];
+
+// The planner may resolve "the first one"/"actually the X" to an order code.
+// The server validates the hint against the verified order before switching.
+$as_options['lisun_online_routing_after_sale'] = 'active';
+$wpdb->row = null; $profile = []; $lookup = $valid;
+turn('PILS111111'); turn('2');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12', 'device hint setup: second item selected');
+$planner::$plan = ['action'=>'warranty', 'device'=>'AA-1'];
+$r = turn('What about the first one?');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-1', 'planner-resolved first item changes selected device');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'describe', 'device switch resets old issue flow');
+LISUN_Online_Chat_Manual_Index::$software = ['- AA-12: https://example.test/aa12-software'];
+$planner::$plan = ['action'=>'get_download_links', 'device'=>'AA-12'];
+$r = turn('For the second one instead, please send the software link.');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12'
+    && str_contains($r['response'], 'AA-12'), 'planner-selected second item gets its own download branch');
+$planner::$plan = ['action'=>'get_download_links', 'device'=>'SG61000-5'];
+$r = turn('I only want the SG61000-5 software from another order.');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12'
+    && str_contains($r['response'], 'not on this order') && !str_contains($r['response'], 'aa12-software'),
+    'device outside the verified order is refused without leaking a link');
+$planner::$plan = ['action'=>'warranty'];
+LISUN_Online_Chat_Engine::$mentioned = ['SG61000-5'];
+$r = turn('Tell me about the SG61000-5 from the other order.');
+verify_step(str_contains($r['response'], 'not on this order') && ($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12',
+    'explicit out-of-order model identifier is refused even if planner omits device');
+LISUN_Online_Chat_Engine::$mentioned = [];
+LISUN_Online_Chat_Manual_Index::$software = [];
+
+// A product model in a sentence is not an order number.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+$r = turn('We bought an LMS-6000 but the software cannot find it. Can you send me the driver?');
+verify_step(!$as::get_state('test') && !str_contains($r['response'], 'PI number (LMS-6000)'), 'model LMS-6000 is not sent to order lookup');
+$r = turn('LMS-6000 is the model, not the invoice. I lost my warranty card. What can I do?');
+verify_step(!$as::get_state('test') && !str_contains($r['response'], 'PI number (LMS-6000)'), 'correcting model-vs-PI does not trigger an order lookup');
+$r = turn('My PI is XK778899');
+verify_step(!empty($as::get_state('test')['verified']), 'model-extracted customer-supplied PI still verifies');
+
+// Unsafe OS-security instructions from a manual reply require a human review.
+$wpdb->row = null; $profile = []; $lookup = $one;
+turn('PILS333333');
+$planner::$plan = ['action'=>'search_manual','continuation'=>false,'step_failed'=>false];
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title'=>'Test manual','section'=>'USB','content'=>'Install the driver from the software folder.',
+    'codes'=>['AA-12'],'manual_url'=>'','score'=>0.9,
+]];
+LISUN_Online_Chat_Engine::$nextResponse = 'Install the driver from the software folder, then disable Windows driver signature enforcement.';
+$r = turn('My PC does not detect the device. How do I install the driver?');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff'
+    && !str_contains($r['response'], 'signature'), 'driver-signature bypass advice is sent to technical review, not the customer');

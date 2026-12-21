@@ -102,11 +102,11 @@ foreach (['LSG-5060', 'D-UV-2', 'XD-80X', 'ZRS-3HN'] as $fake) {
 echo "\n[5] 替换文案\n";
 $san = lisun_method('LISUN_Online_Chat_Engine', 'sanitise_unverified_models');
 $out1 = $san->invoke(null, 'The **ESD61000-2A** is our 30kV ESD simulator.', ['ESD61000-2A']);
-check('变体替换为真实父型号', strpos($out1, 'ESD61000-2') !== false && strpos($out1, 'ESD61000-2A') === false);
+check('不把参数移到父型号', strpos($out1, 'ESD61000-2') === false && strpos($out1, '30kV') === false);
 
 $out2 = $san->invoke(null, 'We have the LSG-5060 ESD simulator.', ['LSG-5060']);
 check('无父型号时用中性表述', strpos($out2, 'LSG-5060') === false);
-check('保留确认提示语', strpos($out2, 'Let me confirm the exact model') !== false);
+check('保留确认提示语', strpos($out2, 'nameplate') !== false);
 
 // 不应出现叠词
 foreach ([$out1, $out2] as $o) {

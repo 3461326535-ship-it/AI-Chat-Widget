@@ -114,7 +114,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('LISUN_ONLINE_CHAT_VERSION', '1.3.8.18');
+define('LISUN_ONLINE_CHAT_VERSION', '1.3.8.20');
 define('LISUN_ONLINE_CHAT_DIR', plugin_dir_path(__FILE__));
 define('LISUN_ONLINE_CHAT_URL', plugin_dir_url(__FILE__));
 define('LISUN_ONLINE_CHAT_COOKIE', 'lisun_sid');
@@ -133,6 +133,7 @@ require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-attribution.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-session.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-bridge.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-settings.php';
+require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-conversation.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-engine.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-email.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-chat-api.php';
@@ -356,16 +357,16 @@ function lisun_online_chat_activate() {
         'lisun_online_widget_footer_text'   => 'LISUN ELECTRONICS (SHANGHAI) CO., LTD · CIE Member · ISO 9001',
         'lisun_online_widget_logo_url'      => '',  // 空=自动使用插件自带logo，运行时动态生成
         'lisun_online_widget_welcome_msg'   => "Hello! Welcome to **LISUN Electronics** — a CIE Member and ISO 9001 certified manufacturer of lighting and electrical test instruments.\n\nHow can I help you today?",
-        'lisun_online_widget_nudge_msg'     => "Do you have any other questions? If not, I'll wrap up and send your inquiry to our sales team.",
-        'lisun_online_widget_close_msg'     => 'Your inquiry has been submitted! Our sales team will reach out within 24 hours. Please keep an eye on your inbox. If you have urgent questions, email Sales@Lisungroup.com directly. Have a great day!',
-        'lisun_online_widget_nudge_msg_aftersale' => "Do you have any other questions? If not, I'll wrap up and send your inquiry to our service team.",
-        'lisun_online_widget_close_msg_aftersale' => 'Your inquiry has been submitted! Our service team will reach out within 24 hours. Please keep an eye on your inbox. If you have urgent questions, email Sales@Lisungroup.com directly. Have a great day!',
-        'lisun_online_fallback_msg' => "Sorry, I'm having a temporary connection issue — please try again in a moment.",
+        'lisun_online_widget_nudge_msg'     => LISUN_Chat_Reply::defaults('widget_nudge_msg'),
+        'lisun_online_widget_close_msg'     => LISUN_Chat_Reply::defaults('widget_close_msg'),
+        'lisun_online_widget_nudge_msg_aftersale' => LISUN_Chat_Reply::defaults('widget_nudge_msg_aftersale'),
+        'lisun_online_widget_close_msg_aftersale' => LISUN_Chat_Reply::defaults('widget_close_msg_aftersale'),
+        'lisun_online_fallback_msg' => LISUN_Chat_Reply::defaults('fallback_msg'),
         'lisun_online_aftersale_handoff_text' => "Thanks — I've passed this to our after-sales team.",
-        'lisun_online_aftersale_handoff_pending_text' => "Thanks — I've saved your case and I'm still trying to notify our after-sales team.",
+        'lisun_online_aftersale_handoff_pending_text' => LISUN_Chat_Reply::defaults('aftersale_handoff_pending_text'),
         'lisun_online_aftersale_ask_pi_text' => "Could you send me the PI number from your Warranty Card?\n\nIt starts with PILS — I'll use it to pull up your order.",
         'lisun_online_aftersale_not_found_text' => "I couldn't find an order with that PI number ({pi}).\n\nCould you check it again on your Warranty Card? It usually starts with PILS.",
-        'lisun_online_aftersale_unavailable_text' => "Sorry, I can't reach our order system right now.\n\nPlease try again in a few minutes — if it still doesn't work, email our service team at Sales@Lisungroup.com.",
+        'lisun_online_aftersale_unavailable_text' => LISUN_Chat_Reply::defaults('aftersale_unavailable_text'),
         'lisun_online_aftersale_no_products_text' => 'I found the order, but there are no products listed on it. Could you double-check the PI number?',
         'lisun_online_aftersale_invalid_number_text' => "I don't see a number like that on your order. Which instrument is it? The model name or a quick description is fine.",
         'lisun_online_aftersale_which_device_text' => 'Which instrument are you having trouble with? You can tell me the model, or just describe what it looks like.',
@@ -373,7 +374,7 @@ function lisun_online_chat_activate() {
         'lisun_online_aftersale_confirm_unclear_text' => 'Sorry — could you confirm whether what I described is right?',
         'lisun_online_aftersale_guide_unclear_text' => 'Sorry — what happened when you tried it? Did it help or not?',
         'lisun_online_aftersale_solved_text' => 'Great — glad that sorted it. If anything else comes up, just message me here.',
-        'lisun_online_aftersale_manual_unavailable_text' => "Sorry — the manual lookup isn't available right now.",
+        'lisun_online_aftersale_manual_unavailable_text' => LISUN_Chat_Reply::defaults('aftersale_manual_unavailable_text'),
         'lisun_online_aftersale_download_text' => "Here is the software download link for {code}:\n{links}",
         'lisun_online_aftersale_download_clarify_text' => 'Just to check — are you asking for the download link, or are you having trouble installing it?',
         'lisun_online_system_prompt'        => lisun_online_chat_default_system_prompt(),
@@ -459,7 +460,7 @@ Your role: help potential customers find the right testing instruments, answer p
 Core Rules:
 1. You are a HUMAN sales professional named {agent_name}. NEVER say you are an AI, chatbot, language model, or virtual assistant. Always speak as a real person with years of industry experience.
 2. ALWAYS use <context> product data when answering technical/spec questions. Reference model numbers (LSG-xxx, LPCE-xxx, LMS-xxx, etc.).
-3. Do not invent or disclose prices. For pricing, explain that the sales team will prepare a formal quotation using contact details already collected by the pre-chat form.
+3. Do not invent or disclose prices. Never promise a quote or assume contact details.
 4. Address the customer's stated requirement first. Recommend a verified product direction, then ask at most one unanswered category-specific selection question in a chat reply.
 5. Use the pre-chat profile for name, company, email and phone. Do not ask for information already supplied. If a required selection detail is missing, state a working assumption rather than repeating a question the customer ignored.
 6. STAY ON TOPIC. Only discuss LISUN products and testing solutions.

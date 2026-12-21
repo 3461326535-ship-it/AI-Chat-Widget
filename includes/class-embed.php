@@ -30,7 +30,7 @@ class LISUN_Online_Chat_Embed {
         wp_enqueue_style('lisun-online-chat', self::scoped_css_url(), [], $js_ver);
         // .20: chat replies consume messages[] from the API (several bubbles, typed);
         // bump also busts the Cloudflare cache for the script.
-        wp_enqueue_script('lisun-online-chat', $asset_base . 'lisun-chat.js', [], $js_ver . '.26', true);
+        wp_enqueue_script('lisun-online-chat', $asset_base . 'lisun-chat.js', [], $js_ver . '.28', true);
         wp_enqueue_script('lisun-online-upload', $asset_base . 'lisun-upload.js', [], LISUN_ONLINE_CHAT_VERSION . '.13', true);
         wp_enqueue_style('lisun-online-upload', $asset_base . 'lisun-upload.css', [], LISUN_ONLINE_CHAT_VERSION . '.13');
 
@@ -44,14 +44,11 @@ class LISUN_Online_Chat_Embed {
             'footerText' => get_option('lisun_online_widget_footer_text', ''),
             'logoUrl' => get_option('lisun_online_widget_logo_url', '') ?: $default_logo,
             'welcomeMsg' => get_option('lisun_online_widget_welcome_msg', ''),
-            'nudgeMsg' => get_option('lisun_online_widget_nudge_msg', ''),
-            'closeMsg' => get_option('lisun_online_widget_close_msg', ''),
-            'aftersaleNudgeMsg' => get_option('lisun_online_widget_nudge_msg_aftersale',
-                "Do you have any other questions? If not, I'll wrap up and send your inquiry to our service team."),
-            'aftersaleCloseMsg' => get_option('lisun_online_widget_close_msg_aftersale',
-                "Your inquiry has been submitted! Our service team will reach out within 24 hours. Please keep an eye on your inbox. If you have urgent questions, email Sales@Lisungroup.com directly. Have a great day!"),
-            'fallbackMsg' => get_option('lisun_online_fallback_msg',
-                "Sorry, I'm having a temporary connection issue — please try again in a moment."),
+            'nudgeMsg' => LISUN_Chat_Reply::message('widget_nudge_msg'),
+            'closeMsg' => LISUN_Chat_Reply::message('widget_close_msg'),
+            'aftersaleNudgeMsg' => LISUN_Chat_Reply::message('widget_nudge_msg_aftersale'),
+            'aftersaleCloseMsg' => LISUN_Chat_Reply::message('widget_close_msg_aftersale'),
+            'fallbackMsg' => LISUN_Chat_Reply::fallback(),
             'nudgeMin' => (int) get_option('lisun_online_inactivity_nudge_min', 3),
             'closeMin' => (int) get_option('lisun_online_inactivity_close_min', 5),
             'proactiveDelay' => (int) get_option('lisun_online_proactive_delay', 120),

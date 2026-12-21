@@ -306,8 +306,8 @@ class LISUN_Online_Chat_Stage_Analyzer {
             // All stages complete — wrap up
             return "CONVERSATION STATE: All requirements collected ({$collected}).\n"
                 . "STOP asking technical or business questions.\n"
-                . "Recommend the most suitable product model(s) based on everything you know.\n"
-                . "The pre-chat form already captured contact details. For a quotation, say the sales team will follow up using details on file; do not ask for them again.\n"
+                . "Recommend a verified model only when the customer wants a selection.\n"
+                . "Never assume a contact method or promise outreach.\n"
                 . $bubble_rules
                 . "Do NOT ask any more discovery questions.";
         }
@@ -317,8 +317,8 @@ class LISUN_Online_Chat_Stage_Analyzer {
             $pending_note = $pending_str ? " Still need: {$pending_str} — ask ONLY if user volunteers info." : '';
             return "CONVERSATION STATE: Core requirements identified ({$collected}).\n"
                 . "STOP repeating unanswered discovery questions.{$pending_note}\n"
-                . "Recommend the best grounded option using a clearly labelled typical assumption for any missing detail, and invite a brief correction.\n"
-                . "The pre-chat form already captured contact details. For a quotation, use those on file; do not request them again.\n"
+                . "For selection requests only, suggest a grounded option and clearly label any assumptions.\n"
+                . "Never assume a contact method or promise outreach.\n"
                 . $bubble_rules
                 . "Do NOT repeat a discovery question the customer did not answer.";
         }
@@ -331,8 +331,8 @@ class LISUN_Online_Chat_Stage_Analyzer {
         $q_text = preg_match('/[?.!]$/', $q_text) ? $q_text : $q_text . '.';
         return "CONVERSATION STATE: {$label} — {$purpose}.\n"
             . "Already collected: {$collected}.\n"
-            . "Ask ONE question only: {$q_text}{$pending_note}\n"
-            . "After they answer, move to the next item. Do NOT ask multiple questions.\n"
+            . "Only if necessary for product selection, ask at most ONE question: {$q_text}{$pending_note}\n"
+            . "For factual questions answer directly and stop.\n"
             . $bubble_rules;
     }
 
