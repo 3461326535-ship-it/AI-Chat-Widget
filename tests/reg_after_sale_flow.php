@@ -80,10 +80,6 @@ class LISUN_Online_Chat_LLM_Failover {
         if (strpos($system, 'explicitly asked for a technical specialist') !== false) {
             return ['response' => 'I have passed your request to our technical team. Our specialists usually work by email or phone, so they may follow up that way.'];
         }
-        if (strpos($system, 'extract a proforma-invoice/order number') !== false) {
-            if (str_contains($latest, 'lsg-1800a')) return ['response' => '{"pi":"LSG-1800A"}'];
-            return ['response' => str_contains($latest, 'xk778899') ? '{"pi":"XK778899"}' : '{"pi":""}'];
-        }
         if (strpos($system, '"ready"') !== false) {
             if (strpos($latest, 'vague') !== false) {
                 return ['response' => json_encode(['ready' => false, 'intent' => 'troubleshoot', 'question' => 'What exactly is happening?'])];
@@ -815,19 +811,23 @@ $r = turn('We bought an LMS-6000 but the software cannot find it. Can you send m
 verify_step(!$as::get_state('test') && !str_contains($r['response'], 'PI number (LMS-6000)'), 'model LMS-6000 is not sent to order lookup');
 $r = turn('LMS-6000 is the model, not the invoice. I lost my warranty card. What can I do?');
 verify_step(!$as::get_state('test') && !str_contains($r['response'], 'PI number (LMS-6000)'), 'correcting model-vs-PI does not trigger an order lookup');
-// Simulate the live screenshot: the LLM returns LSG-1800A as the PI even though
-// it is a current product model (WP body mentions LSG-1800A on LSG-1890B).
+// Simulate the live screenshot: no PILS token anywhere in the message, so no
+// PI exists to look up — no model recognition / LLM extraction is involved.
 $GLOBALS['get_transient_calls'] = 0;
 $r = turn("LSG-1800A. but i can't find pi number");
 verify_step(!$as::get_state('test') && $GLOBALS['get_transient_calls'] === 0
-    && str_contains($r['response'], 'LSG-1800A is a product model')
-    && str_contains($r['response'], 'PILS') && !str_contains($r['response'], "couldn't find an order with that PI number"),
-    'known model LSG-1800A is explained as a model, never sent to order lookup');
+    && str_contains($r['response'], 'requires a verified order')
+    && !str_contains($r['response'], "couldn't find an order with that PI number"),
+    'a message without PILS supplies no PI and is never sent to order lookup');
 $r = turn('LSG-1800A，我找不到 PI 号');
-verify_step(!$as::get_state('test') && str_contains($r['response'], 'LSG-1800A 是产品型号') && str_contains($r['response'], 'PILS'),
-    'known model rejection follows the customer language');
+verify_step(!$as::get_state('test') && str_contains($r['response'], '需要先核实订单')
+    && !str_contains($r['response'], "couldn't find an order"),
+    'without PILS the Chinese message also does not trigger an order lookup');
 $r = turn('My PI is XK778899');
-verify_step(!empty($as::get_state('test')['verified']), 'model-extracted customer-supplied PI still verifies');
+verify_step(!$as::get_state('test') && $GLOBALS['get_transient_calls'] === 0,
+    'a PI-labelled token without PILS is still not treated as a PI');
+$r = turn('PILS111111');
+verify_step(!empty($as::get_state('test')['verified']), 'a real PILS number still verifies the order');
 
 // Unsafe OS-security instructions from a manual reply require a human review.
 $wpdb->row = null; $profile = []; $lookup = $one;

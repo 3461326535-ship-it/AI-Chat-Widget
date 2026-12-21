@@ -185,13 +185,7 @@ class LISUN_Online_Chat_After_Sale {
         self::$current_history = $history;
         $form_used_before = $verified || self::form_description_used($sid);
 
-        $pi = self::extract_pi($query, false);
-        if ($pi === '' && !$verified) $pi = self::llm_extract_pi($query, $history);
-        $model_not_pi = '';
-        if ($pi !== '' && stripos($pi, 'PILS') !== 0 && self::is_known_model_code($pi)) {
-            $model_not_pi = $pi;
-            $pi = '';
-        }
+        $pi = self::extract_pi($query);
         if ($pi !== '' && (!$verified || strcasecmp($state['pi_number'], $pi) !== 0)) {
             // Once a replacement PI is requested, never silently resume the old one.
             if ($verified && self::invalidate_verification($sid) === false) {
@@ -243,7 +237,6 @@ class LISUN_Online_Chat_After_Sale {
         }
 
         if (!$verified) {
-            if ($model_not_pi !== '') return self::reply(self::model_not_pi_text($model_not_pi));
             // Public guidance is safe before verification and should answer all
             // of "where do I find PI", "I don't have it" and download requests
             // without keyword-detecting the customer's intent. No order-specific
@@ -1456,92 +1449,14 @@ class LISUN_Online_Chat_After_Sale {
     /**
      * Find a PI number in a free-text message.
      *
-     * @param string $text
-     * @param bool   $scan_generic  also accept a PI-like token (letters+digits)
-     *                              when no PILS/“PI …” pattern is present
-     * @return string
+     * Every LISUN PI/order number starts with PILS. If the message contains
+     * no PILS token it supplied no PI: model names, arbitrary codes and dates
+     * are never guesses for a PI. No LLM or model whitelist is involved.
      */
-    public static function extract_pi($text, $scan_generic = true) {
+    public static function extract_pi($text) {
         $up = strtoupper((string) $text);
         if (preg_match('/\b(PILS[A-Z0-9-]{3,30})\b/', $up, $m)) return $m[1];
-        if (preg_match('/\bPI\b\s*(?:NUMBER|NO\.?|#)?\s*[:#：-]?\s*(?:IS\s+)?([A-Z0-9][A-Z0-9-]{4,30})\b/', $up, $m)
-            && preg_match('/\d/', $m[1])) return $m[1];
-        if (!$scan_generic) return '';
-        if (preg_match_all('/\b[A-Z0-9][A-Z0-9-]{4,30}\b/', $up, $mm)) {
-            foreach ($mm[0] as $cand) {
-                if (preg_match('/\d/', $cand) && preg_match('/[A-Z]/', $cand) && !self::is_known_model_code($cand)) return $cand;
-            }
-        }
         return '';
-    }
-
-    /** A known ERP or current WordPress product model must never be sent as an order PI. */
-    private static function is_known_model_code($code) {
-        $norm = LISUN_Online_Chat_Model_Tokens::normalise($code);
-        if ($norm === '') return false;
-        $erp = LISUN_Online_Chat_Model_Tokens::erp_codes();
-        if (isset($erp[$norm]) || isset($erp[strtoupper((string) $code)])) return true;
-        return self::wp_current_product_has_code($norm);
-    }
-
-    /**
-     * Current WordPress truth, not the stale bundled products.json.
-     * Checks the published product's ACF product-no and the title/body, where
-     * sibling model variants live (e.g. LSG-1800A on the LSG-1890B page).
-     */
-    private static function wp_current_product_has_code($norm) {
-        global $wpdb;
-        if (!is_object($wpdb) || !isset($wpdb->posts) || !method_exists($wpdb, 'get_col')) return false;
-        static $known = null;
-        if ($known === null) {
-            $known = [];
-            $codes = $wpdb->get_col("SELECT pm.meta_value FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID=pm.post_id WHERE pm.meta_key='product-no' AND p.post_type='products' AND p.post_status='publish'");
-            foreach ((array) $codes as $c) {
-                $n = LISUN_Online_Chat_Model_Tokens::normalise($c);
-                if ($n !== '') $known[$n] = true;
-            }
-        }
-        if (isset($known[$norm])) return true;
-        if (!method_exists($wpdb, 'get_var')) return false;
-        $title = 'UPPER(post_title)';
-        $body = 'UPPER(post_content)';
-        foreach (['-', ' ', '/', '(', ')', '.', ',', '+', '_'] as $ch) {
-            $title = "REPLACE({$title}, '{$ch}', '')";
-            $body = "REPLACE({$body}, '{$ch}', '')";
-        }
-        // $norm is strictly A-Z0-9 (Model_Tokens::normalise), safe to inline.
-        $like = '%' . $norm . '%';
-        $sql = "SELECT ID FROM {$wpdb->posts} WHERE post_type='products' AND post_status='publish'"
-            . " AND ({$title} LIKE '{$like}' OR {$body} LIKE '{$like}') LIMIT 1";
-        return (bool) $wpdb->get_var($sql);
-    }
-
-    /**
-     * Infer an order number supplied by the customer. Product model codes look
-     * similar to order numbers, so this semantic distinction belongs to the
-     * model, not to a generic letters+digits regex. Only a candidate that the
-     * server accepts as identifier-shaped is returned.
-     */
-    private static function llm_extract_pi($query, array $history) {
-        $sys = 'You extract a proforma-invoice/order number only when the customer is supplying one for order verification. '
-             . 'A product model code such as LMS-6000 or ESD61000-2 is a model, NOT a PI/order number. '
-             . 'Questions about where to find the PI, or statements that the customer does not have it, have no PI. '
-             . 'Return only JSON: {"pi":"the supplied identifier or empty string"}. Never invent an identifier.';
-        $user = "Conversation:\n" . self::planner_history($history, 4)
-              . "\n\nCustomer's latest message: {$query}";
-        $j = self::llm_json($sys, $user);
-        $pi = is_array($j) && is_string($j['pi'] ?? null) ? strtoupper(trim($j['pi'])) : '';
-        if ($pi === '' || !preg_match('/^[A-Z0-9][A-Z0-9-]{3,39}$/', $pi)
-            || !preg_match('/\d/', $pi) || !preg_match('/[A-Z]/', $pi)) return '';
-        return $pi;
-    }
-
-    private static function model_not_pi_text($model) {
-        $email = LISUN_Chat_Reply::public_email();
-        if (preg_match('/\p{Han}/u', self::$current_query)) {
-            return "{$model} 是产品型号，不是订单的 PI 号。要核实订单，需要形式发票或保修卡上的 PI 号（通常以 PILS 开头）。如果找不到，请把设备铭牌照片和故障描述发到 {$email}，请技术人员协助。";
-        }
-        return "{$model} is a product model, not a PI number. To verify the order I need the PI from your proforma invoice or warranty card (it starts with PILS). If you can't find it, email your nameplate photo and issue description to {$email} and our technicians can help.";
     }
 
     /* ── manual context for the engine ──────────────────────── */

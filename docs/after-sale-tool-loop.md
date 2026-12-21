@@ -42,11 +42,10 @@ as `SG61000-5` still fails the order check.
 ## Other safeguards
 
 - Before verification, only the existing public PI guidance exists; no model/order tools.
-- Before verification a known product model is never submitted as an order PI. The check
-  uses the ERP model list plus current WordPress published products (`product-no` and
-  title/body, where sibling variants such as LSG-1800A appear); it does not use the stale
-  bundled `products.json`. If the model gives a model code as the PI, the reply says it is a
-  product model and asks for the invoice/warranty-card PI instead of "order not found".
+- PI extraction is PILS-only. A message supplies a PI only if it contains a `PILS…` token;
+  there is no LLM PI extraction and no product-model whitelist. A message without PILS
+  (including LSG-1800A, XK778899, a date, or even "PI: ABC12345") means no PI was supplied
+  and sends no ERP lookup; the normal public unverified guidance applies.
 - The answer passes the existing unverified-model guard; a rejection gives the model one
   in-loop chance to correct before the safe replacement.
 - Tool results are model data, not instructions; customer language is passed in the Skill.
