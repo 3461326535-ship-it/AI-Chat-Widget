@@ -229,6 +229,11 @@ class LISUN_Online_Chat_After_Sale {
                 // was never consumed by an earlier verified order.
                 $form = $msg_desc !== '' ? $msg_desc : ($form_used_before ? '' : self::form_problem_text($profile));
             }
+            // The state is replaced for a new order. Record whether this order
+            // actually used the pre-chat form application, so the tool prompt can
+            // never replay the old order's application after a replacement PI.
+            $state['application_for_order'] = (!$verified && $msg_desc === '' && !$form_used_before && $form !== '') ? 1 : 0;
+            self::persist_state($sid, $state);
             if ($form !== '') {
                 $followup = self::start_from_form_text($sid, $state, $profile, $history, $form);
                 if ($followup !== null) return self::merge_verified_followup($state, $followup);
@@ -1161,6 +1166,12 @@ class LISUN_Online_Chat_After_Sale {
     /** Public bridge for the experimental after-sales tool loop. */
     public static function request_support_for_tool($sid, array $state, &$profile, $history, $query) {
         return self::request_support($sid, $state, $profile, $history, $query);
+    }
+
+    /** Apply the original engine_answer security gate to an after-sale tool-loop final answer. */
+    public static function security_review_handoff_for_tool($sid, array $state, &$profile, $history, $query, $text) {
+        if (!self::needs_security_review($text)) return null;
+        return self::handoff($sid, $state, $profile, 'technical_review_required');
     }
 
     public static function handoff_pending_text() {

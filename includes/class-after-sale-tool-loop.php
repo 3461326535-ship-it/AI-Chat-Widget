@@ -81,6 +81,10 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
     public static function handle($sid, $query, array $state, &$profile, array $history, array $images = [], array $documents = []) {
         if (!self::enabled() || empty($state['verified']) || empty($state['order']['items'])) return null;
         if (!empty($images) || !empty($documents)) return null;
+        // Evidence uploaded earlier may still be waiting for this text-only turn.
+        // Let the established flow restore and use it before the tool loop can
+        // answer without seeing it (or reset the flow holding it).
+        if (!empty($state['flow']['pending_attachments'])) return null;
         if (!class_exists('LISUN_Online_Chat_LLM_Failover')) return null;
 
         $items = $state['order']['items'];
@@ -143,8 +147,16 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                     continue;
                 }
                 if (isset($guard['response']) && trim((string) $guard['response']) !== '') {
+                    $final = (string) $guard['response'];
+                    $reviewed = LISUN_Online_Chat_After_Sale::security_review_handoff_for_tool(
+                        $sid, $state, $profile, $history, $query, $final
+                    );
+                    if (is_array($reviewed)) {
+                        if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::guard('after_sale_verified', $step, true, 'security_review');
+                        return $reviewed;
+                    }
                     return [
-                        'response' => (string) $guard['response'],
+                        'response' => $final,
                         'source' => 'after_sale_tool_loop',
                         'sources' => empty($guard['rejected']) ? self::normalise_sources($sources) : [],
                     ];
@@ -197,7 +209,7 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
         }
         $selected = (string) ($state['selected_product_code'] ?? '');
         $selectedText = $selected !== '' ? $selected : '(not narrowed to one item yet)';
-        $app = trim((string) ($profile['application'] ?? ''));
+        $app = !empty($state['application_for_order']) ? trim((string) ($profile['application'] ?? '')) : '';
         if ($app !== '') $app = mb_substr($app, 0, 900);
 
         $prompt .= "\n\n=== LISUN AFTER-SALES TOOL SKILL ===\n"

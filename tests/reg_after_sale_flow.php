@@ -1046,6 +1046,54 @@ verify_step(!str_contains($r['response'], "don't need the PI") && !str_contains(
     && str_contains($r['response'], 'valid PI is required') && $saw_validation_error && !$as::get_state('test'),
     'unverified gate guard rejects "no PI needed" advice and requires the model to correct it');
 
+// PR #10 review P1: a tool-loop final answer must pass the existing security gate.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$sent_before = LISUN_Online_Chat_Email::$sent;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_final_turn('Install the driver from the software folder, then disable Windows driver signature enforcement.'),
+];
+$r = turn('My PC does not detect the device. How do I install the driver?');
+$st = $as::get_state('test');
+verify_step(($st['flow']['stage'] ?? '') === 'handoff'
+    && ($st['flow']['handoff_reason'] ?? '') === 'technical_review_required'
+    && LISUN_Online_Chat_Email::$sent === $sent_before + 1
+    && !str_contains($r['response'], 'signature'),
+    'PR10 P1: unsafe tool-loop answer goes through the existing technical-review handoff');
+
+// PR #10 review P2: a prior upload waiting for device selection must bypass the loop.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['flow']['pending_attachments'] = ['images' => ['https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_pr10_pending.png'], 'documents' => []];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [after_final_turn('Tool loop answered without the pending upload.')];
+$loop = LISUN_Chat_After_Sale_Tool_Loop::handle('test', 'It does not start', $st, $profile, [], [], []);
+verify_step($loop === null && count(LISUN_Online_Chat_LLM_Failover::$toolTurns) === 1,
+    'PR10 P2: pending attachments bypass the after-sale tool loop');
+
+// PR #10 review P3: only the initial order may include the pre-chat form application.
+$wpdb->row = null; $profile = ['application' => 'THE OLD FORM PROBLEM display is black']; $lookup = $one;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS333333');
+verify_step(!empty($as::get_state('test')['application_for_order']), 'PR10 P3 setup: initial form application is bound to this order');
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [after_final_turn('Let us look into it.')];
+$r = turn('What could be wrong?');
+verify_step(str_contains(LISUN_Online_Chat_LLM_Failover::$lastToolPrompt, 'THE OLD FORM PROBLEM'),
+    'PR10 P3: initial order tool prompt keeps its form application');
+$lookup = ['ok' => true, 'found' => true, 'order' => ['code' => 'PILS444444', 'id' => '4', 'shipped' => true,
+    'contract_date' => '2020-01-01', 'items' => [['code' => 'AA-12', 'name' => 'Second', 'quantity' => 1]]]];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+$r = turn('PILS444444 has a broken fan');
+verify_step(empty($as::get_state('test')['application_for_order']) && ($as::get_state('test')['pi_number'] ?? '') === 'PILS444444',
+    'PR10 P3 setup: replacement PI marks the old application out of scope');
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [after_final_turn('Let us check the fan.')];
+$r = turn('What should I do next?');
+verify_step(str_contains(LISUN_Online_Chat_LLM_Failover::$lastToolPrompt, 'LISUN AFTER-SALES TOOL SKILL')
+    && !str_contains(LISUN_Online_Chat_LLM_Failover::$lastToolPrompt, 'THE OLD FORM PROBLEM'),
+    'PR10 P3: replacement PI tool prompt does not replay the old form application');
+
 LISUN_Online_Chat_Manual_Index::$software = [];
 LISUN_Online_Chat_Manual_Index::$hits = [];
 $as_options['lisun_online_aftersale_tool_loop'] = 'off';
