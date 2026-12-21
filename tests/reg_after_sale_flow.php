@@ -771,6 +771,13 @@ $planner::$plan = ['action'=>'get_download_links'];
 LISUN_Online_Chat_Manual_Index::$software = ['- LMS-6000: https://example.test/lms-software'];
 $r = $as::handle('zhlink', '我要下载链接', $profile, 'after_sale');
 verify_step(preg_match('/\p{Han}/u', $r['response']) === 1, 'fixed download text is localized for a Chinese customer');
+$zh_bubbles = $r['messages'] ?? [];
+$bubbles_zh = !empty($zh_bubbles);
+foreach ($zh_bubbles as $bubble) {
+    if (!preg_match('/\p{Han}/u', (string) ($bubble['content'] ?? ''))) $bubbles_zh = false;
+}
+verify_step($bubbles_zh && count($zh_bubbles) === 1 && $zh_bubbles[0]['content'] === $r['response'],
+    'Chinese download reply: messages[] bubbles are localized too, not only response');
 LISUN_Online_Chat_Manual_Index::$software = [];
 
 // The planner may resolve "the first one"/"actually the X" to an order code.
@@ -940,6 +947,52 @@ verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff'
     && LISUN_Online_Chat_Email::$sent === $sent_before + 1,
     'after-sale loop: missing download link triggers the real handoff automatically');
 
+// A hyphenated spelling of an order model must not be treated as another order.
+$esd = ['ok' => true, 'found' => true, 'order' => ['code' => 'PILS111111', 'id' => '1', 'shipped' => true,
+    'contract_date' => '2020-01-01', 'items' => [['code' => 'ESD61000-2', 'name' => 'ESD Simulator', 'quantity' => 1]]]];
+$wpdb->row = null; $profile = []; $lookup = $esd;
+LISUN_Online_Chat_Engine::$mentioned = [];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+LISUN_Online_Chat_Engine::$mentioned = ['ESD-61000-2'];
+LISUN_Online_Chat_Manual_Index::$software = ['- ESD61000-2: https://example.test/esd-software'];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('esd', 'get_download_links', ['product_code' => 'ESD-61000-2']),
+    after_final_turn('The ESD61000-2 software is available: https://example.test/esd-software'),
+];
+$r = turn('Please send me the software link for the ESD-61000-2.');
+verify_step(($r['source'] ?? '') === 'after_sale_tool_loop'
+    && str_contains($r['response'], 'https://example.test/esd-software')
+    && ($as::get_state('test')['selected_product_code'] ?? '') === 'ESD61000-2',
+    'after-sale loop: hyphenated order code ESD-61000-2 is accepted and canonicalized');
+LISUN_Online_Chat_Engine::$mentioned = ['SG61000-5'];
+$r = turn('What about the SG61000-5 from another order?');
+verify_step(str_contains($r['response'], 'not on this order') && !str_contains($r['response'], 'esd-software'),
+    'after-sale loop: genuinely out-of-order SG61000-5 still refused after hyphen fix');
+LISUN_Online_Chat_Engine::$mentioned = [];
+
 LISUN_Online_Chat_Manual_Index::$software = [];
 LISUN_Online_Chat_Manual_Index::$hits = [];
 $as_options['lisun_online_aftersale_tool_loop'] = 'off';
+
+// Multi-bubble replies must preserve their shape while being localized.
+$rc = new ReflectionClass($as);
+$reply = $rc->getMethod('reply');
+if (PHP_VERSION_ID < 80100) $reply->setAccessible(true);
+$pq = $rc->getProperty('current_query');
+$ph = $rc->getProperty('current_history');
+if (PHP_VERSION_ID < 80100) { $pq->setAccessible(true); $ph->setAccessible(true); }
+$old_q = $pq->getValue(); $old_h = $ph->getValue();
+$pq->setValue(null, '我要下载链接'); $ph->setValue(null, []);
+$multi = $reply->invoke(null, "Here is the first bubble.\n\nSecond bubble follows.", [], [
+    ['type' => 'status', 'content' => 'One moment — let me pull up your order.'],
+    ['type' => 'text', 'content' => 'Here is the first bubble.'],
+    ['type' => 'text', 'content' => 'Second bubble follows.'],
+]);
+$all_zh = count($multi['messages'] ?? []) === 3;
+foreach ($multi['messages'] ?? [] as $i => $bubble) {
+    if ($i === 0 && ($bubble['type'] ?? '') !== 'status') $all_zh = false;
+    if (!preg_match('/\p{Han}/u', (string) ($bubble['content'] ?? ''))) $all_zh = false;
+}
+verify_step($all_zh, 'multi-bubble reply: translation keeps bubble count/types and localizes every bubble');
+$pq->setValue(null, $old_q); $ph->setValue(null, $old_h);

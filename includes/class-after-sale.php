@@ -13,6 +13,7 @@
  */
 
 require_once __DIR__ . '/class-conversation.php';
+require_once __DIR__ . '/class-model-tokens.php';
 
 class LISUN_Online_Chat_After_Sale {
 
@@ -414,7 +415,7 @@ class LISUN_Online_Chat_After_Sale {
         if ($device_hint !== '') {
             foreach ($order_items as $it) {
                 $code = (string) ($it['code'] ?? '');
-                if ($code !== '' && (strcasecmp($code, $device_hint) === 0
+                if ($code !== '' && (LISUN_Online_Chat_Model_Tokens::normalise($code) === LISUN_Online_Chat_Model_Tokens::normalise($device_hint)
                     || strcasecmp((string) ($it['name'] ?? ''), $device_hint) === 0)) {
                     $device_code = $code;
                     break;
@@ -425,10 +426,10 @@ class LISUN_Online_Chat_After_Sale {
             }
         }
         if (method_exists('LISUN_Online_Chat_Engine', 'mentioned_product_codes')) {
-            $on_order = array_map('strtoupper', array_column($order_items, 'code'));
+            $on_order = array_map(static fn($code) => LISUN_Online_Chat_Model_Tokens::normalise($code), array_column($order_items, 'code'));
             $mentioned = LISUN_Online_Chat_Engine::mentioned_product_codes($query);
             foreach ($mentioned as $mention) {
-                if (!in_array(strtoupper($mention), $on_order, true)) return self::outside_order_reply($mention);
+                if (!in_array(LISUN_Online_Chat_Model_Tokens::normalise($mention), $on_order, true)) return self::outside_order_reply($mention);
             }
         }
         $device_changed = $device_code !== '' && $device_code !== ($state['selected_product_code'] ?? '');
@@ -497,7 +498,7 @@ class LISUN_Online_Chat_After_Sale {
     /** Record a device explicitly resolved through an after-sales tool call. */
     public static function select_product_for_tool($sid, array &$state, $code) {
         foreach (($state['order']['items'] ?? []) as $it) {
-            if (strcasecmp((string) ($it['code'] ?? ''), (string) $code) !== 0) continue;
+            if (LISUN_Online_Chat_Model_Tokens::normalise((string) ($it['code'] ?? '')) !== LISUN_Online_Chat_Model_Tokens::normalise($code)) continue;
             $canonical = (string) $it['code'];
             if (($state['selected_product_code'] ?? '') === $canonical) return true;
             $state['selected_product_code'] = $canonical;
@@ -1237,8 +1238,28 @@ class LISUN_Online_Chat_After_Sale {
     }
 
     private static function reply($text, $sources = [], $messages = null) {
+        $original = (string) $text;
         $text = self::enforce_reply_language($text, self::$current_history, self::$current_query, $text);
-        if ($messages === null) $messages = self::text_to_messages($text);
+        if ($messages === null) {
+            $messages = self::text_to_messages($text);
+        } elseif (is_array($messages) && $text !== $original) {
+            if (count($messages) === 1 && ($messages[0]['type'] ?? 'text') === 'text') {
+                // A single bubble (e.g. the download-link reply) is exactly the
+                // translated text; no second translation call is needed.
+                $messages[0]['content'] = $text;
+            } else {
+                // Multi-bubble replies (verified order, ack + followup, ...)
+                // must keep their types, order and bubble count while showing
+                // the same language as the full response.
+                foreach ($messages as $i => $m) {
+                    if (!is_array($m) || !array_key_exists('content', $m)) continue;
+                    $content = (string) $m['content'];
+                    if ($content === '') continue;
+                    $translated = self::enforce_reply_language($content, self::$current_history, self::$current_query, $content);
+                    if ($translated !== '') $messages[$i]['content'] = $translated;
+                }
+            }
+        }
         return ['response' => $text, 'source' => 'after_sale', 'sources' => $sources, 'messages' => $messages];
     }
 

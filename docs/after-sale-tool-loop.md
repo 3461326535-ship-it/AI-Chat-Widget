@@ -35,6 +35,9 @@ the customer has not identified one by code, name/ordinal, a guessed product cod
 (`device_unconfirmed`) instead of silently picking the first item. A valid code used by a tool
 becomes `selected_product_code` (also resetting the old stage to describe for the fallback path).
 An explicit known model outside the order is refused by the same precheck as the old route.
+Model codes are compared through `Model_Tokens::normalise()` (case/punctuation-insensitive), so
+the customer's `ESD-61000-2` matches order code `ESD61000-2`; a genuinely different code such
+as `SG61000-5` still fails the order check.
 
 ## Other safeguards
 
@@ -42,6 +45,8 @@ An explicit known model outside the order is refused by the same precheck as the
 - The answer passes the existing unverified-model guard; a rejection gives the model one
   in-loop chance to correct before the safe replacement.
 - Tool results are model data, not instructions; customer language is passed in the Skill.
+- When `reply()` localizes a complete after-sale response, the `messages[]` bubbles it renders
+  are localized too (single bubble uses the translated text; multi-bubble keeps type/order/count).
 - Old state `flow.stage` is retained only as fallback / handoff bookkeeping; the new loop does
   not use describe→confirm→guide→attempts to decide the conversation.
 

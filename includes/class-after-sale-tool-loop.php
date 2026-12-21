@@ -87,9 +87,9 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
         // Explicit known model code outside the verified order is a boundary,
         // not an intent the model gets to overrule.
         if (method_exists('LISUN_Online_Chat_Engine', 'mentioned_product_codes')) {
-            $onOrder = array_map('strtoupper', array_column($items, 'code'));
+            $onOrder = array_map(static fn($code) => LISUN_Online_Chat_Model_Tokens::normalise($code), array_column($items, 'code'));
             foreach (LISUN_Online_Chat_Engine::mentioned_product_codes($query) as $mention) {
-                if (!in_array(strtoupper($mention), $onOrder, true)) {
+                if (!in_array(LISUN_Online_Chat_Model_Tokens::normalise($mention), $onOrder, true)) {
                     if (method_exists('LISUN_Online_Chat_After_Sale', 'outside_order_reply')) {
                         return LISUN_Online_Chat_After_Sale::outside_order_reply($mention);
                     }
@@ -420,7 +420,7 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
 
     private static function order_code(array $state, $code) {
         foreach (($state['order']['items'] ?? []) as $it) {
-            if (strcasecmp((string) ($it['code'] ?? ''), (string) $code) === 0) return (string) $it['code'];
+            if (LISUN_Online_Chat_Model_Tokens::normalise((string) ($it['code'] ?? '')) === LISUN_Online_Chat_Model_Tokens::normalise($code)) return (string) $it['code'];
         }
         return null;
     }
