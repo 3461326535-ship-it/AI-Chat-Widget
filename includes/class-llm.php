@@ -182,7 +182,7 @@ class LISUN_Online_Chat_DeepSeek_Provider extends LISUN_Online_Chat_LLM_Provider
     public function get_id()              { return 'deepseek'; }
     public function get_name()            { return 'DeepSeek'; }
     public function get_option_prefix()   { return 'lisun_online_deepseek'; }
-    public function get_default_model()   { return 'deepseek-chat'; }
+    public function get_default_model()   { return 'deepseek-flash'; }
     public function get_default_max_tokens() { return 1536; }
 
     /**

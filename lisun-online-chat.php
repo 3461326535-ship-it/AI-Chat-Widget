@@ -312,7 +312,7 @@ function lisun_online_chat_activate() {
         // DeepSeek
         'lisun_online_deepseek_enabled'     => '1',
         'lisun_online_deepseek_api_key'     => '',
-        'lisun_online_deepseek_model'       => 'deepseek-chat',
+        'lisun_online_deepseek_model'       => 'deepseek-flash',
         'lisun_online_deepseek_temperature' => '0.3',
         'lisun_online_deepseek_max_tokens'  => '1536',
 
