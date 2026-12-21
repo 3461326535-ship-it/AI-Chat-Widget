@@ -10,12 +10,25 @@ $GLOBALS['as_options'] = [
     'lisun_online_erp_user' => 'mock',
     'lisun_online_erp_pass' => 'mock',
 ];
+$GLOBALS['as_transients'] = [];
+$GLOBALS['as_test_filters'] = [];
 function get_option($key, $default = '') {
     return array_key_exists($key, $GLOBALS['as_options']) ? $GLOBALS['as_options'][$key] : $default;
 }
 function current_time($type) { return gmdate('Y-m-d H:i:s'); }
 function wp_json_encode($v) { return json_encode($v); }
-function get_transient($key) { $GLOBALS['get_transient_calls'] = ($GLOBALS['get_transient_calls'] ?? 0) + 1; return $GLOBALS['lookup']; }
+function get_transient($key) {
+    if (strpos((string) $key, 'lisun_as_uv_') === 0) return $GLOBALS['as_transients'][$key] ?? false;
+    $GLOBALS['get_transient_calls'] = ($GLOBALS['get_transient_calls'] ?? 0) + 1;
+    return $GLOBALS['lookup'];
+}
+function set_transient($key, $value, $ttl = 0) { $GLOBALS['as_transients'][$key] = $value; return true; }
+function delete_transient($key) { unset($GLOBALS['as_transients'][$key]); return true; }
+function add_filter($tag, $callback) { $GLOBALS['as_test_filters'][$tag][] = $callback; }
+function apply_filters($tag, $value, ...$args) {
+    foreach (($GLOBALS['as_test_filters'][$tag] ?? []) as $cb) $value = $cb($value, ...$args);
+    return $value;
+}
 function esc_attr($s) { return htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8'); }
 function verify_step($value, $name) {
     if (!$value) throw new RuntimeException($name);
@@ -850,10 +863,10 @@ $wpdb->row = null; $profile = []; $lookup = $valid;
 LISUN_Online_Chat_Engine::$mentioned = [];
 LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
 LISUN_Online_Chat_LLM_Failover::$lastToolMessages = [];
-function after_tool_turn($id, $name, $args = []) {
+function after_tool_turn($id, $name, $args = [], $lead = '') {
     return ['type' => 'tool', 'source' => 'mock',
         'calls' => [['id' => $id, 'name' => $name, 'arguments' => $args]],
-        'assistant_message' => ['role' => 'assistant', 'content' => '', 'tool_calls' => [[
+        'assistant_message' => ['role' => 'assistant', 'content' => $lead, 'tool_calls' => [[
             'id' => $id, 'type' => 'function', 'function' => ['name' => $name, 'arguments' => json_encode($args)],
         ]]]];
 }
@@ -987,10 +1000,12 @@ LISUN_Online_Chat_Engine::$mentioned = [];
 // Before verification the same agent loop handles public guidance with ONE tool:
 // get_pi_guidance. No order state, order tools or ERP lookups are available.
 $wpdb->row = null; $profile = []; $lookup = $valid;
+$GLOBALS['as_transients'] = [];
+LISUN_Chat_After_Sale_Tool_Loop::reset_unverified_state('test');
 $GLOBALS['get_transient_calls'] = 0;
 LISUN_Online_Chat_LLM_Failover::$toolTurns = [
     after_tool_turn('pihelp1', 'get_pi_guidance'),
-    after_final_turn('A valid PI is required before after-sales can proceed. The PI starts with PILS and is printed on the proforma invoice or warranty card. If you cannot find it, email a photo of the equipment nameplate to Sales@Lisungroup.com so our team can help you locate the correct PI.'),
+    after_final_turn('A valid PI is required before after-sales can proceed. The PI starts with PILS and is printed on the proforma invoice or warranty card.'),
 ];
 $r = turn("LSG-1800A. but i can't find pi number");
 $last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
@@ -1000,8 +1015,8 @@ verify_step(($r['source'] ?? '') === 'after_sale_tool_loop' && $offered === ['ge
     && str_contains(LISUN_Online_Chat_LLM_Failover::$lastToolPrompt, 'PI IS A HARD BLOCKER')
     && str_contains(($last['content'] ?? ''), 'get_pi_guidance')
     && str_contains(($last['content'] ?? ''), 'PILS')
-    && str_contains(($last['content'] ?? ''), 'nameplate')
     && str_contains(($last['content'] ?? ''), '"blocking":true')
+    && !str_contains(($last['content'] ?? ''), 'Sales@Lisungroup.com')
     && !$as::get_state('test') && $GLOBALS['get_transient_calls'] === 0,
     'unverified agent loop exposes only public PI guidance and makes no ERP lookup');
 
@@ -1011,7 +1026,7 @@ $live_history = [
     ['role' => 'assistant', 'content' => $prior],
 ];
 LISUN_Online_Chat_LLM_Failover::$toolTurns = [
-    after_final_turn('The PI is still required and the case cannot proceed without it. If you cannot locate it, you can email a photo of the nameplate to Sales@Lisungroup.com so our team can help you find the correct PI.'),
+    after_final_turn('The PI is still required and the case cannot proceed without it. It starts with PILS and is printed on the proforma invoice or warranty card.'),
 ];
 $r2 = $as::handle('test', "i can't find that", $profile, 'after_sale', $live_history);
 $saw_prior = false;
@@ -1019,7 +1034,7 @@ foreach (LISUN_Online_Chat_LLM_Failover::$lastToolMessages as $hist_msg) {
     if (($hist_msg['role'] ?? '') === 'assistant' && ($hist_msg['content'] ?? '') === $prior) $saw_prior = true;
 }
 verify_step(($r2['source'] ?? '') === 'after_sale_tool_loop' && $r2['response'] !== $prior
-    && str_contains($r2['response'], 'nameplate') && $saw_prior,
+    && str_contains($r2['response'], 'PILS') && $saw_prior,
     'unverified follow-up is answered by the agent from history, not a second canned template');
 
 LISUN_Online_Chat_LLM_Failover::$toolTurns = [
@@ -1045,6 +1060,84 @@ foreach ($guard_msgs as $gm) {
 verify_step(!str_contains($r['response'], "don't need the PI") && !str_contains($r['response'], 'What\'s the instrument doing')
     && str_contains($r['response'], 'valid PI is required') && $saw_validation_error && !$as::get_state('test'),
     'unverified gate guard rejects "no PI needed" advice and requires the model to correct it');
+
+// Fallback after 3 unverified rounds with no progress: use profile company/email domain.
+LISUN_Chat_After_Sale_Tool_Loop::reset_unverified_state('test');
+$GLOBALS['as_transients'] = []; $GLOBALS['as_test_filters'] = [];
+$wpdb->row = null; $profile = ['company' => 'Lenor Ecuador Cia. Ltda.', 'email' => 'buyer@lenorecuador.com', 'consultationType' => 'after_sale'];
+$lookup = $valid;
+for ($round = 1; $round <= 2; $round++) {
+    LISUN_Online_Chat_LLM_Failover::$toolTurns = [after_final_turn('The PI is still required before I can open an order.')];
+    $r = turn('I still need help locating my PI');
+    $names = [];
+    foreach (LISUN_Online_Chat_LLM_Failover::$lastToolDefinitions as $t) $names[] = $t['function']['name'] ?? '';
+    verify_step(!in_array('find_customer_orders', $names, true),
+        "fallback is not offered before 3 no-progress turns (round $round)");
+}
+$GLOBALS['candidate_lookup_args'] = null;
+add_filter('lisun_online_customer_candidates', function ($v, $company, $email) {
+    $GLOBALS['candidate_lookup_args'] = [$company, $email];
+    return ['ok' => true, 'candidates' => [[ 'order_code' => 'PILS20260654', 'company' => 'Lenor Ecuador Cia. Ltda.', 'com_id' => '167619', 'customer_id' => '74190', 'matched_by' => 'company' ]],
+        'queried' => ['company'], 'too_many' => false, 'error' => ''];
+});
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('find1', 'find_customer_orders', [], 'Let me check our records for a possible order match.'),
+    after_final_turn('I found a possible order for Lenor Ecuador: PILS20260654. Is this your order?'),
+];
+$r = turn('Can you help me find my PI?');
+$names = [];
+foreach (LISUN_Online_Chat_LLM_Failover::$lastToolDefinitions as $t) $names[] = $t['function']['name'] ?? '';
+$all_tool_text = json_encode(LISUN_Online_Chat_LLM_Failover::$lastToolMessages, JSON_UNESCAPED_UNICODE);
+verify_step(in_array('find_customer_orders', $names, true) && $GLOBALS['candidate_lookup_args'] === ['Lenor Ecuador Cia. Ltda.', 'buyer@lenorecuador.com']
+    && str_contains($all_tool_text, 'PILS20260654') && ($r['state'] ?? null) === null && !$as::get_state('test')
+    && str_contains($r['response'], 'Let me check our records')
+    && ($r['messages'][0]['content'] ?? '') === 'Let me check our records for a possible order match.'
+    && str_contains($r['response'], 'Is this your order?'),
+    'fallback: round 3 offers lookup using profile company/email, with agent-written progress bubble');
+
+$lenor = ['ok' => true, 'found' => true, 'order' => ['code' => 'PILS20260654', 'id' => '6607', 'shipped' => true,
+    'contract_date' => '2020-01-01', 'items' => [['code' => 'LENOR-1', 'name' => 'Test Chamber', 'quantity' => 1]]]];
+$lookup = $lenor;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('confirm1', 'confirm_customer_order', ['order_code' => 'PILS20260654']),
+    after_final_turn('Thanks — I found your order for PILS20260654. What is the instrument doing?'),
+];
+$r = turn('Yes, that is my order.');
+verify_step(!empty($as::get_state('test')['verified']) && ($as::get_state('test')['pi_number'] ?? '') === 'PILS20260654'
+    && str_contains($r['response'], 'Thanks') && $r['source'] === 'after_sale_tool_loop',
+    'fallback: explicit candidate confirmation converts only that candidate into the verified order');
+
+// No usable candidate → real handoff email; then subsequent turns do not search again.
+LISUN_Chat_After_Sale_Tool_Loop::reset_unverified_state('test');
+$GLOBALS['as_transients'] = []; $GLOBALS['as_test_filters'] = [];
+$wpdb->row = null; $profile = ['company' => 'No Match Company', 'email' => 'buyer@no-match-example.com', 'consultationType' => 'after_sale'];
+$lookup = $valid;
+add_filter('lisun_online_customer_candidates', function ($v, $company, $email) {
+    return ['ok' => true, 'candidates' => [], 'queried' => ['company', 'email_domain'], 'too_many' => false, 'error' => ''];
+});
+$GLOBALS['as_transients']['lisun_as_uv_' . md5('test')] = ['rounds' => 2];
+$sent_before = LISUN_Online_Chat_Email::$sent;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('find2', 'find_customer_orders', [], 'Let me check our records for a matching order.'),
+    after_final_turn('I could not find a matching order. I have passed this to our after-sales team; they will follow up by email or phone. You can also email Sales@Lisungroup.com.'),
+];
+$r = turn('Please check by my company');
+$uv = get_transient('lisun_as_uv_' . md5('test'));
+$all_tool_text = json_encode(LISUN_Online_Chat_LLM_Failover::$lastToolMessages, JSON_UNESCAPED_UNICODE);
+verify_step(str_contains($all_tool_text, 'handoff_sent')
+    && LISUN_Online_Chat_Email::$sent === $sent_before + 1
+    && is_array($uv) && !empty($uv['handoff_sent']) && !$as::get_state('test')
+    && str_contains($r['response'], 'follow up'),
+    'fallback: no usable candidate triggers the real handoff email');
+
+$sent_after = LISUN_Online_Chat_Email::$sent;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [after_final_turn('The after-sales team will follow up using your contact details.')];
+$r = turn('ok');
+$names = [];
+foreach (LISUN_Online_Chat_LLM_Failover::$lastToolDefinitions as $t) $names[] = $t['function']['name'] ?? '';
+verify_step(!in_array('find_customer_orders', $names, true) && !in_array('escalate_to_team', $names, true)
+    && LISUN_Online_Chat_Email::$sent === $sent_after,
+    'fallback: after handoff it does not search or hand off again');
 
 LISUN_Online_Chat_Manual_Index::$software = [];
 LISUN_Online_Chat_Manual_Index::$hits = [];
