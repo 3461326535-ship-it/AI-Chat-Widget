@@ -187,6 +187,11 @@ class LISUN_Online_Chat_After_Sale {
 
         $pi = self::extract_pi($query, false);
         if ($pi === '' && !$verified) $pi = self::llm_extract_pi($query, $history);
+        $model_not_pi = '';
+        if ($pi !== '' && stripos($pi, 'PILS') !== 0 && self::is_known_model_code($pi)) {
+            $model_not_pi = $pi;
+            $pi = '';
+        }
         if ($pi !== '' && (!$verified || strcasecmp($state['pi_number'], $pi) !== 0)) {
             // Once a replacement PI is requested, never silently resume the old one.
             if ($verified && self::invalidate_verification($sid) === false) {
@@ -238,6 +243,7 @@ class LISUN_Online_Chat_After_Sale {
         }
 
         if (!$verified) {
+            if ($model_not_pi !== '') return self::reply(self::model_not_pi_text($model_not_pi));
             // Public guidance is safe before verification and should answer all
             // of "where do I find PI", "I don't have it" and download requests
             // without keyword-detecting the customer's intent. No order-specific
@@ -1463,10 +1469,51 @@ class LISUN_Online_Chat_After_Sale {
         if (!$scan_generic) return '';
         if (preg_match_all('/\b[A-Z0-9][A-Z0-9-]{4,30}\b/', $up, $mm)) {
             foreach ($mm[0] as $cand) {
-                if (preg_match('/\d/', $cand) && preg_match('/[A-Z]/', $cand)) return $cand;
+                if (preg_match('/\d/', $cand) && preg_match('/[A-Z]/', $cand) && !self::is_known_model_code($cand)) return $cand;
             }
         }
         return '';
+    }
+
+    /** A known ERP or current WordPress product model must never be sent as an order PI. */
+    private static function is_known_model_code($code) {
+        $norm = LISUN_Online_Chat_Model_Tokens::normalise($code);
+        if ($norm === '') return false;
+        $erp = LISUN_Online_Chat_Model_Tokens::erp_codes();
+        if (isset($erp[$norm]) || isset($erp[strtoupper((string) $code)])) return true;
+        return self::wp_current_product_has_code($norm);
+    }
+
+    /**
+     * Current WordPress truth, not the stale bundled products.json.
+     * Checks the published product's ACF product-no and the title/body, where
+     * sibling model variants live (e.g. LSG-1800A on the LSG-1890B page).
+     */
+    private static function wp_current_product_has_code($norm) {
+        global $wpdb;
+        if (!is_object($wpdb) || !isset($wpdb->posts) || !method_exists($wpdb, 'get_col')) return false;
+        static $known = null;
+        if ($known === null) {
+            $known = [];
+            $codes = $wpdb->get_col("SELECT pm.meta_value FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID=pm.post_id WHERE pm.meta_key='product-no' AND p.post_type='products' AND p.post_status='publish'");
+            foreach ((array) $codes as $c) {
+                $n = LISUN_Online_Chat_Model_Tokens::normalise($c);
+                if ($n !== '') $known[$n] = true;
+            }
+        }
+        if (isset($known[$norm])) return true;
+        if (!method_exists($wpdb, 'get_var')) return false;
+        $title = 'UPPER(post_title)';
+        $body = 'UPPER(post_content)';
+        foreach (['-', ' ', '/', '(', ')', '.', ',', '+', '_'] as $ch) {
+            $title = "REPLACE({$title}, '{$ch}', '')";
+            $body = "REPLACE({$body}, '{$ch}', '')";
+        }
+        // $norm is strictly A-Z0-9 (Model_Tokens::normalise), safe to inline.
+        $like = '%' . $norm . '%';
+        $sql = "SELECT ID FROM {$wpdb->posts} WHERE post_type='products' AND post_status='publish'"
+            . " AND ({$title} LIKE '{$like}' OR {$body} LIKE '{$like}') LIMIT 1";
+        return (bool) $wpdb->get_var($sql);
     }
 
     /**
@@ -1486,12 +1533,15 @@ class LISUN_Online_Chat_After_Sale {
         $pi = is_array($j) && is_string($j['pi'] ?? null) ? strtoupper(trim($j['pi'])) : '';
         if ($pi === '' || !preg_match('/^[A-Z0-9][A-Z0-9-]{3,39}$/', $pi)
             || !preg_match('/\d/', $pi) || !preg_match('/[A-Z]/', $pi)) return '';
-        if (class_exists('LISUN_Online_Chat_Engine') && method_exists('LISUN_Online_Chat_Engine', 'get_all_products')) {
-            foreach (LISUN_Online_Chat_Engine::get_all_products() as $product) {
-                if (strcasecmp((string) ($product['code'] ?? ''), $pi) === 0) return '';
-            }
-        }
         return $pi;
+    }
+
+    private static function model_not_pi_text($model) {
+        $email = LISUN_Chat_Reply::public_email();
+        if (preg_match('/\p{Han}/u', self::$current_query)) {
+            return "{$model} 是产品型号，不是订单的 PI 号。要核实订单，需要形式发票或保修卡上的 PI 号（通常以 PILS 开头）。如果找不到，请把设备铭牌照片和故障描述发到 {$email}，请技术人员协助。";
+        }
+        return "{$model} is a product model, not a PI number. To verify the order I need the PI from your proforma invoice or warranty card (it starts with PILS). If you can't find it, email your nameplate photo and issue description to {$email} and our technicians can help.";
     }
 
     /* ── manual context for the engine ──────────────────────── */

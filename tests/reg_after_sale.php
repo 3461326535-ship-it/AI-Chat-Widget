@@ -28,6 +28,7 @@ check('no digits → no PI', $AS::extract_pi('please help me with my device') ==
 check('plain date is not a PI', $AS::extract_pi('20261214') === '');
 check('no generic when already verified', $AS::extract_pi('model ZRS-3H', false) === '');
 check('PILS still matched when verified', $AS::extract_pi('new PI PILS20260001', false) === 'PILS20260001');
+check('known product model is not a generic PI', $AS::extract_pi('The model is LSG-1800A') === '');
 check('normalize trims/spaces', $ERP::normalize_pi('  pils 2026 ') === 'PILS2026');
 
 echo "\n[2] ERP loose-JS envelope\n";

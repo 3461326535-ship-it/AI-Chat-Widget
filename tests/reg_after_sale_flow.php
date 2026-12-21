@@ -15,7 +15,7 @@ function get_option($key, $default = '') {
 }
 function current_time($type) { return gmdate('Y-m-d H:i:s'); }
 function wp_json_encode($v) { return json_encode($v); }
-function get_transient($key) { return $GLOBALS['lookup']; }
+function get_transient($key) { $GLOBALS['get_transient_calls'] = ($GLOBALS['get_transient_calls'] ?? 0) + 1; return $GLOBALS['lookup']; }
 function esc_attr($s) { return htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8'); }
 function verify_step($value, $name) {
     if (!$value) throw new RuntimeException($name);
@@ -81,6 +81,7 @@ class LISUN_Online_Chat_LLM_Failover {
             return ['response' => 'I have passed your request to our technical team. Our specialists usually work by email or phone, so they may follow up that way.'];
         }
         if (strpos($system, 'extract a proforma-invoice/order number') !== false) {
+            if (str_contains($latest, 'lsg-1800a')) return ['response' => '{"pi":"LSG-1800A"}'];
             return ['response' => str_contains($latest, 'xk778899') ? '{"pi":"XK778899"}' : '{"pi":""}'];
         }
         if (strpos($system, '"ready"') !== false) {
@@ -814,6 +815,17 @@ $r = turn('We bought an LMS-6000 but the software cannot find it. Can you send m
 verify_step(!$as::get_state('test') && !str_contains($r['response'], 'PI number (LMS-6000)'), 'model LMS-6000 is not sent to order lookup');
 $r = turn('LMS-6000 is the model, not the invoice. I lost my warranty card. What can I do?');
 verify_step(!$as::get_state('test') && !str_contains($r['response'], 'PI number (LMS-6000)'), 'correcting model-vs-PI does not trigger an order lookup');
+// Simulate the live screenshot: the LLM returns LSG-1800A as the PI even though
+// it is a current product model (WP body mentions LSG-1800A on LSG-1890B).
+$GLOBALS['get_transient_calls'] = 0;
+$r = turn("LSG-1800A. but i can't find pi number");
+verify_step(!$as::get_state('test') && $GLOBALS['get_transient_calls'] === 0
+    && str_contains($r['response'], 'LSG-1800A is a product model')
+    && str_contains($r['response'], 'PILS') && !str_contains($r['response'], "couldn't find an order with that PI number"),
+    'known model LSG-1800A is explained as a model, never sent to order lookup');
+$r = turn('LSG-1800A，我找不到 PI 号');
+verify_step(!$as::get_state('test') && str_contains($r['response'], 'LSG-1800A 是产品型号') && str_contains($r['response'], 'PILS'),
+    'known model rejection follows the customer language');
 $r = turn('My PI is XK778899');
 verify_step(!empty($as::get_state('test')['verified']), 'model-extracted customer-supplied PI still verifies');
 
