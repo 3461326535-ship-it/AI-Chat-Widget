@@ -163,10 +163,22 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                     // old engine_answer: no manual body, no answer — retry with
                     // another query, otherwise use the real handoff.
                     $selected = strtoupper(trim((string) ($state['selected_product_code'] ?? '')));
-                    $has_manual = $selected !== '' ? !empty($manual_excerpt_codes[$selected]) : !empty($manual_excerpt_codes);
+                    $answer_codes = LISUN_Online_Chat_After_Sale::focus_codes($final, $state['order']['items'] ?? [],
+                        $selected !== '' ? 2 : 1, false);
+                    if (empty($answer_codes)) {
+                        $has_manual = $selected !== '' ? !empty($manual_excerpt_codes[$selected]) : !empty($manual_excerpt_codes);
+                    } else {
+                        $has_manual = true;
+                        foreach ($answer_codes as $answer_code) {
+                            if (empty($manual_excerpt_codes[strtoupper((string) $answer_code)])) {
+                                $has_manual = false;
+                                break;
+                            }
+                        }
+                    }
                     $allowed = $has_manual;
                     if (!$has_manual) {
-                        if (!$manual_attempted && !empty($nonmanual_evidence)) {
+                        if (!empty($nonmanual_evidence)) {
                             $verdict = class_exists('LISUN_Chat_NL_Judge')
                                 ? LISUN_Chat_NL_Judge::classify('after_sale_reply_with_nonmanual_evidence', $final, [
                                     'customer_message' => $query,
@@ -188,6 +200,10 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                             $why = $manual_attempted
                                 ? 'search_manual returned has_manual_excerpt=false and no manual excerpt supports this answer'
                                 : 'No manual excerpt was retrieved for this troubleshooting answer';
+                            if (!empty($manual_excerpt_codes)) {
+                                $why .= ' Every device named in the answer needs its own manual excerpt (available for: '
+                                    . implode(', ', array_keys($manual_excerpt_codes)) . ')';
+                            }
                             $messages[] = ['role' => 'user', 'content' => 'VALIDATION ERROR: ' . $why . '. '
                                 . 'Only a short clarification question for missing information or a brief nontechnical conversational reply is allowed, or call request_human_support. Do not give troubleshooting steps or advice.'];
                             continue;
@@ -222,7 +238,6 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                 $ok = !empty($result['ok']);
                 if ($name === 'search_manual' && $ok && array_key_exists('has_manual_excerpt', $result)) {
                     $manual_attempted = true;
-                    $nonmanual_evidence = [];
                     $code = strtoupper(trim((string) ($result['product_code'] ?? '')));
                     if ($code === '') $code = strtoupper(trim((string) ($state['selected_product_code'] ?? '')));
                     if (!empty($result['has_manual_excerpt'])) $manual_excerpt_codes[$code] = true;
@@ -230,7 +245,8 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                     $nonmanual_evidence[] = ['tool' => $name, 'result' => $result];
                 }
                 $sources = self::merge_sources($sources, $called['sources'] ?? []);
-                $evidence[] = "\nTOOL {$name}\n" . json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                $guard_evidence = self::after_sale_guard_evidence($name, $result);
+                if ($guard_evidence !== '') $evidence[] = $guard_evidence;
                 $event = ['channel' => 'after_sale', 'step' => $step, 'name' => $name, 'ok' => $ok,
                     'ms' => (int) round((microtime(true) - $started) * 1000)];
                 if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::tool('after_sale_verified', $step, $name, $args, $result, $event['ms']);
@@ -319,6 +335,34 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
             $rows[] = ['position' => $i + 1, 'code' => (string) ($it['code'] ?? ''), 'name' => (string) ($it['name'] ?? '')];
         }
         return json_encode(['verified_order_items' => $rows], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+
+    /**
+     * Only verified order fields and retrieved records may authorize a model
+     * code. Tool results also contain query/note/message echoes controlled by
+     * the model; those are never evidence that an invented SKU exists.
+     */
+    private static function after_sale_guard_evidence($name, array $result) {
+        if (empty($result['ok'])) return '';
+        if ($name === 'get_order_items') {
+            $items = [];
+            foreach ((array) ($result['items'] ?? []) as $it) {
+                if (!is_array($it)) continue;
+                $items[] = ['position' => $it['position'] ?? null, 'code' => (string) ($it['code'] ?? ''),
+                    'name' => (string) ($it['name'] ?? '')];
+            }
+            $payload = ['items' => $items];
+        } elseif ($name === 'get_warranty') {
+            $payload = array_intersect_key($result, array_flip(['product_code', 'warranty_text', 'state', 'until', 'base_date', 'basis']));
+        } elseif ($name === 'get_download_links') {
+            $payload = array_intersect_key($result, array_flip(['product_code', 'links']));
+        } elseif ($name === 'search_manual') {
+            $payload = array_intersect_key($result, array_flip(['product_code', 'has_manual_excerpt', 'manual_context']));
+        } else {
+            return '';
+        }
+        $json = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        return $json === false ? '' : "TOOL {$name} verified data (excludes request query/note/message metadata)\n" . $json;
     }
 
     private static function execute_tool($name, array $args, $sid, array &$state, &$profile, array $history, $query) {

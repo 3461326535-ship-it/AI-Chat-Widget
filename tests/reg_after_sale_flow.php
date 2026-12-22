@@ -1087,13 +1087,13 @@ verify_step(!str_contains($r['response'], "don't need the PI") && !str_contains(
     'unverified gate guard rejects "no PI needed" advice and requires the model to correct it');
 
 // Codex review: an unverified PI-compliant reply still cannot promise to stop contact.
-judge_sequence('contact_promise', ['promises_no_contact', 'promises_no_contact', 'does_not_promise']);
+judge_sequence('contact_promise', ['promises_no_contact']);
 LISUN_Online_Chat_LLM_Failover::$toolTurns = [
     after_final_turn('We will not email or call you again. Please provide your PILS PI so we can verify the order.'),
 ];
 $r = turn('Please help me with my order PI.');
 verify_step(!str_contains($r['response'], 'email or call you again')
-    && str_contains($r['response'], 'PILS PI'),
+    && $r['response'] === 'Thank you for your message.',
     'unverified loop strips contact promises from PI-compliant replies');
 
 // PR #10 review P1: a tool-loop final answer must pass the existing security gate.
@@ -1318,6 +1318,65 @@ $st = $as::get_state('test');
 verify_step(!str_contains($r['response'], 'fuse') && ($st['flow']['stage'] ?? '') === 'handoff'
     && ($st['flow']['handoff_reason'] ?? '') === 'manual_cannot_answer',
     'PR10 follow-up: manual evidence is tracked per device (AA-1 excerpt does not cover AA-12)');
+
+// Codex review: the device actually named in the answer needs its own excerpt.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-1';
+$st['flow'] = ['stage' => 'describe'];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'AA-1 manual', 'section' => 'Power', 'content' => 'Check the AA-1 power switch.',
+    'codes' => ['AA-1'], 'manual_url' => '', 'score' => 0.9,
+]];
+LISUN_Online_Chat_Manual_Index::$searchCount = 0;
+LISUN_Online_Chat_Manual_Index::$hitsOnce = false;
+$prev_max = $as_options['lisun_online_aftersale_tool_loop_max_steps'] ?? null;
+$as_options['lisun_online_aftersale_tool_loop_max_steps'] = 3;
+judge_label('actionable_advice');
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('manAA1wrong', 'search_manual', ['query' => 'power switch', 'product_code' => 'AA-1']),
+    after_final_turn('For AA-12, check the power supply fuse and replace it if blown.'),
+    after_final_turn('For AA-12, check the power supply fuse and replace it if blown.'),
+];
+$r = turn('The screen is still black.');
+judge_label('clarification');
+if ($prev_max === null) unset($as_options['lisun_online_aftersale_tool_loop_max_steps']);
+else $as_options['lisun_online_aftersale_tool_loop_max_steps'] = $prev_max;
+$st = $as::get_state('test');
+verify_step(!str_contains($r['response'], 'fuse') && ($st['flow']['stage'] ?? '') === 'handoff'
+    && ($st['flow']['handoff_reason'] ?? '') === 'manual_cannot_answer'
+    && ($st['selected_product_code'] ?? '') === 'AA-1',
+    'Codex review: answer naming another device needs that device own manual excerpt');
+
+// Codex review: a manual miss must not hide later verified download evidence.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-12';
+$st['flow'] = ['stage' => 'describe'];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_Manual_Index::$hits = [];
+LISUN_Online_Chat_Manual_Index::$software = ['- AA-12: https://example.test/aa12-software'];
+$prev_max = $as_options['lisun_online_aftersale_tool_loop_max_steps'] ?? null;
+$as_options['lisun_online_aftersale_tool_loop_max_steps'] = 3;
+judge_label('actionable_advice');
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('miss_then_dl', 'search_manual', ['query' => 'black screen', 'product_code' => 'AA-12']),
+    after_tool_turn('dl_after_miss', 'get_download_links', ['product_code' => 'AA-12']),
+    after_final_turn('Open https://example.test/aa12-software to download the software.'),
+];
+$r = turn('The screen is still black. Where can I download the software?');
+judge_label('clarification');
+if ($prev_max === null) unset($as_options['lisun_online_aftersale_tool_loop_max_steps']);
+else $as_options['lisun_online_aftersale_tool_loop_max_steps'] = $prev_max;
+$st = $as::get_state('test');
+verify_step(str_contains($r['response'], 'https://example.test/aa12-software')
+    && ($st['flow']['stage'] ?? '') !== 'handoff',
+    'Codex review: verified download link is usable after a manual-search miss');
 
 // PR #10 follow-up: a grounded download-link sentence is not a procedure requiring manual excerpt.
 LISUN_Online_Chat_Manual_Index::$hits = [];

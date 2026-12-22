@@ -4,6 +4,7 @@ final class LISUN_Chat_Timing {
     private static $steps = null;
 
     public static function request(callable $run) {
+        if (class_exists('LISUN_Chat_NL_Judge')) LISUN_Chat_NL_Judge::begin_request();
         self::$steps = [];
         try {
             return self::measure('total', $run);
@@ -12,6 +13,7 @@ final class LISUN_Chat_Timing {
             self::$steps = null;
             if (defined('WP_DEBUG_LOG') && WP_DEBUG_LOG) error_log('[LISUN Chat] ms ' . json_encode($steps));
             if (function_exists('do_action')) do_action('lisun_chat_timing_ms', $steps);
+            if (class_exists('LISUN_Chat_NL_Judge')) LISUN_Chat_NL_Judge::end_request();
         }
     }
 
@@ -233,15 +235,9 @@ final class LISUN_Chat_Reply {
         if (trim($text) === '' || !class_exists('LISUN_Chat_NL_Judge')) return $text;
         $whole = LISUN_Chat_NL_Judge::classify('contact_promise', $text);
         if (($whole['label'] ?? 'uncertain') === 'does_not_promise') return $text;
-        $sentences = preg_split('/(?<=[。！？])|(?<=[.!?])\s+|\n+/u', $text);
-        $kept = [];
-        foreach ((array) $sentences as $s) {
-            $s = trim((string) $s);
-            if ($s === '') continue;
-            $v = LISUN_Chat_NL_Judge::classify('contact_promise', $s);
-            if (($v['label'] ?? 'uncertain') === 'does_not_promise') $kept[] = $s;
-        }
-        return trim(implode(' ', $kept)) ?: (preg_match('/\p{Han}/u', $text) ? '好的，感谢您的留言。' : 'Thank you for your message.');
+        // One judge call per reply, never one per sentence. If the verdict is
+        // uncertain, oversized or a promise, send only a safe acknowledgement.
+        return preg_match('/\p{Han}/u', $text) ? '好的，感谢您的留言。' : 'Thank you for your message.';
     }
     private const COPY = [
         'widget_close_msg' => ['222b50d7788c791ceec31cfa3fc948e2b872e47d21d4c1949b24da384e5edd38', 'Thanks for getting in touch. You can start a new chat whenever you need us.'],

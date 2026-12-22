@@ -8,6 +8,28 @@
 final class LISUN_Chat_NL_Judge {
     /** Tests/tools may replace the classifier: callable($task, $text, $context): array|string|null. */
     public static $classifier = null;
+    private const MAX_CALLS_PER_REQUEST = 12;
+    private const MAX_MS_PER_REQUEST = 15000;
+    private static $request_started = 0.0;
+    private static $request_calls = 0;
+
+    public static function begin_request() {
+        self::$request_started = microtime(true);
+        self::$request_calls = 0;
+    }
+
+    public static function end_request() {
+        self::$request_started = 0.0;
+        self::$request_calls = 0;
+    }
+
+    private static function claim_budget() {
+        if (self::$request_started <= 0.0) self::begin_request();
+        if (self::$request_calls >= self::MAX_CALLS_PER_REQUEST) return false;
+        if ((microtime(true) - self::$request_started) * 1000 >= self::MAX_MS_PER_REQUEST) return false;
+        self::$request_calls++;
+        return true;
+    }
 
     private static function labels($task) {
         if ($task === 'manual_reply_without_evidence') {
@@ -134,6 +156,12 @@ final class LISUN_Chat_NL_Judge {
             }
             return ['label' => 'uncertain', 'ok' => false, 'source' => 'too_long'];
         }
+        if (!is_callable(self::$classifier) && class_exists('LISUN_Online_Chat_LLM_Failover') && !self::claim_budget()) {
+            if (class_exists('LISUN_Chat_Trace')) {
+                LISUN_Chat_Trace::event('nl_judge', ['task' => $task, 'label' => 'uncertain', 'source' => 'budget', 'ms' => 0]);
+            }
+            return ['label' => 'uncertain', 'ok' => false, 'source' => 'budget'];
+        }
         $text = $full_text;
         $label = 'uncertain';
         $source = 'unavailable';
@@ -198,6 +226,10 @@ final class LISUN_Chat_NL_Judge {
         $fields = [];
         $source = 'unavailable';
         $start = microtime(true);
+        if (!is_callable(self::$classifier) && class_exists('LISUN_Online_Chat_LLM_Failover') && !self::claim_budget()) {
+            if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::event('nl_judge', ['task' => 'stage_collected', 'label' => '', 'source' => 'budget', 'ms' => 0]);
+            return [];
+        }
         try {
             $out = null;
             if (is_callable(self::$classifier)) {
@@ -266,6 +298,10 @@ final class LISUN_Chat_NL_Judge {
         $choice = null;
         $source = 'unavailable';
         $start = microtime(true);
+        if (!is_callable(self::$classifier) && class_exists('LISUN_Online_Chat_LLM_Failover') && !self::claim_budget()) {
+            if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::event('nl_judge', ['task' => 'device_choice', 'label' => 'none', 'source' => 'budget', 'ms' => 0]);
+            return null;
+        }
         try {
             $out = null;
             if (is_callable(self::$classifier)) {
