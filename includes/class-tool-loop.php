@@ -71,11 +71,17 @@ final class LISUN_Chat_Tool_Loop {
      * Run the pre-sale loop. Returns a normal chat result array on success, or
      * null so the caller can use the established pre-sale path unchanged.
      */
-    public static function handle_pre_sale($query, array $history, $profile_context, array $images = [], array $documents = []) {
+    public static function handle_pre_sale($query, array $history, $profile_context, array $images = [], array $documents = [], array $profile = []) {
         if (!self::enabled()) return null;
         // Images/documents keep their established ingestion path for now. The
         // first trial covers plain text pre-sales conversations only.
         if (!empty($images) || !empty($documents)) return null;
+        $application = trim((string) ($profile['application'] ?? ''));
+        if ($application !== '' && strpos((string) $profile_context, $application) === false) {
+            $base = trim((string) $profile_context);
+            $profile_context = ($base !== '' ? $base . "\n\n" : '')
+                . "=== SAVED PRE-CHAT FORM REQUIREMENTS ===\n" . mb_substr($application, 0, 1200);
+        }
 
         $llm = new LISUN_Online_Chat_LLM_Failover();
         if (!$llm->has_providers()) return null;
@@ -148,7 +154,7 @@ final class LISUN_Chat_Tool_Loop {
             $new_sources = $called['sources'] ?? [];
             $sources = self::merge_sources($sources, $new_sources);
 
-            $evidence[] = "\nTOOL {$name}\n" . json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            $evidence[] = self::guard_evidence($name, $result);
             $event = ['step' => $step, 'name' => $name, 'ok' => $ok,
                 'ms' => (int) round((microtime(true) - $started) * 1000)];
             if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::tool('pre_sale', $step, $name, $args, $result, $event['ms']);
@@ -228,7 +234,7 @@ final class LISUN_Chat_Tool_Loop {
                 $result = $called['result'];
                 $ok = !empty($result['ok']);
                 $sources = self::merge_sources($sources, $called['sources'] ?? []);
-                $evidence[] = "\nTOOL {$name}\n" . json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                $evidence[] = self::guard_evidence($name, $result);
                 $event = ['step' => $step, 'name' => $name, 'ok' => $ok,
                     'ms' => (int) round((microtime(true) - $started) * 1000)];
                 if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::tool('pre_sale', $step, $name, $args, $result, $event['ms']);
@@ -351,6 +357,27 @@ final class LISUN_Chat_Tool_Loop {
         return ['result' => ['ok' => false, 'error' => 'unknown_tool',
             'message' => 'That tool is not available. Use search_products, get_product_details or search_knowledge.'],
             'sources' => []];
+    }
+
+    /**
+     * Context for the unverified-model guard must contain retrieved records only.
+     * Result.query/note echo model-controlled inputs and cannot ground a SKU.
+     */
+    private static function guard_evidence($name, array $result) {
+        if (empty($result['ok'])) return '';
+        if ($name === 'search_products' || $name === 'search_knowledge') {
+            $rows = [];
+            foreach ((array) ($result['results'] ?? []) as $row) {
+                if (is_array($row)) $rows[] = $row;
+            }
+            $payload = ['results' => $rows];
+        } elseif ($name === 'get_product_details') {
+            $payload = array_intersect_key($result, array_flip(['code', 'name', 'category', 'url', 'record']));
+        } else {
+            return '';
+        }
+        $json = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        return $json === false ? '' : "TOOL {$name} retrieved records (authoritative evidence; excludes request query/note metadata)\n" . $json;
     }
 
     private static function tool_search_products(array $args) {

@@ -161,12 +161,15 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                     // troubleshooting answer. This is the same hard gate as the
                     // old engine_answer: no manual body, no answer — retry with
                     // another query, otherwise use the real handoff.
-                    if ($manual_no_excerpt && !$manual_excerpt_seen) {
+                    if (!$manual_excerpt_seen && ($manual_no_excerpt || self::response_offers_procedure($final))) {
                         if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::guard('after_sale_verified', $step, true, 'manual_evidence_required');
                         if ($step < $max) {
                             $messages[] = ['role' => 'assistant', 'content' => $final];
-                            $messages[] = ['role' => 'user', 'content' => 'VALIDATION ERROR: search_manual returned has_manual_excerpt=false and no manual excerpt supports this answer. '
-                                . 'Do not give troubleshooting steps or a procedure. Call search_manual again with a different query, or call request_human_support.'];
+                            $why = $manual_no_excerpt
+                                ? 'search_manual returned has_manual_excerpt=false and no manual excerpt supports this answer'
+                                : 'No manual excerpt was retrieved for this troubleshooting answer';
+                            $messages[] = ['role' => 'user', 'content' => 'VALIDATION ERROR: ' . $why . '. '
+                                . 'Do not give troubleshooting steps or a procedure. Call search_manual and use a returned manual excerpt, or call request_human_support.'];
                             continue;
                         }
                         return LISUN_Online_Chat_After_Sale::manual_cannot_answer_handoff_for_tool(
@@ -330,15 +333,12 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
     }
 
     private static function tool_warranty($sid, array &$state, array $args, $query = '') {
-        $code = self::clean_text($args['product_code'] ?? '', 120);
-        if ($code !== '') {
-            $found = self::order_code($state, $code);
-            if ($found === null) return self::not_on_order($code, $state);
-            $code = $found;
-            if (($state['selected_product_code'] ?? '') === '' && count($state['order']['items'] ?? []) > 1
-                && !in_array($code, self::explicit_device_codes($query, $state), true)) {
-                return self::device_unconfirmed('get_warranty', $state);
-            }
+        $requested = self::clean_text($args['product_code'] ?? '', 120);
+        $code = '';
+        if ($requested !== '') {
+            $pick = self::pick_code($state, $requested, 'get_warranty', $query);
+            if (!empty($pick['error'])) return $pick['response'];
+            $code = $pick['code'];
             LISUN_Online_Chat_After_Sale::select_product_for_tool($sid, $state, $code);
         }
         $w = $state['warranty'] ?? null;
@@ -608,6 +608,19 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
             if (preg_match($pattern, (string) $text)) return true;
         }
         return self::unverified_without_pi_bypass((string) $text);
+    }
+
+    /** A final that reads as a procedure needs a manual excerpt even if the model skipped the lookup. */
+    private static function response_offers_procedure($text) {
+        $sentences = preg_split('/(?<=[.!?])\s+|\n+/u', trim((string) $text));
+        $verbs = 'check|try|inspect|clean|reset|restart|reboot|replace|remove|disconnect|reconnect|connect|unplug|plug|turn\\s+(?:off|on)|switch\\s+(?:off|on)|press|hold|measure|adjust|tighten|loosen|install|reinstall|update|enable|disable|open|close|verify|ensure';
+        foreach ((array) $sentences as $sentence) {
+            $sentence = trim($sentence);
+            if ($sentence === '' || preg_match('/\?\s*$/u', $sentence)) continue;
+            if (preg_match('/\b(?:' . $verbs . ')\b/i', $sentence)) return true;
+            if (preg_match('/(?:检查|尝试|更换|拆下|拔掉|插上|打开|关闭|按下|测量|调节|拧紧|松开|安装|重装|重启|复位|清理|确保)/u', $sentence)) return true;
+        }
+        return false;
     }
 
     /**

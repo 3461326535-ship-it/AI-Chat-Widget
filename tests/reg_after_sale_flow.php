@@ -1184,6 +1184,51 @@ verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12'
     && str_contains($r['response'], 'AA-12'),
     'PR10 follow-up: an explicit customer device choice still permits the switch');
 
+// PR #10 follow-up: skipping search_manual cannot bypass the manual evidence gate.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-12';
+$st['flow'] = ['stage' => 'describe'];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_Manual_Index::$hits = [];
+$prev_max = $as_options['lisun_online_aftersale_tool_loop_max_steps'] ?? null;
+$as_options['lisun_online_aftersale_tool_loop_max_steps'] = 2;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_final_turn('Check the power supply fuse and replace it if blown.'),
+    after_final_turn('Check the power supply fuse and replace it if blown.'),
+];
+$sent_before = LISUN_Online_Chat_Email::$sent;
+$r = turn('The screen is still black.');
+if ($prev_max === null) unset($as_options['lisun_online_aftersale_tool_loop_max_steps']);
+else $as_options['lisun_online_aftersale_tool_loop_max_steps'] = $prev_max;
+$st = $as::get_state('test');
+$no_search_msgs = json_encode(LISUN_Online_Chat_LLM_Failover::$lastToolMessages, JSON_UNESCAPED_UNICODE);
+verify_step(!str_contains($r['response'], 'fuse')
+    && str_contains($no_search_msgs, 'VALIDATION ERROR') && str_contains($no_search_msgs, 'No manual excerpt was retrieved')
+    && ($st['flow']['stage'] ?? '') === 'handoff' && ($st['flow']['handoff_reason'] ?? '') === 'manual_cannot_answer'
+    && LISUN_Online_Chat_Email::$sent === $sent_before + 1,
+    'PR10 follow-up: procedural advice without calling search_manual is also blocked and hands off');
+
+// PR #10 follow-up: warranty tool also cannot switch the selected device.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-1';
+$st['flow'] = ['stage' => 'describe'];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('wbadswitch', 'get_warranty', ['product_code' => 'AA-12']),
+    after_final_turn('You are currently on AA-1. Would you like to switch devices?'),
+];
+$r = turn('Is it still under warranty?');
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+verify_step(str_contains(($last['content'] ?? ''), 'device_locked')
+    && ($as::get_state('test')['selected_product_code'] ?? '') === 'AA-1',
+    'PR10 follow-up: get_warranty cannot switch the confirmed device without an explicit customer choice');
+
 LISUN_Online_Chat_Manual_Index::$software = [];
 LISUN_Online_Chat_Manual_Index::$hits = [];
 $as_options['lisun_online_aftersale_tool_loop'] = 'off';

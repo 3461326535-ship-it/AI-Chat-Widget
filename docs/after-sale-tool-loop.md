@@ -35,7 +35,9 @@ old path in this first version.
 - `search_manual(query, product_code?)` — reuses `After_Sale::manual_context` restricted to
   the selected order item; returns `has_manual_excerpt`. An outline/no hit is not evidence:
   after a no-excerpt result a final troubleshooting answer is rejected server-side (not merely
-  by prompt); the loop retries or uses the real `manual_cannot_answer` handoff at the step cap.
+  by prompt); the same gate also catches procedure-like final text when the model skips the
+  lookup — no excerpt means retry, then the real `manual_cannot_answer` handoff at the step cap.
+  Non-procedural replies can still return without a lookup.
 - `get_download_links(product_code?)` — the software links recorded in that item's manual
   metadata. Never invents a link. If none exists, it reuses the old handoff branch and actually
   triggers the existing technical-team notification (same as the old download-missing path).

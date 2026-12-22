@@ -507,7 +507,7 @@ class LISUN_Online_Chat_API {
         if ($consult_type !== 'after_sale' && class_exists('LISUN_Chat_Tool_Loop')
             && LISUN_Chat_Tool_Loop::enabled()) {
             $tool_reply = LISUN_Chat_Tool_Loop::handle_pre_sale(
-                $effective_query, $history, $profile_ctx, $images, $documents
+                $effective_query, $history, $profile_ctx, $images, $documents, $profile
             );
             if (is_array($tool_reply)) {
                 LISUN_Online_Chat_Session::add_message($sid, 'assistant',

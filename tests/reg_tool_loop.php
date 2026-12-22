@@ -183,6 +183,43 @@ check_tool(str_contains($tools_msgs[0]['content'], 'SC-015') && str_contains($to
     'parallel tool results both reach the model');
 check_tool(in_array('SC-015', array_column($r['sources'], 'code'), true), 'native loop still collects sources');
 
+// 6b. An echoed search query is not authoritative evidence for inventing a SKU.
+reset_loop([
+    '{"type":"tool","name":"search_products","arguments":{"query":"XQ-99999-Z"}}',
+    '{"type":"final","answer":"Use the XQ-99999-Z for this application."}',
+    '{"type":"final","answer":"I could not find a matching product record for that code."}',
+]);
+$r = LISUN_Chat_Tool_Loop::handle_pre_sale('Do you have a suitable model?', [], '', [], []);
+$retryLast = end(LISUN_Online_Chat_LLM_Failover::$calls[2]['messages']);
+check_tool(is_array($r) && !str_contains($r['response'], 'XQ-99999-Z') && str_contains($r['response'], 'could not find')
+    && str_contains((string) ($retryLast['content'] ?? ''), 'VALIDATION ERROR'),
+    'JSON loop: search query echo cannot ground an invented SKU');
+
+reset_loop([]);
+LISUN_Online_Chat_LLM_Failover::$native_turns = [
+    ['type' => 'tool', 'source' => 'mock', 'calls' => [['id' => 'xq1', 'name' => 'search_products', 'arguments' => ['query' => 'XQ-99999-Z']]],
+        'assistant_message' => ['role' => 'assistant', 'content' => '', 'tool_calls' => [[
+            'id' => 'xq1', 'type' => 'function', 'function' => ['name' => 'search_products', 'arguments' => '{"query":"XQ-99999-Z"}'],
+        ]]]],
+    ['type' => 'final', 'content' => 'Use the XQ-99999-Z for this application.', 'source' => 'mock'],
+    ['type' => 'final', 'content' => 'I could not find a matching product record for that code.', 'source' => 'mock'],
+];
+$r = LISUN_Chat_Tool_Loop::handle_pre_sale('Do you have a suitable model?', [], '', [], []);
+check_tool(is_array($r) && !str_contains($r['response'], 'XQ-99999-Z') && str_contains($r['response'], 'could not find'),
+    'native loop: search query echo cannot ground an invented SKU');
+
+// 6c. The saved form application/requirements reach the pre-sale tool loop.
+reset_loop([]);
+LISUN_Online_Chat_LLM_Failover::$native_turns = [
+    ['type' => 'final', 'content' => 'What are the exact chamber dimensions?', 'source' => 'mock'],
+];
+$r = LISUN_Chat_Tool_Loop::handle_pre_sale('Which chamber fits?', [], '', [], [], [
+    'application' => 'Need a test chamber for samples 900 x 800 x 1000 mm.',
+]);
+$sys = LISUN_Online_Chat_LLM_Failover::$native_calls[0]['system'] ?? '';
+check_tool(str_contains($sys, 'SAVED PRE-CHAT FORM REQUIREMENTS') && str_contains($sys, '900 x 800 x 1000 mm'),
+    'saved application reaches the pre-sale tool loop prompt');
+
 // 7. Mode defaults off and leaves the current path alone.
 $GLOBALS['opts']['lisun_online_presale_tool_loop'] = 'off';
 reset_loop(['{"type":"final","answer":"should not be called"}']);
