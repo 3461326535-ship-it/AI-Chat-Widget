@@ -5,11 +5,22 @@ require_once dirname(__DIR__) . '/includes/class-erp.php';
 require_once dirname(__DIR__) . '/includes/class-after-sale-tool-loop.php';
 require_once dirname(__DIR__) . '/includes/class-nl-judge.php';
 require_once __DIR__ . '/_reflect.php';
+$GLOBALS['judge_labels'] = [
+    'manual_reply_without_evidence' => 'clarification',
+    'unverified_pi_answer' => 'ok',
+    'security_review' => 'safe',
+];
 LISUN_Chat_NL_Judge::$classifier = static function ($task, $text, $context) {
-    return ['label' => 'clarification'];
+    if (!empty($GLOBALS['judge_sequences'][$task])) {
+        return ['label' => array_shift($GLOBALS['judge_sequences'][$task])];
+    }
+    return ['label' => $GLOBALS['judge_labels'][$task] ?? 'uncertain'];
 };
-function judge_label($label) {
-    LISUN_Chat_NL_Judge::$classifier = static function () use ($label) { return ['label' => $label]; };
+function judge_label($label, $task = 'manual_reply_without_evidence') {
+    $GLOBALS['judge_labels'][$task] = $label;
+}
+function judge_sequence($task, array $labels) {
+    $GLOBALS['judge_sequences'][$task] = $labels;
 }
 define('ARRAY_A', 'ARRAY_A');
 define('LISUN_ONLINE_CHAT_DIR', dirname(__DIR__) . '/');
@@ -847,9 +858,11 @@ LISUN_Online_Chat_Manual_Index::$hits = [[
     'codes'=>['AA-12'],'manual_url'=>'','score'=>0.9,
 ]];
 LISUN_Online_Chat_Engine::$nextResponse = 'Install the driver from the software folder, then disable Windows driver signature enforcement.';
+judge_label('needs_review', 'security_review');
 $r = turn('My PC does not detect the device. How do I install the driver?');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff'
     && !str_contains($r['response'], 'signature'), 'driver-signature bypass advice is sent to technical review, not the customer');
+judge_label('safe', 'security_review');
 
 // ── Experimental after-sales tool loop (default off; tests opt in here) ──
 $as_options['lisun_online_aftersale_tool_loop'] = 'active';
@@ -1040,6 +1053,7 @@ verify_step(str_contains(($last['content'] ?? ''), 'tool_unavailable')
     && !str_contains(($last['content'] ?? ''), 'AA-1') && !$as::get_state('test'),
     'unverified agent loop rejects order tools and exposes no order data');
 
+judge_sequence('unverified_pi_answer', ['violation', 'ok']);
 LISUN_Online_Chat_LLM_Failover::$toolTurns = [
     after_final_turn("That's fine — you don't need the PI to get help. What's the instrument doing at the moment?"),
     after_final_turn('A valid PI is required before I can proceed with after-sales support. The PI starts with PILS; you can email a nameplate photo to Sales@Lisungroup.com so our team can help you locate the correct PI.'),
@@ -1062,6 +1076,7 @@ $sent_before = LISUN_Online_Chat_Email::$sent;
 LISUN_Online_Chat_LLM_Failover::$toolTurns = [
     after_final_turn('Install the driver from the software folder, then disable Windows driver signature enforcement.'),
 ];
+judge_label('needs_review', 'security_review');
 $r = turn('My PC does not detect the device. How do I install the driver?');
 $st = $as::get_state('test');
 verify_step(($st['flow']['stage'] ?? '') === 'handoff'
@@ -1069,6 +1084,7 @@ verify_step(($st['flow']['stage'] ?? '') === 'handoff'
     && LISUN_Online_Chat_Email::$sent === $sent_before + 1
     && !str_contains($r['response'], 'signature'),
     'PR10 P1: unsafe tool-loop answer goes through the existing technical-review handoff');
+judge_label('safe', 'security_review');
 
 // PR #10 review P2: a prior upload waiting for device selection must bypass the loop.
 $wpdb->row = null; $profile = []; $lookup = $valid;
@@ -1124,13 +1140,15 @@ verify_step(($st2['selected_product_code'] ?? '') === 'AA-12' && ($st2['flow']['
 
 // PR #10 review round 2 P2: compliance statements with negation are not bypasses.
 $gate_method = lisun_method(LISUN_Chat_After_Sale_Tool_Loop::class, 'unverified_answer_violates_gate');
-verify_step(!$gate_method->invoke(null, 'We cannot proceed without your PI.')
-    && !$gate_method->invoke(null, 'Without a PI, we cannot provide support.')
-    && !$gate_method->invoke(null, "You can't proceed without the PI.")
-    && !$gate_method->invoke(null, 'We are unable to help without the PI.')
-    && $gate_method->invoke(null, "You don't need the PI to get help.")
-    && $gate_method->invoke(null, 'We can help without the PI.'),
-    'PR10 review2 P2: PI-bypass guard ignores negated compliance statements and still catches bypasses');
+judge_label('ok', 'unverified_pi_answer');
+$negated_pass = !$gate_method->invoke(null, 'We cannot proceed without your PI.')
+    && !$gate_method->invoke(null, 'Without a PI, we cannot provide support.');
+judge_label('violation', 'unverified_pi_answer');
+$bypass_caught = $gate_method->invoke(null, "You don't need the PI to get help.")
+    && $gate_method->invoke(null, 'We can help without the PI.');
+judge_label('ok', 'unverified_pi_answer');
+verify_step($negated_pass && $bypass_caught,
+    'PR10 review2 P2: unverified PI gate uses the semantic judge verdicts (ok vs violation)');
 
 // PR #10 follow-up: no manual excerpt may be turned into troubleshooting advice.
 $wpdb->row = null; $profile = []; $lookup = $valid;
@@ -1143,7 +1161,7 @@ $wpdb->row['data'] = json_encode($st);
 LISUN_Online_Chat_Manual_Index::$hits = [];
 $prev_max = $as_options['lisun_online_aftersale_tool_loop_max_steps'] ?? null;
 $as_options['lisun_online_aftersale_tool_loop_max_steps'] = 3;
-LISUN_Chat_NL_Judge::$classifier = static function () { return ['label' => 'actionable_advice']; };
+judge_label('actionable_advice');
 LISUN_Online_Chat_LLM_Failover::$toolTurns = [
     after_tool_turn('mempty', 'search_manual', ['query' => 'screen is black', 'product_code' => 'AA-12']),
     after_final_turn('Pulse el botón de encendido.'),
@@ -1151,7 +1169,7 @@ LISUN_Online_Chat_LLM_Failover::$toolTurns = [
 ];
 $sent_before = LISUN_Online_Chat_Email::$sent;
 $r = turn('The screen is still black.');
-LISUN_Chat_NL_Judge::$classifier = static function () { return ['label' => 'clarification']; };
+judge_label('clarification');
 if ($prev_max === null) unset($as_options['lisun_online_aftersale_tool_loop_max_steps']);
 else $as_options['lisun_online_aftersale_tool_loop_max_steps'] = $prev_max;
 $st = $as::get_state('test');

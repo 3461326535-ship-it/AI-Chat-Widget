@@ -1048,7 +1048,9 @@ class LISUN_Online_Chat_After_Sale {
     }
 
     private static function needs_security_review($text) {
-        return (bool) preg_match('/\b(?:disable|turn\s+off|deactivate|bypass)\b.{0,50}\b(?:driver.{0,20}signature|signature\s+enforcement)\b|(?:禁用|关闭|绕过|取消).{0,12}(?:驱动.{0,6}签名|签名强制)/iu', (string) $text);
+        if (!class_exists('LISUN_Chat_NL_Judge')) return true;
+        $verdict = LISUN_Chat_NL_Judge::classify('security_review', (string) $text);
+        return ($verdict['label'] ?? 'uncertain') !== 'safe';
     }
 
     /** guide → 客户说还没好就继续按手册下一步；手册步骤走完仍不行 → 人工。 */
