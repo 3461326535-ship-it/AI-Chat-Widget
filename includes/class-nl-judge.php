@@ -145,9 +145,14 @@ final class LISUN_Chat_NL_Judge {
             } elseif (class_exists('LISUN_Online_Chat_LLM_Failover')) {
                 $llm = new LISUN_Online_Chat_LLM_Failover();
                 if ($llm->has_providers()) {
+                    $customer_message_tasks = ['acknowledgement', 'confirmation', 'flow_status',
+                        'form_description', 'trivial_query', 'profile_inquiry'];
+                    $is_customer_message = in_array($task, $customer_message_tasks, true);
                     $payload = json_encode([
-                        'customer_message' => mb_substr((string) ($context['customer_message'] ?? ''), 0, 2500),
-                        'candidate_reply' => $text,
+                        'customer_message' => $is_customer_message
+                            ? $text
+                            : mb_substr((string) ($context['customer_message'] ?? ''), 0, 2500),
+                        'candidate_reply' => $is_customer_message ? null : $text,
                         'allowed_evidence' => $context['allowed_evidence'] ?? null,
                         'previous_assistant_message' => mb_substr((string) ($context['previous_assistant_message'] ?? ''), 0, 2500),
                         'history_excerpt' => mb_substr((string) ($context['history_excerpt'] ?? ''), 0, 3000),

@@ -580,6 +580,7 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                     }
                     return null;
                 }
+                $text = LISUN_Chat_Reply::without_contact_promises($text);
                 return ['response' => $text, 'source' => 'after_sale_tool_loop', 'sources' => []];
             }
             if (($out['type'] ?? '') !== 'tool' || empty($out['calls']) || empty($out['assistant_message'])) return null;

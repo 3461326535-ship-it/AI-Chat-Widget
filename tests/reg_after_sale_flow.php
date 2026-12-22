@@ -1086,6 +1086,16 @@ verify_step(!str_contains($r['response'], "don't need the PI") && !str_contains(
     && str_contains($r['response'], 'valid PI is required') && $saw_validation_error && !$as::get_state('test'),
     'unverified gate guard rejects "no PI needed" advice and requires the model to correct it');
 
+// Codex review: an unverified PI-compliant reply still cannot promise to stop contact.
+judge_sequence('contact_promise', ['promises_no_contact', 'promises_no_contact', 'does_not_promise']);
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_final_turn('We will not email or call you again. Please provide your PILS PI so we can verify the order.'),
+];
+$r = turn('Please help me with my order PI.');
+verify_step(!str_contains($r['response'], 'email or call you again')
+    && str_contains($r['response'], 'PILS PI'),
+    'unverified loop strips contact promises from PI-compliant replies');
+
 // PR #10 review P1: a tool-loop final answer must pass the existing security gate.
 $wpdb->row = null; $profile = []; $lookup = $valid;
 LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
