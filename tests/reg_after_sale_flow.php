@@ -7,6 +7,7 @@ require_once dirname(__DIR__) . '/includes/class-nl-judge.php';
 require_once __DIR__ . '/_reflect.php';
 $GLOBALS['judge_labels'] = [
     'manual_reply_without_evidence' => 'clarification',
+    'after_sale_reply_with_nonmanual_evidence' => 'supported',
     'unverified_pi_answer' => 'ok',
     'security_review' => 'safe',
 ];
@@ -1346,6 +1347,68 @@ $r = turn('The screen is still black.');
 verify_step(str_contains($r['response'], 'What error message appears')
     && ($as::get_state('test')['flow']['stage'] ?? '') !== 'handoff',
     'PR10 follow-up: a nonprocedural clarification question is allowed after a manual-search miss');
+
+// Codex review: nontechnical acknowledgements don't need manual evidence.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+judge_label('nontechnical', 'manual_reply_without_evidence');
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [after_final_turn("You're welcome!")];
+$r = turn('Thanks!');
+judge_label('clarification', 'manual_reply_without_evidence');
+verify_step(str_contains($r['response'], 'welcome')
+    && ($as::get_state('test')['flow']['stage'] ?? '') !== 'handoff',
+    'Codex review: nontechnical acknowledgement is allowed without manual evidence');
+
+// Codex review: order-data evidence cannot launder unrelated repair advice.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$prev_max = $as_options['lisun_online_aftersale_tool_loop_max_steps'] ?? null;
+$as_options['lisun_online_aftersale_tool_loop_max_steps'] = 2;
+judge_label('unsupported_or_advice', 'after_sale_reply_with_nonmanual_evidence');
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('items_for_bad', 'get_order_items'),
+    after_final_turn('Check the power supply fuse and replace it if blown.'),
+];
+$r = turn('The screen is still black.');
+if ($prev_max === null) unset($as_options['lisun_online_aftersale_tool_loop_max_steps']);
+else $as_options['lisun_online_aftersale_tool_loop_max_steps'] = $prev_max;
+judge_label('supported', 'after_sale_reply_with_nonmanual_evidence');
+verify_step(!str_contains($r['response'], 'fuse')
+    && ($as::get_state('test')['flow']['stage'] ?? '') === 'handoff',
+    'Codex review: nonmanual tool evidence cannot validate unrelated troubleshooting advice');
+
+// Codex review: oversized replies fail closed instead of only checking a prefix.
+$long_reply = str_repeat('Okay. ', 1400);
+$long_verdict = LISUN_Chat_NL_Judge::classify('manual_reply_without_evidence', $long_reply, []);
+verify_step(($long_verdict['label'] ?? '') === 'uncertain' && ($long_verdict['source'] ?? '') === 'too_long',
+    'Codex review: >5000-char reply is fail-closed (too_long), never a prefix-only verdict');
+
+// Codex review: "first step" must not be treated as an explicit first-device choice.
+$named = $valid;
+$named['order']['items'][0]['name'] = 'Alpha Tester';
+$named['order']['items'][1]['name'] = 'Beta Tester';
+$wpdb->row = null; $profile = []; $lookup = $named;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-12';
+$st['flow'] = ['stage' => 'describe'];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'AA-1 manual', 'section' => 'Power', 'content' => 'Check the AA-1 switch.',
+    'codes' => ['AA-1'], 'manual_url' => '', 'score' => 0.9,
+]];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('ordinal_step', 'search_manual', ['query' => 'first step', 'product_code' => 'AA-1']),
+    after_final_turn('You are on AA-12. Did you mean AA-1?'),
+];
+$r = turn('The first step did not work; the screen is still black.');
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+verify_step(str_contains(($last['content'] ?? ''), 'device_locked')
+    && ($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12',
+    'Codex review: "first step" is not an explicit first-device choice');
 
 LISUN_Online_Chat_Manual_Index::$software = [];
 LISUN_Online_Chat_Manual_Index::$hits = [];

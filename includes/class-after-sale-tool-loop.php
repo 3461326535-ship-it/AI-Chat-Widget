@@ -126,7 +126,7 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
         $sources = [];
         $manual_excerpt_codes = [];
         $manual_attempted = false;
-        $nonmanual_evidence = false;
+        $nonmanual_evidence = [];
 
         for ($step = 1; $step <= $max; $step++) {
             $stepSystem = $system;
@@ -164,23 +164,35 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                     // another query, otherwise use the real handoff.
                     $selected = strtoupper(trim((string) ($state['selected_product_code'] ?? '')));
                     $has_manual = $selected !== '' ? !empty($manual_excerpt_codes[$selected]) : !empty($manual_excerpt_codes);
-                    $has_evidence = $has_manual || (!$manual_attempted && $nonmanual_evidence);
-                    if (!$has_evidence) {
-                        $verdict = class_exists('LISUN_Chat_NL_Judge')
-                            ? LISUN_Chat_NL_Judge::classify('manual_reply_without_evidence', $final, ['customer_message' => $query])
-                            : ['label' => 'uncertain'];
-                        $clarifies = ($verdict['label'] ?? 'uncertain') === 'clarification';
-                        if (!$clarifies && class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::guard('after_sale_verified', $step, true, 'manual_evidence_required');
-                        if (!$clarifies && $step < $max) {
+                    $allowed = $has_manual;
+                    if (!$has_manual) {
+                        if (!$manual_attempted && !empty($nonmanual_evidence)) {
+                            $verdict = class_exists('LISUN_Chat_NL_Judge')
+                                ? LISUN_Chat_NL_Judge::classify('after_sale_reply_with_nonmanual_evidence', $final, [
+                                    'customer_message' => $query,
+                                    'allowed_evidence' => json_encode($nonmanual_evidence, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                                ])
+                                : ['label' => 'uncertain'];
+                            $allowed = in_array(($verdict['label'] ?? 'uncertain'), ['supported', 'clarification'], true);
+                        } else {
+                            $verdict = class_exists('LISUN_Chat_NL_Judge')
+                                ? LISUN_Chat_NL_Judge::classify('manual_reply_without_evidence', $final, ['customer_message' => $query])
+                                : ['label' => 'uncertain'];
+                            $allowed = in_array(($verdict['label'] ?? 'uncertain'), ['clarification', 'nontechnical'], true);
+                        }
+                    }
+                    if (!$allowed) {
+                        if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::guard('after_sale_verified', $step, true, 'manual_evidence_required');
+                        if ($step < $max) {
                             $messages[] = ['role' => 'assistant', 'content' => $final];
                             $why = $manual_attempted
                                 ? 'search_manual returned has_manual_excerpt=false and no manual excerpt supports this answer'
                                 : 'No manual excerpt was retrieved for this troubleshooting answer';
                             $messages[] = ['role' => 'user', 'content' => 'VALIDATION ERROR: ' . $why . '. '
-                                . 'Only a short clarification question for missing information is allowed, or call request_human_support. Do not give troubleshooting steps or advice.'];
+                                . 'Only a short clarification question for missing information or a brief nontechnical conversational reply is allowed, or call request_human_support. Do not give troubleshooting steps or advice.'];
                             continue;
                         }
-                        if (!$clarifies) return LISUN_Online_Chat_After_Sale::manual_cannot_answer_handoff_for_tool(
+                        return LISUN_Online_Chat_After_Sale::manual_cannot_answer_handoff_for_tool(
                             $sid, $state, $profile, $history, $query
                         );
                     }
@@ -210,12 +222,12 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                 $ok = !empty($result['ok']);
                 if ($name === 'search_manual' && $ok && array_key_exists('has_manual_excerpt', $result)) {
                     $manual_attempted = true;
-                    $nonmanual_evidence = false;
+                    $nonmanual_evidence = [];
                     $code = strtoupper(trim((string) ($result['product_code'] ?? '')));
                     if ($code === '') $code = strtoupper(trim((string) ($state['selected_product_code'] ?? '')));
                     if (!empty($result['has_manual_excerpt'])) $manual_excerpt_codes[$code] = true;
                 } elseif ($ok && in_array($name, ['get_order_items', 'get_warranty', 'get_download_links'], true)) {
-                    $nonmanual_evidence = true;
+                    $nonmanual_evidence[] = ['tool' => $name, 'result' => $result];
                 }
                 $sources = self::merge_sources($sources, $called['sources'] ?? []);
                 $evidence[] = "\nTOOL {$name}\n" . json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -473,7 +485,7 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
             'fourth' => 3, '4th' => 3, 'fifth' => 4, '5th' => 4, 'last' => count($items) - 1];
         $found = [];
         foreach ($words as $word => $idx) {
-            if (isset($items[$idx]) && preg_match('/(?<![a-z0-9])' . preg_quote($word, '/') . '(?![a-z0-9])/i', (string) $query)) {
+            if (isset($items[$idx]) && preg_match('/(?<![a-z0-9])' . preg_quote($word, '/') . '\s+(?:one|device|instrument|unit|item|product|model)\b/i', (string) $query)) {
                 $found[] = (string) ($items[$idx]['code'] ?? '');
             }
         }
