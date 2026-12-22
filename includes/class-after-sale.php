@@ -1189,6 +1189,11 @@ class LISUN_Online_Chat_After_Sale {
         return self::handoff($sid, $state, $profile, 'technical_review_required');
     }
 
+    /** Manual lookup without an actual excerpt uses the existing hard handoff. */
+    public static function manual_cannot_answer_handoff_for_tool($sid, array $state, &$profile, $history, $query) {
+        return self::handoff($sid, $state, $profile, 'manual_cannot_answer');
+    }
+
     public static function handoff_pending_text() {
         return LISUN_Chat_Reply::message('aftersale_handoff_pending_text');
     }

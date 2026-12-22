@@ -1125,6 +1125,65 @@ verify_step(!$gate_method->invoke(null, 'We cannot proceed without your PI.')
     && $gate_method->invoke(null, 'We can help without the PI.'),
     'PR10 review2 P2: PI-bypass guard ignores negated compliance statements and still catches bypasses');
 
+// PR #10 follow-up: no manual excerpt may be turned into troubleshooting advice.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-12';
+$st['flow'] = ['stage' => 'describe', 'attempts' => 1];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_Manual_Index::$hits = [];
+$prev_max = $as_options['lisun_online_aftersale_tool_loop_max_steps'] ?? null;
+$as_options['lisun_online_aftersale_tool_loop_max_steps'] = 3;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('mempty', 'search_manual', ['query' => 'screen is black', 'product_code' => 'AA-12']),
+    after_final_turn('Check the power supply fuse and replace it if blown.'),
+    after_final_turn('Check the power supply fuse and replace it if blown.'),
+];
+$sent_before = LISUN_Online_Chat_Email::$sent;
+$r = turn('The screen is still black.');
+if ($prev_max === null) unset($as_options['lisun_online_aftersale_tool_loop_max_steps']);
+else $as_options['lisun_online_aftersale_tool_loop_max_steps'] = $prev_max;
+$st = $as::get_state('test');
+$manual_msgs = json_encode(LISUN_Online_Chat_LLM_Failover::$lastToolMessages, JSON_UNESCAPED_UNICODE);
+verify_step(!str_contains($r['response'], 'fuse')
+    && str_contains($manual_msgs, 'VALIDATION ERROR') && str_contains($manual_msgs, 'has_manual_excerpt=false')
+    && ($st['flow']['stage'] ?? '') === 'handoff' && ($st['flow']['handoff_reason'] ?? '') === 'manual_cannot_answer'
+    && LISUN_Online_Chat_Email::$sent === $sent_before + 1,
+    'PR10 follow-up: no manual excerpt blocks advice and ends in the real manual_cannot_answer handoff');
+
+// PR #10 follow-up: after a device is chosen, a tool call cannot silently switch it.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-1';
+$st['flow'] = ['stage' => 'describe'];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'AA manual', 'section' => 'Power', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('badswitch', 'search_manual', ['query' => 'screen is black', 'product_code' => 'AA-12']),
+    after_final_turn('You are currently on AA-1. Did you mean AA-12?'),
+];
+$r = turn('The screen is still black.');
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+verify_step(str_contains(($last['content'] ?? ''), 'device_locked')
+    && ($as::get_state('test')['selected_product_code'] ?? '') === 'AA-1',
+    'PR10 follow-up: a tool cannot switch the confirmed device without an explicit customer choice');
+
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('goodswitch', 'search_manual', ['query' => 'screen is black', 'product_code' => 'AA-12']),
+    after_final_turn('For the AA-12, check the power switch.'),
+];
+$r = turn('Use the AA-12 instead. The screen is still black.');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12'
+    && str_contains($r['response'], 'AA-12'),
+    'PR10 follow-up: an explicit customer device choice still permits the switch');
+
 LISUN_Online_Chat_Manual_Index::$software = [];
 LISUN_Online_Chat_Manual_Index::$hits = [];
 $as_options['lisun_online_aftersale_tool_loop'] = 'off';

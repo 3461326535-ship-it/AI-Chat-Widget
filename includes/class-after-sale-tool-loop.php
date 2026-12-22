@@ -124,6 +124,8 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
         $messages = self::messages($history, $query);
         $evidence = [self::order_evidence($state)];
         $sources = [];
+        $manual_excerpt_seen = false;
+        $manual_no_excerpt = false;
 
         for ($step = 1; $step <= $max; $step++) {
             $stepSystem = $system;
@@ -155,6 +157,22 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                         if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::guard('after_sale_verified', $step, true, 'security_review');
                         return $reviewed;
                     }
+                    // A manual lookup without an actual excerpt cannot support a
+                    // troubleshooting answer. This is the same hard gate as the
+                    // old engine_answer: no manual body, no answer — retry with
+                    // another query, otherwise use the real handoff.
+                    if ($manual_no_excerpt && !$manual_excerpt_seen) {
+                        if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::guard('after_sale_verified', $step, true, 'manual_evidence_required');
+                        if ($step < $max) {
+                            $messages[] = ['role' => 'assistant', 'content' => $final];
+                            $messages[] = ['role' => 'user', 'content' => 'VALIDATION ERROR: search_manual returned has_manual_excerpt=false and no manual excerpt supports this answer. '
+                                . 'Do not give troubleshooting steps or a procedure. Call search_manual again with a different query, or call request_human_support.'];
+                            continue;
+                        }
+                        return LISUN_Online_Chat_After_Sale::manual_cannot_answer_handoff_for_tool(
+                            $sid, $state, $profile, $history, $query
+                        );
+                    }
                     return [
                         'response' => $final,
                         'source' => 'after_sale_tool_loop',
@@ -179,6 +197,10 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                 }
                 $result = $called['result'];
                 $ok = !empty($result['ok']);
+                if ($name === 'search_manual' && $ok && array_key_exists('has_manual_excerpt', $result)) {
+                    if (!empty($result['has_manual_excerpt'])) $manual_excerpt_seen = true;
+                    else $manual_no_excerpt = true;
+                }
                 $sources = self::merge_sources($sources, $called['sources'] ?? []);
                 $evidence[] = "\nTOOL {$name}\n" . json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
                 $event = ['channel' => 'after_sale', 'step' => $step, 'name' => $name, 'ok' => $ok,
@@ -387,9 +409,17 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
             $found = self::order_code($state, $requested);
             if ($found === null) return ['error' => 'not_on_order',
                 'response' => self::not_on_order($requested, $state)];
-            if (($state['selected_product_code'] ?? '') === '' && count($state['order']['items'] ?? []) > 1
-                && !in_array($found, self::explicit_device_codes($query, $state), true)) {
+            $selected = (string) ($state['selected_product_code'] ?? '');
+            $explicit = self::explicit_device_codes($query, $state);
+            if ($selected === '' && count($state['order']['items'] ?? []) > 1
+                && !in_array($found, $explicit, true)) {
                 return ['error' => 'device_unconfirmed', 'response' => self::device_unconfirmed($tool, $state)];
+            }
+            // A chosen device is sticky. The model may not silently move the
+            // conversation to another device just because it passed a different
+            // product_code; the customer must identify that device in their message.
+            if ($selected !== '' && $selected !== $found && !in_array($found, $explicit, true)) {
+                return ['error' => 'device_locked', 'response' => self::device_locked($tool, $state, $found)];
             }
             return ['code' => $found];
         }
@@ -410,6 +440,14 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
         return ['result' => ['ok' => false, 'tool' => $tool, 'error' => 'device_unconfirmed',
             'message' => 'The order has multiple devices and the customer has not identified which one in this message. '
                 . 'Do not assume the first item. Ask a short question naming the choices: ' . implode(', ', $codes)],
+            'sources' => []];
+    }
+
+    private static function device_locked($tool, array $state, $attempted) {
+        $selected = (string) ($state['selected_product_code'] ?? '');
+        return ['result' => ['ok' => false, 'tool' => $tool, 'error' => 'device_locked',
+            'message' => "The current device is {$selected}. The customer did not explicitly identify a different device in this message. "
+                . "Do not switch to {$attempted}; continue with {$selected}, or ask one short question naming the devices if needed."],
             'sources' => []];
     }
 

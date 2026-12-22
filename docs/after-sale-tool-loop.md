@@ -33,16 +33,21 @@ old path in this first version.
 - `get_order_items` — position, exact code and name only; no price/cost/ERP internals.
 - `get_warranty(product_code?)` — the warranty already computed from the verified order.
 - `search_manual(query, product_code?)` — reuses `After_Sale::manual_context` restricted to
-  the selected order item; returns `has_manual_excerpt`. An outline/no hit is not evidence.
+  the selected order item; returns `has_manual_excerpt`. An outline/no hit is not evidence:
+  after a no-excerpt result a final troubleshooting answer is rejected server-side (not merely
+  by prompt); the loop retries or uses the real `manual_cannot_answer` handoff at the step cap.
 - `get_download_links(product_code?)` — the software links recorded in that item's manual
   metadata. Never invents a link. If none exists, it reuses the old handoff branch and actually
   triggers the existing technical-team notification (same as the old download-missing path).
 - `request_human_support(reason)` — the existing real handoff/mail workflow; response is terminal.
 
-A supplied product code must belong to this verified order. If there are multiple devices and
-the customer has not identified one by code, name/ordinal, a guessed product code is rejected
-(`device_unconfirmed`) instead of silently picking the first item. A valid code used by a tool
-becomes `selected_product_code` (also resetting the old stage to describe for the fallback path).
+A supplied product code must belong to this verified order. Before a device is chosen, if there
+are multiple devices and the customer has not identified one by code, name/ordinal, a guessed
+product code is rejected (`device_unconfirmed`) instead of silently picking the first item.
+Once chosen, `selected_product_code` is sticky: a tool may use only that code unless the
+customer's current message explicitly names another order device; a model-only switch gets
+`device_locked` and does not change the saved selection. A valid explicit choice becomes
+`selected_product_code` (also resetting the old stage to describe for the fallback path).
 An explicit known model outside the order is refused by the same precheck as the old route.
 Model codes are compared through `Model_Tokens::normalise()` (case/punctuation-insensitive), so
 the customer's `ESD-61000-2` matches order code `ESD61000-2`; a genuinely different code such
