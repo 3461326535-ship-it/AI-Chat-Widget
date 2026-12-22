@@ -1275,6 +1275,44 @@ verify_step(str_contains($r['response'], 'https://example.test/aa12-software')
     && !str_contains($r['response'], 'passed this') && ($as::get_state('test')['flow']['stage'] ?? '') !== 'handoff',
     'PR10 follow-up: a grounded download-link reply is not rejected by the procedure gate');
 
+// PR #10 follow-up: a procedural request phrased as a question is still procedural.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-12';
+$st['flow'] = ['stage' => 'describe'];
+$wpdb->row['data'] = json_encode($st);
+$prev_max = $as_options['lisun_online_aftersale_tool_loop_max_steps'] ?? null;
+$as_options['lisun_online_aftersale_tool_loop_max_steps'] = 2;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_final_turn('Could you check the power supply fuse and replace it if blown?'),
+    after_final_turn('Could you check the power supply fuse and replace it if blown?'),
+];
+$r = turn('The screen is still black.');
+if ($prev_max === null) unset($as_options['lisun_online_aftersale_tool_loop_max_steps']);
+else $as_options['lisun_online_aftersale_tool_loop_max_steps'] = $prev_max;
+verify_step(!str_contains($r['response'], 'fuse') && ($as::get_state('test')['flow']['stage'] ?? '') === 'handoff',
+    'PR10 follow-up: a procedural question without manual evidence is blocked');
+
+// PR #10 follow-up: after a miss, a harmless clarification question is still allowed.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-12';
+$st['flow'] = ['stage' => 'describe'];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_Manual_Index::$hits = [];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('mempty_q', 'search_manual', ['query' => 'screen is black', 'product_code' => 'AA-12']),
+    after_final_turn('What error message appears on the screen?'),
+];
+$r = turn('The screen is still black.');
+verify_step(str_contains($r['response'], 'What error message appears')
+    && ($as::get_state('test')['flow']['stage'] ?? '') !== 'handoff',
+    'PR10 follow-up: a nonprocedural clarification question is allowed after a manual-search miss');
+
 LISUN_Online_Chat_Manual_Index::$software = [];
 LISUN_Online_Chat_Manual_Index::$hits = [];
 $as_options['lisun_online_aftersale_tool_loop'] = 'off';

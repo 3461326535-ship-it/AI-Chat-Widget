@@ -166,7 +166,7 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                     $has_excerpt = $selected !== '' ? !empty($manual_excerpt_codes[$selected]) : !empty($manual_excerpt_codes);
                     $manual_missed = $selected !== '' ? !empty($manual_miss_codes[$selected])
                         : (!empty($manual_miss_codes) && empty($manual_excerpt_codes));
-                    if (!$has_excerpt && ($manual_missed || self::response_offers_procedure($final, $download_urls))) {
+                    if (!$has_excerpt && self::response_offers_procedure($final, $download_urls)) {
                         if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::guard('after_sale_verified', $step, true, 'manual_evidence_required');
                         if ($step < $max) {
                             $messages[] = ['role' => 'assistant', 'content' => $final];
@@ -627,9 +627,10 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
     private static function response_offers_procedure($text, array $download_urls = []) {
         $sentences = preg_split('/(?<=[.!?])\s+|\n+/u', trim((string) $text));
         $verbs = 'check|try|inspect|clean|reset|restart|reboot|replace|remove|disconnect|reconnect|connect|unplug|plug|turn\\s+(?:off|on)|switch\\s+(?:off|on)|press|hold|measure|adjust|tighten|loosen|install|reinstall|update|enable|disable|open|close|verify|ensure';
+        $zh_verbs = '检查|尝试|更换|拆下|拔掉|插上|打开|关闭|按下|测量|调节|拧紧|松开|安装|重装|重启|复位|清理|确保';
         foreach ((array) $sentences as $sentence) {
             $sentence = trim($sentence);
-            if ($sentence === '' || preg_match('/\?\s*$/u', $sentence)) continue;
+            if ($sentence === '') continue;
             if (!empty($download_urls)) {
                 $scan = $sentence;
                 $has_grounded_link = false;
@@ -645,11 +646,17 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                     // through the normal verb check below.
                     $scan = preg_replace('/\b(?:open|visit|click|go\s+to|follow|download|downloading|here|link|url|below|above|the|this|to|and|or|software|file)\b|打开|点击|访问|下载|链接|这个|软件|文件|请/iu', ' ', $scan);
                     if (!preg_match('/\b(?:' . $verbs . ')\b/i', $scan)
-                        && !preg_match('/(?:检查|尝试|更换|拆下|拔掉|插上|打开|关闭|按下|测量|调节|拧紧|松开|安装|重装|重启|复位|清理|确保)/u', $scan)) continue;
+                        && !preg_match('/(?:' . $zh_verbs . ')/u', $scan)) continue;
                 }
             }
+            if (preg_match('/\?\s*$/u', $sentence)) {
+                $request = preg_match('/\b(?:could|can|would|will|might|may)\s+you\s+(?:please\s+)?(?:' . $verbs . ')\b/i', $sentence)
+                    || preg_match('/\bplease\s+(?:' . $verbs . ')\b/i', $sentence)
+                    || preg_match('/(?:请|麻烦|能否|可以).{0,20}(?:' . $zh_verbs . ')/u', $sentence);
+                if (!$request) continue; // information-gathering question, not a repair request
+            }
             if (preg_match('/\b(?:' . $verbs . ')\b/i', $sentence)) return true;
-            if (preg_match('/(?:检查|尝试|更换|拆下|拔掉|插上|打开|关闭|按下|测量|调节|拧紧|松开|安装|重装|重启|复位|清理|确保)/u', $sentence)) return true;
+            if (preg_match('/(?:' . $zh_verbs . ')/u', $sentence)) return true;
         }
         return false;
     }
