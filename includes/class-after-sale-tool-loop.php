@@ -124,8 +124,9 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
         $messages = self::messages($history, $query);
         $evidence = [self::order_evidence($state)];
         $sources = [];
-        $manual_excerpt_seen = false;
-        $manual_no_excerpt = false;
+        $manual_excerpt_codes = [];
+        $manual_miss_codes = [];
+        $download_urls = [];
 
         for ($step = 1; $step <= $max; $step++) {
             $stepSystem = $system;
@@ -161,11 +162,15 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                     // troubleshooting answer. This is the same hard gate as the
                     // old engine_answer: no manual body, no answer — retry with
                     // another query, otherwise use the real handoff.
-                    if (!$manual_excerpt_seen && ($manual_no_excerpt || self::response_offers_procedure($final))) {
+                    $selected = strtoupper(trim((string) ($state['selected_product_code'] ?? '')));
+                    $has_excerpt = $selected !== '' ? !empty($manual_excerpt_codes[$selected]) : !empty($manual_excerpt_codes);
+                    $manual_missed = $selected !== '' ? !empty($manual_miss_codes[$selected])
+                        : (!empty($manual_miss_codes) && empty($manual_excerpt_codes));
+                    if (!$has_excerpt && ($manual_missed || self::response_offers_procedure($final, $download_urls))) {
                         if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::guard('after_sale_verified', $step, true, 'manual_evidence_required');
                         if ($step < $max) {
                             $messages[] = ['role' => 'assistant', 'content' => $final];
-                            $why = $manual_no_excerpt
+                            $why = $manual_missed
                                 ? 'search_manual returned has_manual_excerpt=false and no manual excerpt supports this answer'
                                 : 'No manual excerpt was retrieved for this troubleshooting answer';
                             $messages[] = ['role' => 'user', 'content' => 'VALIDATION ERROR: ' . $why . '. '
@@ -201,8 +206,16 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                 $result = $called['result'];
                 $ok = !empty($result['ok']);
                 if ($name === 'search_manual' && $ok && array_key_exists('has_manual_excerpt', $result)) {
-                    if (!empty($result['has_manual_excerpt'])) $manual_excerpt_seen = true;
-                    else $manual_no_excerpt = true;
+                    $code = strtoupper(trim((string) ($result['product_code'] ?? '')));
+                    if ($code === '') $code = strtoupper(trim((string) ($state['selected_product_code'] ?? '')));
+                    if (!empty($result['has_manual_excerpt'])) $manual_excerpt_codes[$code] = true;
+                    else $manual_miss_codes[$code] = true;
+                }
+                if ($name === 'get_download_links' && $ok) {
+                    foreach ((array) ($result['links'] ?? []) as $link) {
+                        if (!is_string($link) || trim($link) === '') continue;
+                        if (preg_match('#https?://[^\s)]+#i', $link, $url_match)) $download_urls[] = $url_match[0];
+                    }
                 }
                 $sources = self::merge_sources($sources, $called['sources'] ?? []);
                 $evidence[] = "\nTOOL {$name}\n" . json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -611,12 +624,30 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
     }
 
     /** A final that reads as a procedure needs a manual excerpt even if the model skipped the lookup. */
-    private static function response_offers_procedure($text) {
+    private static function response_offers_procedure($text, array $download_urls = []) {
         $sentences = preg_split('/(?<=[.!?])\s+|\n+/u', trim((string) $text));
         $verbs = 'check|try|inspect|clean|reset|restart|reboot|replace|remove|disconnect|reconnect|connect|unplug|plug|turn\\s+(?:off|on)|switch\\s+(?:off|on)|press|hold|measure|adjust|tighten|loosen|install|reinstall|update|enable|disable|open|close|verify|ensure';
         foreach ((array) $sentences as $sentence) {
             $sentence = trim($sentence);
             if ($sentence === '' || preg_match('/\?\s*$/u', $sentence)) continue;
+            if (!empty($download_urls)) {
+                $scan = $sentence;
+                $has_grounded_link = false;
+                foreach ($download_urls as $url) {
+                    if ($url !== '' && strpos($scan, $url) !== false) {
+                        $scan = str_replace($url, ' ', $scan);
+                        $has_grounded_link = true;
+                    }
+                }
+                if ($has_grounded_link) {
+                    // "Open <verified link> to download" is delivery of the link,
+                    // not a troubleshooting procedure. Other wording still goes
+                    // through the normal verb check below.
+                    $scan = preg_replace('/\b(?:open|visit|click|go\s+to|follow|download|downloading|here|link|url|below|above|the|this|to|and|or|software|file)\b|打开|点击|访问|下载|链接|这个|软件|文件|请/iu', ' ', $scan);
+                    if (!preg_match('/\b(?:' . $verbs . ')\b/i', $scan)
+                        && !preg_match('/(?:检查|尝试|更换|拆下|拔掉|插上|打开|关闭|按下|测量|调节|拧紧|松开|安装|重装|重启|复位|清理|确保)/u', $scan)) continue;
+                }
+            }
             if (preg_match('/\b(?:' . $verbs . ')\b/i', $sentence)) return true;
             if (preg_match('/(?:检查|尝试|更换|拆下|拔掉|插上|打开|关闭|按下|测量|调节|拧紧|松开|安装|重装|重启|复位|清理|确保)/u', $sentence)) return true;
         }

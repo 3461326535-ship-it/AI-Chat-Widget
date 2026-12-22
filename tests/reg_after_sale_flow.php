@@ -1229,6 +1229,52 @@ verify_step(str_contains(($last['content'] ?? ''), 'device_locked')
     && ($as::get_state('test')['selected_product_code'] ?? '') === 'AA-1',
     'PR10 follow-up: get_warranty cannot switch the confirmed device without an explicit customer choice');
 
+// PR #10 follow-up: a manual excerpt for AA-1 must not validate advice for AA-12.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-1';
+$st['flow'] = ['stage' => 'describe'];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'AA-1 manual', 'section' => 'Power', 'content' => 'Check the AA-1 power switch.',
+    'codes' => ['AA-1'], 'manual_url' => '', 'score' => 0.9,
+]];
+LISUN_Online_Chat_Manual_Index::$searchCount = 0;
+LISUN_Online_Chat_Manual_Index::$hitsOnce = true;
+$prev_max = $as_options['lisun_online_aftersale_tool_loop_max_steps'] ?? null;
+$as_options['lisun_online_aftersale_tool_loop_max_steps'] = 4;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('manAA1', 'search_manual', ['query' => 'power switch', 'product_code' => 'AA-1']),
+    after_tool_turn('manAA12', 'search_manual', ['query' => 'black screen', 'product_code' => 'AA-12']),
+    after_final_turn('For AA-12, check the power supply fuse and replace it if blown.'),
+    after_final_turn('For AA-12, check the power supply fuse and replace it if blown.'),
+];
+$r = turn('The AA-12 screen is also black.');
+LISUN_Online_Chat_Manual_Index::$hitsOnce = false;
+if ($prev_max === null) unset($as_options['lisun_online_aftersale_tool_loop_max_steps']);
+else $as_options['lisun_online_aftersale_tool_loop_max_steps'] = $prev_max;
+$st = $as::get_state('test');
+verify_step(!str_contains($r['response'], 'fuse') && ($st['flow']['stage'] ?? '') === 'handoff'
+    && ($st['flow']['handoff_reason'] ?? '') === 'manual_cannot_answer',
+    'PR10 follow-up: manual evidence is tracked per device (AA-1 excerpt does not cover AA-12)');
+
+// PR #10 follow-up: a grounded download-link sentence is not a procedure requiring manual excerpt.
+LISUN_Online_Chat_Manual_Index::$hits = [];
+LISUN_Online_Chat_Manual_Index::$software = ['- AA-12: https://example.test/aa12-software'];
+$wpdb->row = null; $profile = []; $lookup = $one;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [after_final_turn('not used')];
+$r = turn('PILS333333');
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('dlopen', 'get_download_links', ['product_code' => 'AA-12']),
+    after_final_turn('Open https://example.test/aa12-software to download the software.'),
+];
+$r = turn('Where can I download the software?');
+verify_step(str_contains($r['response'], 'https://example.test/aa12-software')
+    && !str_contains($r['response'], 'passed this') && ($as::get_state('test')['flow']['stage'] ?? '') !== 'handoff',
+    'PR10 follow-up: a grounded download-link reply is not rejected by the procedure gate');
+
 LISUN_Online_Chat_Manual_Index::$software = [];
 LISUN_Online_Chat_Manual_Index::$hits = [];
 $as_options['lisun_online_aftersale_tool_loop'] = 'off';
