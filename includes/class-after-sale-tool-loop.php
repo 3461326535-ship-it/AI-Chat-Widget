@@ -479,7 +479,8 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
     /** Devices the customer explicitly identified in this message (codes, names, ordinals). */
     private static function explicit_device_codes($query, array $state) {
         $items = $state['order']['items'] ?? [];
-        $codes = LISUN_Online_Chat_After_Sale::focus_codes((string) $query, $items, 1, true);
+        $selected = (string) ($state['selected_product_code'] ?? '');
+        $codes = LISUN_Online_Chat_After_Sale::focus_codes((string) $query, $items, $selected !== '' ? 2 : 1, true);
         if ($codes) return $codes;
         $words = ['first' => 0, '1st' => 0, 'second' => 1, '2nd' => 1, 'third' => 2, '3rd' => 2,
             'fourth' => 3, '4th' => 3, 'fifth' => 4, '5th' => 4, 'last' => count($items) - 1];

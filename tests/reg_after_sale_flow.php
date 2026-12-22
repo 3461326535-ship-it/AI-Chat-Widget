@@ -1410,6 +1410,30 @@ verify_step(str_contains(($last['content'] ?? ''), 'device_locked')
     && ($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12',
     'Codex review: "first step" is not an explicit first-device choice');
 
+// Codex review: one symptom word cannot select another instrument by name.
+$named['order']['items'][0]['name'] = 'Glow Wire Test Apparatus';
+$named['order']['items'][1]['name'] = 'Temperature Test Chamber';
+$wpdb->row = null; $profile = []; $lookup = $named;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-1';
+$st['flow'] = ['stage' => 'describe'];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Temperature manual', 'section' => 'Temperature', 'content' => 'Check the chamber vent.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('temp_switch', 'search_manual', ['query' => 'temperature not rising', 'product_code' => 'AA-12']),
+    after_final_turn('You are on AA-1. Did you mean AA-12?'),
+];
+$r = turn('The temperature will not rise.');
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+verify_step(str_contains(($last['content'] ?? ''), 'device_locked')
+    && ($as::get_state('test')['selected_product_code'] ?? '') === 'AA-1',
+    'Codex review: one symptom word is not an explicit switch to another named device');
+
 LISUN_Online_Chat_Manual_Index::$software = [];
 LISUN_Online_Chat_Manual_Index::$hits = [];
 $as_options['lisun_online_aftersale_tool_loop'] = 'off';
