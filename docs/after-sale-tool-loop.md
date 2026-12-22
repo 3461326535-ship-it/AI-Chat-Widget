@@ -33,11 +33,12 @@ old path in this first version.
 - `get_order_items` — position, exact code and name only; no price/cost/ERP internals.
 - `get_warranty(product_code?)` — the warranty already computed from the verified order.
 - `search_manual(query, product_code?)` — reuses `After_Sale::manual_context` restricted to
-  the selected order item; returns `has_manual_excerpt`. An outline/no hit is not evidence:
-  after a no-excerpt result a final troubleshooting answer is rejected server-side (not merely
-  by prompt); the same gate also catches procedure-like final text when the model skips the
-  lookup — no excerpt means retry, then the real `manual_cannot_answer` handoff at the step cap.
-  Non-procedural replies can still return without a lookup.
+  the selected order item; returns `has_manual_excerpt`. An outline/no hit is not evidence.
+  The server keeps per-device evidence state: with an excerpt for the current device the final
+  answer is allowed; without one (including when the model skips the lookup), only a pure
+  clarification question or the real `manual_cannot_answer` handoff is allowed. A separate
+  fail-closed `LISUN_Chat_NL_Judge` classifies only that borderline reply — it is not a keyword
+  list, has no tools, and any error/timeout/invalid label means "not clarification".
 - `get_download_links(product_code?)` — the software links recorded in that item's manual
   metadata. Never invents a link. If none exists, it reuses the old handoff branch and actually
   triggers the existing technical-team notification (same as the old download-missing path).

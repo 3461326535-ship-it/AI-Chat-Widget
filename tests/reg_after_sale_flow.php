@@ -3,7 +3,14 @@
 require_once dirname(__DIR__) . '/includes/class-after-sale.php';
 require_once dirname(__DIR__) . '/includes/class-erp.php';
 require_once dirname(__DIR__) . '/includes/class-after-sale-tool-loop.php';
+require_once dirname(__DIR__) . '/includes/class-nl-judge.php';
 require_once __DIR__ . '/_reflect.php';
+LISUN_Chat_NL_Judge::$classifier = static function ($task, $text, $context) {
+    return ['label' => 'clarification'];
+};
+function judge_label($label) {
+    LISUN_Chat_NL_Judge::$classifier = static function () use ($label) { return ['label' => $label]; };
+}
 define('ARRAY_A', 'ARRAY_A');
 define('LISUN_ONLINE_CHAT_DIR', dirname(__DIR__) . '/');
 $GLOBALS['as_options'] = [
@@ -1136,22 +1143,24 @@ $wpdb->row['data'] = json_encode($st);
 LISUN_Online_Chat_Manual_Index::$hits = [];
 $prev_max = $as_options['lisun_online_aftersale_tool_loop_max_steps'] ?? null;
 $as_options['lisun_online_aftersale_tool_loop_max_steps'] = 3;
+LISUN_Chat_NL_Judge::$classifier = static function () { return ['label' => 'actionable_advice']; };
 LISUN_Online_Chat_LLM_Failover::$toolTurns = [
     after_tool_turn('mempty', 'search_manual', ['query' => 'screen is black', 'product_code' => 'AA-12']),
-    after_final_turn('Check the power supply fuse and replace it if blown.'),
-    after_final_turn('Check the power supply fuse and replace it if blown.'),
+    after_final_turn('Pulse el botón de encendido.'),
+    after_final_turn('Pulse el botón de encendido.'),
 ];
 $sent_before = LISUN_Online_Chat_Email::$sent;
 $r = turn('The screen is still black.');
+LISUN_Chat_NL_Judge::$classifier = static function () { return ['label' => 'clarification']; };
 if ($prev_max === null) unset($as_options['lisun_online_aftersale_tool_loop_max_steps']);
 else $as_options['lisun_online_aftersale_tool_loop_max_steps'] = $prev_max;
 $st = $as::get_state('test');
 $manual_msgs = json_encode(LISUN_Online_Chat_LLM_Failover::$lastToolMessages, JSON_UNESCAPED_UNICODE);
-verify_step(!str_contains($r['response'], 'fuse')
+verify_step(!str_contains($r['response'], 'Pulse')
     && str_contains($manual_msgs, 'VALIDATION ERROR') && str_contains($manual_msgs, 'has_manual_excerpt=false')
     && ($st['flow']['stage'] ?? '') === 'handoff' && ($st['flow']['handoff_reason'] ?? '') === 'manual_cannot_answer'
     && LISUN_Online_Chat_Email::$sent === $sent_before + 1,
-    'PR10 follow-up: no manual excerpt blocks advice and ends in the real manual_cannot_answer handoff');
+    'PR10 follow-up: no manual excerpt blocks Spanish advice via the semantic judge');
 
 // PR #10 follow-up: after a device is chosen, a tool call cannot silently switch it.
 $wpdb->row = null; $profile = []; $lookup = $valid;
@@ -1195,12 +1204,14 @@ $wpdb->row['data'] = json_encode($st);
 LISUN_Online_Chat_Manual_Index::$hits = [];
 $prev_max = $as_options['lisun_online_aftersale_tool_loop_max_steps'] ?? null;
 $as_options['lisun_online_aftersale_tool_loop_max_steps'] = 2;
+judge_label('actionable_advice');
 LISUN_Online_Chat_LLM_Failover::$toolTurns = [
     after_final_turn('Check the power supply fuse and replace it if blown.'),
     after_final_turn('Check the power supply fuse and replace it if blown.'),
 ];
 $sent_before = LISUN_Online_Chat_Email::$sent;
 $r = turn('The screen is still black.');
+judge_label('clarification');
 if ($prev_max === null) unset($as_options['lisun_online_aftersale_tool_loop_max_steps']);
 else $as_options['lisun_online_aftersale_tool_loop_max_steps'] = $prev_max;
 $st = $as::get_state('test');
@@ -1245,6 +1256,7 @@ LISUN_Online_Chat_Manual_Index::$searchCount = 0;
 LISUN_Online_Chat_Manual_Index::$hitsOnce = true;
 $prev_max = $as_options['lisun_online_aftersale_tool_loop_max_steps'] ?? null;
 $as_options['lisun_online_aftersale_tool_loop_max_steps'] = 4;
+judge_label('actionable_advice');
 LISUN_Online_Chat_LLM_Failover::$toolTurns = [
     after_tool_turn('manAA1', 'search_manual', ['query' => 'power switch', 'product_code' => 'AA-1']),
     after_tool_turn('manAA12', 'search_manual', ['query' => 'black screen', 'product_code' => 'AA-12']),
@@ -1252,6 +1264,7 @@ LISUN_Online_Chat_LLM_Failover::$toolTurns = [
     after_final_turn('For AA-12, check the power supply fuse and replace it if blown.'),
 ];
 $r = turn('The AA-12 screen is also black.');
+judge_label('clarification');
 LISUN_Online_Chat_Manual_Index::$hitsOnce = false;
 if ($prev_max === null) unset($as_options['lisun_online_aftersale_tool_loop_max_steps']);
 else $as_options['lisun_online_aftersale_tool_loop_max_steps'] = $prev_max;
@@ -1285,11 +1298,13 @@ $st['flow'] = ['stage' => 'describe'];
 $wpdb->row['data'] = json_encode($st);
 $prev_max = $as_options['lisun_online_aftersale_tool_loop_max_steps'] ?? null;
 $as_options['lisun_online_aftersale_tool_loop_max_steps'] = 2;
+judge_label('actionable_advice');
 LISUN_Online_Chat_LLM_Failover::$toolTurns = [
     after_final_turn('Could you check the power supply fuse and replace it if blown?'),
     after_final_turn('Could you check the power supply fuse and replace it if blown?'),
 ];
 $r = turn('The screen is still black.');
+judge_label('clarification');
 if ($prev_max === null) unset($as_options['lisun_online_aftersale_tool_loop_max_steps']);
 else $as_options['lisun_online_aftersale_tool_loop_max_steps'] = $prev_max;
 verify_step(!str_contains($r['response'], 'fuse') && ($as::get_state('test')['flow']['stage'] ?? '') === 'handoff',
@@ -1304,6 +1319,7 @@ $st['selected_product_code'] = 'AA-12';
 $st['flow'] = ['stage' => 'describe'];
 $wpdb->row['data'] = json_encode($st);
 LISUN_Online_Chat_Manual_Index::$hits = [];
+judge_label('clarification');
 LISUN_Online_Chat_LLM_Failover::$toolTurns = [
     after_tool_turn('mempty_q', 'search_manual', ['query' => 'screen is black', 'product_code' => 'AA-12']),
     after_final_turn('What error message appears on the screen?'),

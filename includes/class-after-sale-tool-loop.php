@@ -125,8 +125,8 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
         $evidence = [self::order_evidence($state)];
         $sources = [];
         $manual_excerpt_codes = [];
-        $manual_miss_codes = [];
-        $download_urls = [];
+        $manual_attempted = false;
+        $nonmanual_evidence = false;
 
         for ($step = 1; $step <= $max; $step++) {
             $stepSystem = $system;
@@ -163,21 +163,24 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                     // old engine_answer: no manual body, no answer — retry with
                     // another query, otherwise use the real handoff.
                     $selected = strtoupper(trim((string) ($state['selected_product_code'] ?? '')));
-                    $has_excerpt = $selected !== '' ? !empty($manual_excerpt_codes[$selected]) : !empty($manual_excerpt_codes);
-                    $manual_missed = $selected !== '' ? !empty($manual_miss_codes[$selected])
-                        : (!empty($manual_miss_codes) && empty($manual_excerpt_codes));
-                    if (!$has_excerpt && self::response_offers_procedure($final, $download_urls)) {
-                        if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::guard('after_sale_verified', $step, true, 'manual_evidence_required');
-                        if ($step < $max) {
+                    $has_manual = $selected !== '' ? !empty($manual_excerpt_codes[$selected]) : !empty($manual_excerpt_codes);
+                    $has_evidence = $has_manual || (!$manual_attempted && $nonmanual_evidence);
+                    if (!$has_evidence) {
+                        $verdict = class_exists('LISUN_Chat_NL_Judge')
+                            ? LISUN_Chat_NL_Judge::classify('manual_reply_without_evidence', $final, ['customer_message' => $query])
+                            : ['label' => 'uncertain'];
+                        $clarifies = ($verdict['label'] ?? 'uncertain') === 'clarification';
+                        if (!$clarifies && class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::guard('after_sale_verified', $step, true, 'manual_evidence_required');
+                        if (!$clarifies && $step < $max) {
                             $messages[] = ['role' => 'assistant', 'content' => $final];
-                            $why = $manual_missed
+                            $why = $manual_attempted
                                 ? 'search_manual returned has_manual_excerpt=false and no manual excerpt supports this answer'
                                 : 'No manual excerpt was retrieved for this troubleshooting answer';
                             $messages[] = ['role' => 'user', 'content' => 'VALIDATION ERROR: ' . $why . '. '
-                                . 'Do not give troubleshooting steps or a procedure. Call search_manual and use a returned manual excerpt, or call request_human_support.'];
+                                . 'Only a short clarification question for missing information is allowed, or call request_human_support. Do not give troubleshooting steps or advice.'];
                             continue;
                         }
-                        return LISUN_Online_Chat_After_Sale::manual_cannot_answer_handoff_for_tool(
+                        if (!$clarifies) return LISUN_Online_Chat_After_Sale::manual_cannot_answer_handoff_for_tool(
                             $sid, $state, $profile, $history, $query
                         );
                     }
@@ -206,16 +209,13 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
                 $result = $called['result'];
                 $ok = !empty($result['ok']);
                 if ($name === 'search_manual' && $ok && array_key_exists('has_manual_excerpt', $result)) {
+                    $manual_attempted = true;
+                    $nonmanual_evidence = false;
                     $code = strtoupper(trim((string) ($result['product_code'] ?? '')));
                     if ($code === '') $code = strtoupper(trim((string) ($state['selected_product_code'] ?? '')));
                     if (!empty($result['has_manual_excerpt'])) $manual_excerpt_codes[$code] = true;
-                    else $manual_miss_codes[$code] = true;
-                }
-                if ($name === 'get_download_links' && $ok) {
-                    foreach ((array) ($result['links'] ?? []) as $link) {
-                        if (!is_string($link) || trim($link) === '') continue;
-                        if (preg_match('#https?://[^\s)]+#i', $link, $url_match)) $download_urls[] = $url_match[0];
-                    }
+                } elseif ($ok && in_array($name, ['get_order_items', 'get_warranty', 'get_download_links'], true)) {
+                    $nonmanual_evidence = true;
                 }
                 $sources = self::merge_sources($sources, $called['sources'] ?? []);
                 $evidence[] = "\nTOOL {$name}\n" . json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -267,7 +267,7 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
             . "- The order items above are authoritative. Resolve 'first one', 'second one', 'the other unit', model names and other references from the conversation. When a tool takes product_code and there are several devices, pass the exact code. If you truly cannot tell which device is meant and it matters, ask one short question instead of guessing.\n"
             . "- If several devices are on the order and no device is current, do not infer one from generic wording such as 'the device'. Wait until the customer names a code, a device name or an unambiguous ordinal, or ask which instrument they mean.\n"
             . "- get_order_items is for checking the verified order. get_warranty is only for a warranty question. get_download_links is only for a software/download request; quote links exactly from its result and never invent a URL.\n"
-            . "- For a technical problem, first call search_manual with a concise English query built from the confirmed symptom and the product. Only a result with has_manual_excerpt=true can support troubleshooting advice. An outline or no excerpt is not evidence: do not guess a procedure; ask a targeted question or call request_human_support.\n"
+            . "- For a technical problem, first call search_manual with a concise English query built from the confirmed symptom and the product. Only a result with has_manual_excerpt=true can support a troubleshooting answer. If there is no excerpt for the current device, you may reply with only a short clarification question for missing information, or call request_human_support; do not give troubleshooting steps or advice.\n"
             . "- Give one concrete next step at a time and wait for the customer's result, rather than dumping the whole manual. Do not claim the problem is solved. If the customer reports that the previous step failed, use search_manual again for a different step; if no further relevant excerpt exists, call request_human_support.\n"
             . "- If the customer asks for a technician, says the problem is still unresolved after the manual steps, the manual has no answer, or the only step would require disabling operating-system security controls (e.g. Windows driver-signature enforcement), call request_human_support. Do not promise a handoff without that call.\n"
             . "- Do not mention prices, costs, internal ERP fields, tool names, scores, manuals or chapters explicitly. Do not say you are an AI. Never promise to stop contact or change settings.\n"
@@ -389,7 +389,7 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
         return ['result' => ['ok' => true, 'tool' => 'search_manual', 'product_code' => $code, 'query' => $search_query,
             'has_manual_excerpt' => $has, 'manual_context' => $ctx,
             'note' => $has ? 'Treat these manual excerpts as the troubleshooting evidence.'
-                : 'No matching manual body. Do not give a procedure from this result; ask a focused question or call request_human_support.'],
+                : 'No matching manual body. Do not give a procedure from this result; ask a short clarification question for missing information or call request_human_support.'],
             'sources' => $sources];
     }
 
@@ -621,44 +621,6 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
             if (preg_match($pattern, (string) $text)) return true;
         }
         return self::unverified_without_pi_bypass((string) $text);
-    }
-
-    /** A final that reads as a procedure needs a manual excerpt even if the model skipped the lookup. */
-    private static function response_offers_procedure($text, array $download_urls = []) {
-        $sentences = preg_split('/(?<=[.!?])\s+|\n+/u', trim((string) $text));
-        $verbs = 'check|try|inspect|clean|reset|restart|reboot|replace|remove|disconnect|reconnect|connect|unplug|plug|turn\\s+(?:off|on)|switch\\s+(?:off|on)|press|hold|measure|adjust|tighten|loosen|install|reinstall|update|enable|disable|open|close|verify|ensure';
-        $zh_verbs = '检查|尝试|更换|拆下|拔掉|插上|打开|关闭|按下|测量|调节|拧紧|松开|安装|重装|重启|复位|清理|确保';
-        foreach ((array) $sentences as $sentence) {
-            $sentence = trim($sentence);
-            if ($sentence === '') continue;
-            if (!empty($download_urls)) {
-                $scan = $sentence;
-                $has_grounded_link = false;
-                foreach ($download_urls as $url) {
-                    if ($url !== '' && strpos($scan, $url) !== false) {
-                        $scan = str_replace($url, ' ', $scan);
-                        $has_grounded_link = true;
-                    }
-                }
-                if ($has_grounded_link) {
-                    // "Open <verified link> to download" is delivery of the link,
-                    // not a troubleshooting procedure. Other wording still goes
-                    // through the normal verb check below.
-                    $scan = preg_replace('/\b(?:open|visit|click|go\s+to|follow|download|downloading|here|link|url|below|above|the|this|to|and|or|software|file)\b|打开|点击|访问|下载|链接|这个|软件|文件|请/iu', ' ', $scan);
-                    if (!preg_match('/\b(?:' . $verbs . ')\b/i', $scan)
-                        && !preg_match('/(?:' . $zh_verbs . ')/u', $scan)) continue;
-                }
-            }
-            if (preg_match('/\?\s*$/u', $sentence)) {
-                $request = preg_match('/\b(?:could|can|would|will|might|may)\s+you\s+(?:please\s+)?(?:' . $verbs . ')\b/i', $sentence)
-                    || preg_match('/\bplease\s+(?:' . $verbs . ')\b/i', $sentence)
-                    || preg_match('/(?:请|麻烦|能否|可以).{0,20}(?:' . $zh_verbs . ')/u', $sentence);
-                if (!$request) continue; // information-gathering question, not a repair request
-            }
-            if (preg_match('/\b(?:' . $verbs . ')\b/i', $sentence)) return true;
-            if (preg_match('/(?:' . $zh_verbs . ')/u', $sentence)) return true;
-        }
-        return false;
     }
 
     /**
