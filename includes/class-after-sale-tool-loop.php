@@ -480,10 +480,11 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
     private static function explicit_device_codes($query, array $state) {
         $items = $state['order']['items'] ?? [];
         $selected = (string) ($state['selected_product_code'] ?? '');
-        $codes = LISUN_Online_Chat_After_Sale::focus_codes((string) $query, $items, $selected !== '' ? 2 : 1, true);
+        $numeric_ok = $selected === '' || (string) ($state['flow']['stage'] ?? '') === 'choose_device';
+        $codes = LISUN_Online_Chat_After_Sale::focus_codes((string) $query, $items, $selected !== '' ? 2 : 1, $numeric_ok);
         if ($codes) return $codes;
         $choice = class_exists('LISUN_Chat_NL_Judge')
-            ? LISUN_Chat_NL_Judge::choose_device((string) $query, $items, $selected)
+            ? LISUN_Chat_NL_Judge::choose_device((string) $query, $items, $selected, $numeric_ok)
             : null;
         return $choice !== null ? [$choice] : [];
     }

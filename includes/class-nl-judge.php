@@ -247,7 +247,7 @@ final class LISUN_Chat_NL_Judge {
      * Resolve a customer's explicit reference to one ordered device.
      * Returns the exact order-item code, or null when it is not unambiguous.
      */
-    public static function choose_device($query, array $items, $selected = '') {
+    public static function choose_device($query, array $items, $selected = '', $allow_numeric = true) {
         $options = [];
         $codes = [];
         foreach ($items as $i => $it) {
@@ -265,7 +265,7 @@ final class LISUN_Chat_NL_Judge {
             $out = null;
             if (is_callable(self::$classifier)) {
                 $out = call_user_func(self::$classifier, 'device_choice', $query,
-                    ['items' => $options, 'selected' => (string) $selected]);
+                    ['items' => $options, 'selected' => (string) $selected, 'allow_numeric' => (bool) $allow_numeric]);
                 $source = 'override';
             } elseif (class_exists('LISUN_Online_Chat_LLM_Failover')) {
                 $llm = new LISUN_Online_Chat_LLM_Failover();
@@ -276,8 +276,12 @@ final class LISUN_Chat_NL_Judge {
                         . 'Return ONLY JSON: {"code":"<exact code from ORDER_ITEMS>"} when clear, or {"code":null}. '
                         . 'Be conservative: references to a step, time, setting or a symptom word are NOT choosing a device; for example "the first step" and "last time" are not choices. '
                         . 'If multiple devices could match or it is uncertain, return null. Do not invent codes. Judge meaning in any language.';
+                    if (!$allow_numeric) {
+                        $system .= ' ALLOW_NUMERIC_SELECTION is false in this state: a bare number is a diagnostic reading, not a device choice; return null for it.';
+                    }
                     $ctx = json_encode(['customer_message' => mb_substr($query, 0, 2500),
-                        'current_device' => (string) $selected, 'order_items' => $options],
+                        'current_device' => (string) $selected, 'allow_numeric_selection' => (bool) $allow_numeric,
+                        'order_items' => $options],
                         JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
                     $out = LISUN_Chat_Timing::measure('nl_judge_device_choice', static function () use ($llm, $system, $ctx) {
                         return $llm->generate($system, [['role' => 'user', 'content' => $ctx]], []);

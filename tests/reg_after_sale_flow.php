@@ -1451,6 +1451,25 @@ verify_step(str_contains(($last['content'] ?? ''), 'device_locked')
     && ($as::get_state('test')['selected_product_code'] ?? '') === 'AA-1',
     'Codex review: one symptom word is not an explicit switch to another named device');
 
+// Codex review: a bare diagnostic reading must not select the first device.
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-12';
+$st['flow'] = ['stage' => 'guide', 'attempts' => 1, 'summary' => ['symptoms' => ['it does not start'], 'goal' => '']];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'AA-1 manual', 'section' => 'Power', 'content' => 'Check the switch.',
+    'codes' => ['AA-1'], 'manual_url' => '', 'score' => 0.9,
+]];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('numeric_switch', 'search_manual', ['query' => '1', 'product_code' => 'AA-1']),
+    after_final_turn('You are on AA-12. Could you confirm which device you mean?'),
+];
+$r = turn('1');
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+verify_step(str_contains(($last['content'] ?? ''), 'device_locked')
+    && ($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12',
+    'Codex review: bare numeric diagnostic reply cannot switch the selected device');
+
 LISUN_Online_Chat_Manual_Index::$software = [];
 LISUN_Online_Chat_Manual_Index::$hits = [];
 $as_options['lisun_online_aftersale_tool_loop'] = 'off';
