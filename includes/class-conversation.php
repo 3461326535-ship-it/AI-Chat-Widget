@@ -232,7 +232,7 @@ final class LISUN_Chat_Reply {
         $text = (string) $text;
         if (trim($text) === '' || !class_exists('LISUN_Chat_NL_Judge')) return $text;
         $whole = LISUN_Chat_NL_Judge::classify('contact_promise', $text);
-        if (($whole['label'] ?? 'uncertain') !== 'promises_no_contact') return $text;
+        if (($whole['label'] ?? 'uncertain') === 'does_not_promise') return $text;
         $sentences = preg_split('/(?<=[。！？])|(?<=[.!?])\s+|\n+/u', $text);
         $kept = [];
         foreach ((array) $sentences as $s) {

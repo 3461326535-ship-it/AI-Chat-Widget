@@ -187,6 +187,9 @@ final class LISUN_Chat_NL_Judge {
         $canonical = [];
         foreach ($allowed as $f) $canonical[strtolower($f)] = $f;
         $text = (string) $text;
+        if (mb_strlen($text) > 5000) {
+            $text = mb_substr($text, 0, 1200) . "\n[... middle omitted ...]\n" . mb_substr($text, -3800);
+        }
         $fields = [];
         $source = 'unavailable';
         $start = microtime(true);
@@ -208,7 +211,7 @@ final class LISUN_Chat_NL_Judge {
                         . 'voltage_detail (input/output/phase/supply voltage details), other_details (accessories, calibration, training, software, fixture, warranty). '
                         . 'Use meaning in any language. Omit fields that are not explicitly present.';
                     $out = LISUN_Chat_Timing::measure('nl_judge_stage_collected', static function () use ($llm, $system, $text) {
-                        return $llm->generate($system, [['role' => 'user', 'content' => mb_substr($text, 0, 5000)]], []);
+                        return $llm->generate($system, [['role' => 'user', 'content' => $text]], []);
                     });
                     if (is_array($out) && isset($out['response'])) {
                         $raw = trim((string) $out['response']);

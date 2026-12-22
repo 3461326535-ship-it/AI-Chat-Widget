@@ -22,3 +22,12 @@ $clean = [LISUN_Chat_Reply::class, 'without_contact_promises'];
 expect_chat($clean("Understood. I won't reach out to you.") === 'Understood.', 'no implied delivery guarantee');
 expect_chat($clean('好的，不会主动打扰您。ZRS-3H 用于灼热丝试验。') === 'ZRS-3H 用于灼热丝试验。', 'keep the technical answer');
 expect_chat($clean('Please contact support.') === 'Please contact support.', 'keep public support guidance');
+
+$saved_classifier = LISUN_Chat_NL_Judge::$classifier;
+LISUN_Chat_NL_Judge::$classifier = static fn() => ['label' => 'uncertain'];
+$uncertain_out = $clean('Understood. We will not contact you again.');
+expect_chat(!str_contains($uncertain_out, 'will not contact'), 'uncertain contact promise is filtered conservatively');
+$long_promise = 'Understood. ' . str_repeat('We will not contact you again. ', 220);
+$long_out = $clean($long_promise);
+expect_chat(!str_contains($long_out, 'will not contact'), 'oversized reply is not returned unchecked');
+LISUN_Chat_NL_Judge::$classifier = $saved_classifier;
