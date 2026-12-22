@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/class-nl-judge.php';
 require_once __DIR__ . '/class-model-tokens.php';
 require_once __DIR__ . '/class-conversation.php';
 
@@ -103,7 +104,7 @@ class LISUN_Online_Chat_Engine {
         if ($unverified) {
             return ['response' => self::sanitise_unverified_models($answer, $unverified, $query), 'rejected' => true, 'invalid_models' => $unverified];
         }
-        return ['response' => self::requested_format($answer, $query, (string) $context), 'rejected' => false];
+        return ['response' => $answer, 'rejected' => false];
     }
 
     public static function search_products($query, $top_k = 5) {
@@ -299,18 +300,10 @@ class LISUN_Online_Chat_Engine {
     }
 
     public static function is_profile_response($message) {
-        $patterns = [
-            '/my\s+name\s+is/i', '/this\s+is\s+[A-Z]/i', '/company\s+(?:is|name)\s/i',
-            '/I\s+(?:am|work)\s+(?:from|at|for)\s/i', '/email\s+(?:is|:)\s/i',
-            '/phone\s+(?:is|:)\s/i', '/you\s+can\s+(?:reach|contact|email|call)\s+me/i',
-            '/I\'?m\s+(?:looking\s+)?for\s+(?:a\s+)?(?:price|quote|quotation|cost)/i',
-            '/can\s+you\s+(?:send|give|provide|offer)\s+(?:me\s+)?(?:a\s+)?(?:price|quote)/i',
-            '/how\s+much\s+(?:does|is|are|would)/i',
-        ];
-        foreach ($patterns as $pat) { if (preg_match($pat, $message)) return true; }
-        return false;
+        if (!class_exists('LISUN_Chat_NL_Judge')) return false;
+        $verdict = LISUN_Chat_NL_Judge::classify('profile_inquiry', (string) $message);
+        return ($verdict['label'] ?? 'uncertain') === 'profile_or_price_inquiry';
     }
-
     /**
      * Check if a message is too generic/trivial to warrant RAG search.
      * Messages like "hi", "yes", "ok", "Pre-sales Inquiry" etc.
@@ -320,66 +313,16 @@ class LISUN_Online_Chat_Engine {
      * they're only trivial when there's no prior conversation substance.
      */
     public static function is_trivial_query($message, $history = []) {
-        $msg = trim($message);
-
-        // Very short messages (<= 3 chars with no context)
-        if (mb_strlen($msg) <= 3) {
-            // Allow if history has substance (products/standards discussed)
-            if (!empty($history) && self::history_has_substance($history)) return false;
-            return true;
+        if (!class_exists('LISUN_Chat_NL_Judge')) return false;
+        $excerpt = '';
+        foreach ((array) $history as $h) {
+            $content = trim((string) ($h['content'] ?? ''));
+            if ($content !== '') $excerpt .= $content . "\n";
         }
-
-        // Greetings / acknowledgments — always trivial
-        $always_trivial = [
-            '/^(?:(?:hi|hello|hey)(?:\s+there)?|good\s*(?:morning|afternoon|evening)|how\s*are\s*you|welcome)[\s,!?~.]*$/iu',
-            '/^(?:yes|no|ok|okay|yep|nope|thanks|thank\s+you|bye|goodbye)[\s,!?~.]*$/iu',
-            '/^(pre[\s-]*sale|after[\s-]*sale|pre[\s-]*sales|after[\s-]*sales)\s*(inquiry|support|help|question)?$/i',
-            '/^(what\s*is\s*this|who\s*are\s*you|what\s*do\s*you\s*do)[\s,!?~.]*$/iu',
-        ];
-        foreach ($always_trivial as $pat) {
-            if (preg_match($pat, $msg)) return true;
-        }
-
-        // Context-dependent: "more info", "tell me more" etc.
-        // Only skip RAG if history has no substance
-        $context_dependent = [
-            '/^(i\s*need\s*more\s*info|i\s*want\s*more\s*info|tell\s*me\s*more|more\s*details|more\s*info|details\s*please)[\s,!?~.]*$/i',
-            '/^(what\s*else|anything\s*else|could\s*you\s*tell|can\s*you\s*tell)[\s,!?~.]*$/i',
-        ];
-        foreach ($context_dependent as $pat) {
-            if (preg_match($pat, $msg)) {
-                if (!empty($history) && self::history_has_substance($history)) return false;
-                return true;
-            }
-        }
-
-        return false;
+        $verdict = LISUN_Chat_NL_Judge::classify('trivial_query', (string) $message,
+            ['history_excerpt' => mb_substr($excerpt, 0, 3000)]);
+        return ($verdict['label'] ?? 'uncertain') === 'trivial';
     }
-
-    /**
-     * Check if conversation history contains meaningful technical content
-     * (product models, standards, or technical terms) that would make
-     * context-dependent queries like "more info" worth searching.
-     */
-    private static function history_has_substance($history) {
-        $substance_patterns = [
-            '/\b(MNTC|LSG|LSM|GDJS|LPCE|LSP|CHT|GDW|JL|PFS|ESD|UV)[-\s]?\w+/i',  // Product models
-            '/\b(IEC|UL|EN|GB|BS|ISO|IEEE)\s*\d+/i',                                // Standards
-            '/\b(touch current|insulation|ground|earth|leakage|withstand|hipot|safety test|lightning|surge|EMC|harmonics|flicker|luminaire|LED|ballast|driver|photometric|goniophotometer|integrating sphere|spectroradiometer|temperature|thermal|waterproof|aging|humidity)\b/i',
-            '/\b(price|quote|quotation|cost|datasheet|specification|catalog|brochure|manual)\b/i',
-        ];
-
-        $combined = '';
-        foreach ($history as $h) {
-            $combined .= ($h['content'] ?? '') . ' ';
-        }
-
-        foreach ($substance_patterns as $pat) {
-            if (preg_match($pat, $combined)) return true;
-        }
-        return false;
-    }
-
     public static function generate_response($query, $history, $profile_context, $consult_type = '', $images = [], $documents = [], $profile = [], $stage_result = null, $manual_context_override = null) {
         // Store for use by build_system_prompt() → stage analyzer
         self::$current_history = $history;
@@ -750,8 +693,6 @@ class LISUN_Online_Chat_Engine {
         if ($unverified) {
             $answer = self::sanitise_unverified_models($answer, $unverified, $query);
             $sources = [];
-        } elseif ($consult_type !== 'after_sale') {
-            $answer = self::requested_format($answer, $query, $context);
         }
 
         return [
@@ -1046,20 +987,6 @@ class LISUN_Online_Chat_Engine {
             if ($tables !== '') $text .= "\n\n" . $tables;
         }
         return $text;
-    }
-
-    private static function requested_format($answer, $query, $context) {
-        if (preg_match('/\b(?:just|only)(?: tell me)? (?:the )?(?:model(?: number)?|code)\b|\b(?:model number|code) only\b|只(?:要|给我|说|告诉我)型号/iu', $query)) {
-            $codes = self::extract_model_numbers($answer);
-            if (count($codes) === 1 && in_array($codes[0], self::extract_model_numbers($context), true)
-                && !preg_match('/\b(?:not|cannot|unable|unverified|unsure)\b|不能|无法|不是|[?？]/iu', preg_split('/[。]|\n|(?<=\.)\s/u', $answer, 2)[0])) {
-                return $codes[0];
-            }
-        }
-        if (preg_match('/\bone sentence\b|一句话/iu', $query)
-            && preg_match('/^(.+?(?:[。！？]|[.!?](?=\s|$)))/us', trim($answer), $m)
-            && !preg_match('/^(?:hi\b|hello\b|您好|你好)/iu', $m[1])) return $m[1];
-        return $answer;
     }
 
     /**

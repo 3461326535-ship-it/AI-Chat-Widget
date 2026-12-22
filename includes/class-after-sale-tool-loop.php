@@ -482,21 +482,11 @@ final class LISUN_Chat_After_Sale_Tool_Loop {
         $selected = (string) ($state['selected_product_code'] ?? '');
         $codes = LISUN_Online_Chat_After_Sale::focus_codes((string) $query, $items, $selected !== '' ? 2 : 1, true);
         if ($codes) return $codes;
-        $words = ['first' => 0, '1st' => 0, 'second' => 1, '2nd' => 1, 'third' => 2, '3rd' => 2,
-            'fourth' => 3, '4th' => 3, 'fifth' => 4, '5th' => 4, 'last' => count($items) - 1];
-        $found = [];
-        foreach ($words as $word => $idx) {
-            if (isset($items[$idx]) && preg_match('/(?<![a-z0-9])' . preg_quote($word, '/') . '\s+(?:one|device|instrument|unit|item|product|model)\b/i', (string) $query)) {
-                $found[] = (string) ($items[$idx]['code'] ?? '');
-            }
-        }
-        $zh = ['第一台' => 0, '第二台' => 1, '第三台' => 2, '第四台' => 3, '最后一台' => count($items) - 1];
-        foreach ($zh as $word => $idx) {
-            if (isset($items[$idx]) && mb_strpos((string) $query, $word) !== false) $found[] = (string) ($items[$idx]['code'] ?? '');
-        }
-        return array_values(array_unique(array_filter($found)));
+        $choice = class_exists('LISUN_Chat_NL_Judge')
+            ? LISUN_Chat_NL_Judge::choose_device((string) $query, $items, $selected)
+            : null;
+        return $choice !== null ? [$choice] : [];
     }
-
     private static function order_code(array $state, $code) {
         foreach (($state['order']['items'] ?? []) as $it) {
             if (LISUN_Online_Chat_Model_Tokens::normalise((string) ($it['code'] ?? '')) === LISUN_Online_Chat_Model_Tokens::normalise($code)) return (string) $it['code'];

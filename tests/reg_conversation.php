@@ -2,6 +2,10 @@
 require_once __DIR__ . '/_bootstrap.php';
 require_once dirname(__DIR__) . '/includes/class-conversation.php';
 require_once dirname(__DIR__) . '/includes/class-engine.php';
+LISUN_Chat_NL_Judge::$classifier = static function ($task, $text, $context) {
+    if ($task !== 'trivial_query') return ['label' => 'uncertain'];
+    return ['label' => in_array(trim($text), ['Hello!', 'Thanks.'], true) ? 'trivial' : 'substantive'];
+};
 function get_option($key, $default = '') { return $GLOBALS['opts'][$key] ?? $default; }
 function check($value, $name) {
     if (!$value) throw new RuntimeException($name);

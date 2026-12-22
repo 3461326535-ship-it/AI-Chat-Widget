@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/class-nl-judge.php';
 /**
  * Three-Stage Conversation State Machine + Follow-up Quota
  *
@@ -14,67 +15,6 @@
  */
 
 class LISUN_Online_Chat_Stage_Analyzer {
-
-    /**
-     * Detection patterns for each information category.
-     *
-     * Each key maps to a regex tested against the combined text of
-     * user messages in conversation history + profile fields.
-     */
-    const STAGE_PATTERNS = [
-        // Stage 1 — Technical Lock
-        'EUT' => [
-            '/\b(luminaire|LED|ballast|driver|lamp|module|panel|street\s*light|flood\s*light|downlight|bulb|tube|fixture|power\s*supply|inverter|adapter|charger|battery|transformer|capacitor|resistor|surge\s*(?:protector|protective\s*device)|SPD|switch|socket|plug|connector|cable|wire|motor|generator|appliance|household|industrial|lighting)\b/i',
-            // A named test instrument is also a concrete product interest: do not
-            // ask the generic product question again for non-lighting enquiries.
-            '/\b(?:automotive\s+electronics|electronic\s+components?|BCI\s+test\s+system|UV[\s-]*[ABC]?\s+meters?|(?:temperature\s+humidity\s+)?test\s+chambers?|spectroradiometers?|photovoltaic\s+(?:panels?|modules?))\b/i',
-        ],
-        'parameters' => [
-            '/\b\d+[\s-]*(?:V|volt|voltage|A|amp|ampere|W|watt|kW|kilo\s*watt|Hz|hertz|kHz|MHz|lumen|lx|lux|cd|candela|K|kelvin|[°º]C|mm|cm|m\b)/i',
-            '/\b(voltage|current|power|frequency|temperature|wattage|luminous\s*flux|flux|illuminance|intensity|brightness|color\s*temperature|CCT|CRI|power\s*factor|THD|efficiency|watt|volt|amp|ohm|resistance|capacitance|inductance)\b/i',
-        ],
-        'standards' => [
-            '/\b(IEC|UL|EN|GB|BS|ISO|IEEE|ANSI|DIN|JIS|CISPR|AS|NZS|SASO|SABS|GOST|NOM|IRAM|ABNT)\s*\d[\w.\/-]*\b/i',
-            '/\b(standard|compliance|certification|safety\s*test|EMC\s*test|performance\s*test)\b/i',
-        ],
-
-        // Stage 2 — Business Info
-        'budget' => [
-            '/\b(budget|price\s*range|cost|approximately|around|about|roughly|less\s*than|more\s*than|between|up\s*to)\s*\$?\d[\d,kK.]*\s*(?:USD|EUR|RMB|CNY|dollars?|yuan)?\b/i',
-            '/\b\$?\d[\d,kK.]+\s*(?:USD|EUR|RMB|CNY|dollars?|yuan|budget)\b/i',
-            '/\b(budget|cost\s*range|price\s*range|how\s*much|what\s*(?:is|are)\s*(?:the|your)\s*price|inexpensive|economy|premium|high[\s-]*end)\b/i',
-        ],
-        'usage_type' => [
-            '/\b(?:for|own)\s*(?:my|our|personal|own)\s*(?:use|lab|laboratory|factory|company|business|testing|production)\b/i',
-            '/\b(resell|resale|distributor|dealer|agent|wholesale|retail|end[\s-]*user|OEM|private\s*label|brand)\b/i',
-            '/\b(?:we|I)\s*(?:are|am)\s*(?:a|an)\s*(?:manufacturer|factory|lab|laboratory|testing\s*(?:lab|house|center|facility)|distributor|importer|trader|agent)\b/i',
-        ],
-        'country' => [
-            '/\b(?:country|region|located|based|from)[\s:]+([A-Z][a-z]+(?:\s[A-Z][a-z]+){0,3})/i',
-            '/\b(?:I|we)(?:\'m|\s+am|\s+are)\s+(?:in|from)\s+([A-Z][a-z]+(?:\s[A-Z][a-z]+){0,3})/i',
-            // Bare two-letter tokens (UL, CE, UV, AI, OK) are not country
-            // evidence. Profile countries are explicitly labelled by the builder.
-        ],
-
-        // Stage 3 — Details / Options
-        'product_size' => [
-            '/\b(\d+[\s-]*(?:mm|cm|m|inch|inches|ft|feet|meter|centimeter|millimeter))\s*(?:x|\*|by|×)\s*(\d+[\s-]*(?:mm|cm|m|inch|inches|ft|feet))\b/i',
-            '/\b(?:product|item|sample|DUT|EUT)\s*(?:size|dimension|diameter|length|width|height|weight|maximum|max|up\s*to)\b/i',
-            '/\b(?:how\s*(?:big|large|small|heavy)|what\s*(?:size|dimension)|maximum\s*(?:size|dimension|diameter))\b/i',
-        ],
-        'single_led' => [
-            '/\b(single\s*LED|individual\s*LED|one\s*LED|each\s*LED|per\s*LED|LED\s*chip|LED\s*package|LED\s*die|LED\s*component|single\s*chip|single\s*emitter)\b/i',
-            '/\b(?:test|measure|evaluate)\s*(?:single|individual|each|one|per)\s*(?:LED|chip|emitter|diode)\b/i',
-        ],
-        'voltage_detail' => [
-            '/\b(?:input|output|operating|working|rated|nominal|test)\s*(?:voltage|current|power)\b/i',
-            '/\b(?:AC|DC|single[\s-]*phase|three[\s-]*phase|1[\s-]*phase|3[\s-]*phase)\b/i',
-            '/\b\d{2,4}\s*V\s*(?:AC|DC|50Hz|60Hz)\b/i',
-        ],
-        'other_details' => [
-            '/\b(accessory|accessories|fixture|fixtures|holder|mount|mounting|clamp|adapter|connector|cable|software|calibration|certificate|training|installation|warranty)\b/i',
-        ],
-    ];
 
     /**
      * Stage descriptions for prompt generation.
@@ -385,19 +325,8 @@ class LISUN_Online_Chat_Stage_Analyzer {
      * @return string[] Array of detected item keys
      */
     private static function detect_collected($combined_text, $current_stage) {
-        $collected = [];
-
-        // Always check all stages (user might provide future-stage info proactively)
-        foreach (self::STAGE_PATTERNS as $item => $patterns) {
-            foreach ($patterns as $pattern) {
-                if (@preg_match($pattern, $combined_text)) {
-                    $collected[] = $item;
-                    break;
-                }
-            }
-        }
-
-        return $collected;
+        if (!class_exists('LISUN_Chat_NL_Judge')) return [];
+        return LISUN_Chat_NL_Judge::stage_collected((string) $combined_text);
     }
 
     /**

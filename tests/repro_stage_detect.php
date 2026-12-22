@@ -16,6 +16,14 @@ function set_test_option($name, $value) { $GLOBALS['__options'][$name] = $value;
 
 $root = dirname(__DIR__);
 require_once $root . '/includes/class-stage-analyzer.php';
+LISUN_Chat_NL_Judge::$classifier = static function ($task, $text, $context) {
+    if ($task !== 'stage_collected') return ['label' => 'uncertain'];
+    $t = (string) $text;
+    $fields = [];
+    if (str_starts_with($t, 'country:') || str_contains($t, 'We are in Germany')) $fields[] = 'country';
+    if (str_contains($t, 'LED luminaires') && str_contains($t, 'IEC 60598')) $fields = ['EUT', 'parameters', 'standards'];
+    return ['fields' => $fields];
+};
 
 $fail = 0;
 function check($label, $ok, $detail = '') {

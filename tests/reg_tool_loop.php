@@ -22,6 +22,12 @@ function do_action($tag, ...$args) { $GLOBALS['events'][] = [$tag, $args]; }
 
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-engine.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-tool-loop.php';
+LISUN_Chat_NL_Judge::$classifier = static function ($task, $text, $context) {
+    if ($task === 'trivial_query') return ['label' => 'substantive'];
+    if ($task === 'profile_inquiry') return ['label' => 'not_profile'];
+    if ($task === 'contact_promise') return ['label' => 'does_not_promise'];
+    return ['label' => 'uncertain'];
+};
 
 class LISUN_Online_Chat_LLM_Failover {
     public static $queue = [];

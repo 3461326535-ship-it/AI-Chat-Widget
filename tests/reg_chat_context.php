@@ -1,5 +1,10 @@
 <?php
 require_once __DIR__ . '/../includes/class-conversation.php';
+LISUN_Chat_NL_Judge::$classifier = static function ($task, $text, $context) {
+    if ($task !== 'contact_promise') return ['label' => 'uncertain'];
+    $s = strtolower((string) $text);
+    return ['label' => (str_contains($s, "won't reach out") || str_contains($s, '打扰')) ? 'promises_no_contact' : 'does_not_promise'];
+};
 function expect_chat($ok, $label) {
     if (!$ok) throw new RuntimeException($label);
 }

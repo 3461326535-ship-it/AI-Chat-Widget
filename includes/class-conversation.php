@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/class-nl-judge.php';
 final class LISUN_Chat_Timing {
     private static $steps = null;
 
@@ -228,15 +229,20 @@ final class LISUN_Chat_Reply {
     // A generated reply cannot guarantee what the mail worker or staff will do.
     // Keep unrelated technical sentences intact. No session or delivery changes.
     public static function without_contact_promises($text) {
-        $pattern = '/(?:不会|不再|已停止|已取消|不會)(?:再|主动|主動|给您|给你|向您|通过邮件或电话|\s)*(?:打扰|打擾|联系|聯繫|跟进|跟進|致电|打电话|发邮件|发送邮件)'
-            . '|\b(?:won[’\x27]t|will not|will never|no longer|will stop|have stopped)\s+(?:(?:be|actively|proactively|further)\s+)*(?:reach(?:ing)? out|contact(?:ing|ed)?|follow(?:ing)? up|call(?:ing)?|email(?:ing)?|bother(?:ing)?|disturb(?:ing)?)\b'
-            . '|\b(?:no (?:more|further) (?:emails?|calls?|contact|follow[- ]?ups?)|you (?:have been|are) unsubscribed)\b/iu';
-        if (!preg_match($pattern, $text)) return $text;
+        $text = (string) $text;
+        if (trim($text) === '' || !class_exists('LISUN_Chat_NL_Judge')) return $text;
+        $whole = LISUN_Chat_NL_Judge::classify('contact_promise', $text);
+        if (($whole['label'] ?? 'uncertain') !== 'promises_no_contact') return $text;
         $sentences = preg_split('/(?<=[。！？])|(?<=[.!?])\s+|\n+/u', $text);
-        $kept = array_filter($sentences, static fn($s) => !preg_match($pattern, $s));
+        $kept = [];
+        foreach ((array) $sentences as $s) {
+            $s = trim((string) $s);
+            if ($s === '') continue;
+            $v = LISUN_Chat_NL_Judge::classify('contact_promise', $s);
+            if (($v['label'] ?? 'uncertain') === 'does_not_promise') $kept[] = $s;
+        }
         return trim(implode(' ', $kept)) ?: (preg_match('/\p{Han}/u', $text) ? '好的，感谢您的留言。' : 'Thank you for your message.');
     }
-
     private const COPY = [
         'widget_close_msg' => ['222b50d7788c791ceec31cfa3fc948e2b872e47d21d4c1949b24da384e5edd38', 'Thanks for getting in touch. You can start a new chat whenever you need us.'],
         'widget_close_msg_aftersale' => ['d1e314f21f69f10974cde82639d81466d49f94995a529beb2fe8659accf367ff', 'Thanks for getting in touch. You can start a new chat whenever you need us.'],

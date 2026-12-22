@@ -10,6 +10,14 @@ $GLOBALS['__options'] = [
 function get_option($n, $d = false) { return $GLOBALS['__options'][$n] ?? $d; }
 
 require_once dirname(__DIR__) . '/includes/class-stage-analyzer.php';
+LISUN_Chat_NL_Judge::$classifier = static function ($task, $text, $context) {
+    if ($task !== 'stage_collected') return ['label' => 'uncertain'];
+    $t = (string) $text;
+    foreach (['BCI test system', 'UV-A meters', 'temperature humidity test chamber', 'spectroradiometer', 'LED luminaires'] as $product) {
+        if (str_contains($t, $product)) return ['fields' => ['EUT']];
+    }
+    return ['fields' => []];
+};
 
 $fail = 0;
 function check($label, $ok, $detail = '') {

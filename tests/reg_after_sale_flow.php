@@ -10,8 +10,21 @@ $GLOBALS['judge_labels'] = [
     'after_sale_reply_with_nonmanual_evidence' => 'supported',
     'unverified_pi_answer' => 'ok',
     'security_review' => 'safe',
+    'acknowledgement' => 'substantive',
+    'confirmation' => 'not_affirmative',
+    'flow_status' => 'unclear',
+    'form_description' => 'description',
+    'contact_promise' => 'does_not_promise',
+    'trivial_query' => 'substantive',
+    'profile_inquiry' => 'not_profile',
 ];
 LISUN_Chat_NL_Judge::$classifier = static function ($task, $text, $context) {
+    if ($task === 'device_choice') {
+        $t = strtolower((string) $text);
+        if (str_contains($t, 'second one')) return ['code' => 'AA-12'];
+        if (str_contains($t, 'first one')) return ['code' => 'AA-1'];
+        return ['code' => null];
+    }
     if (!empty($GLOBALS['judge_sequences'][$task])) {
         return ['label' => array_shift($GLOBALS['judge_sequences'][$task])];
     }
@@ -353,7 +366,9 @@ LISUN_Online_Chat_Manual_Index::$hits = [[
     'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
 ]];
 turn('PILS111111'); turn('2'); turn('It does not start'); turn('yes');   // guide, attempts=1
+judge_label('still', 'flow_status');
 $r = turn("It won't work.");
+judge_label('unclear', 'flow_status');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide' && (int) $as::get_state('test')['flow']['attempts'] === 2, 'fallback "won\'t work" → still, next manual step (not solved)');
 verify_step(stripos($r['response'], 'glad that sorted') === false, 'ambiguous negative is not answered with solved text');
 
@@ -500,6 +515,7 @@ verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide', 'clarif
 
 // Review: PI-only boilerplate must fall back to the form description.
 $wpdb->row = null; $profile = ['application' => 'display is black']; $lookup = $one;
+judge_sequence('form_description', ['no_description', 'description']);
 $r = turn('Here is my PI number: PILS333333');
 verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'display is black') !== false, 'PI-only boilerplate falls back to form description');
 verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'Here is my') === false, 'boilerplate leftover not used as the symptom');
@@ -623,6 +639,7 @@ verify_step(strpos($r['response'], 'first time you have calibrated') !== false, 
 $wpdb->row = null; $profile = []; $lookup = $valid;
 turn('PILS111111');                           // initial verified → choose_device (two items)
 $two = $valid; $two['order']['code'] = 'PILS20210314'; $lookup = $two;
+judge_sequence('form_description', ['no_description']);
 $r = turn('PILS20210314 and PILS20250297');
 verify_step((string) ($as::get_state('test')['pi_number'] ?? '') === 'PILS20210314', 'replacement PI verified from the two-PI message');
 verify_step(empty($as::get_state('test')['flow']['form_pending']), 'secondary PI is stripped and not stored as a symptom');

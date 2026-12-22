@@ -13,6 +13,7 @@
  */
 
 require_once __DIR__ . '/class-conversation.php';
+require_once __DIR__ . '/class-nl-judge.php';
 require_once __DIR__ . '/class-model-tokens.php';
 
 class LISUN_Online_Chat_After_Sale {
@@ -541,7 +542,10 @@ class LISUN_Online_Chat_After_Sale {
         if ($form === '') return '';
         $norm = mb_strtolower(trim(preg_replace('/\s+/u', ' ', preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', $form))));
         if ($norm === '' || mb_strlen($norm) < 3) return '';
-        if (preg_match('/^(hi|hello|hey|hi there|hello there|good (morning|afternoon|evening)|dear\b.{0,20}|你好|您好|在吗)[ !.,]*$/u', $norm)) return '';
+        $verdict = class_exists('LISUN_Chat_NL_Judge')
+            ? LISUN_Chat_NL_Judge::classify('form_description', $form)
+            : ['label' => 'uncertain'];
+        if (($verdict['label'] ?? 'uncertain') === 'no_description') return '';
         return $form;
     }
 
@@ -553,31 +557,7 @@ class LISUN_Online_Chat_After_Sale {
         $q = preg_replace('/\bPILS[A-Z0-9-]{3,30}\b/i', ' ', $q);
         $q = preg_replace('/\b(?:P\.?\s*I\.?)(?:\s*(?:NO\.?|NUMBER|#))?\s*[:#-]?\s*/i', ' ', $q);
         $q = trim(preg_replace('/\s+/u', ' ', $q));
-        $q = preg_replace('/^(?:and|also|but|plus)\b[\s,;:\-–—]*/iu', '', $q);
-        if (self::is_pi_boilerplate($q)) return '';
         return self::form_problem_text(['application' => $q]);
-    }
-
-    /** True when the leftover text is just PI/order intro filler, not a symptom. */
-    private static function is_pi_boilerplate($q) {
-        $q = trim(mb_strtolower((string) $q));
-        if ($q === '') return true;
-        if (preg_match('/\p{Han}/u', $q)) {
-            $zh = preg_replace('/[^\p{Han}]/u', '', $q);
-            $free = str_replace(['这是我的', '我的', '这个', '就是', '订单', '发票', '保修卡', '号码', '编号', '请', '帮我', '查一下', '看一下', '是', '的', '号'], '', $zh);
-            return $free === '';
-        }
-        $tokens = preg_split('/[^a-z0-9]+/i', $q, -1, PREG_SPLIT_NO_EMPTY);
-        $boiler = ['here','is','are','was','this','that','it','its','my','the','a','an','of','for','to','on','in','from','at','with','and','or',
-            'pi','p','i','number','no','order','invoice','warranty','card','please','see','find','check','look','below','attached',
-            'photo','picture','screenshot','thanks','thank','you','hi','hello','im','can','could','help','your','me','mine','have','has',
-            'got','sent','send','note','as','about','regarding','am','new','old'];
-        $content = 0;
-        foreach ($tokens as $t) {
-            if (in_array($t, $boiler, true)) continue;
-            if (strlen($t) >= 2) $content++;
-        }
-        return $content === 0;
     }
 
     /** Feed the form message into the normal planner path straight after PI verification. */
@@ -894,7 +874,7 @@ class LISUN_Online_Chat_After_Sale {
             self::$attachments['images']);
 
         if (!$j) {
-            if (self::looks_affirmative($query)) {
+            if (self::looks_affirmative($query, (string) ($flow['confirmation'] ?? ''))) {
                 return self::answer_confirmed_issue($sid, $state, $profile, $history);
             }
             $profile['piData'] = $state;
@@ -942,11 +922,11 @@ class LISUN_Online_Chat_After_Sale {
         return self::reply($msg);
     }
 
-    private static function looks_affirmative($q) {
-        $q = mb_strtolower(trim((string) $q));
-        if ($q === '') return false;
-        return (bool) preg_match('/^(yes|yeah|yep|yup|correct|right|confirmed|sure|ok|okay|对的?|是的?|嗯|没错|正确|对|是这样|好的|可以)$/u', $q)
-            || (bool) preg_match('/(is correct|that\'s right|that is right|说得对|没错|完全正确|就是这样)/u', $q);
+    private static function looks_affirmative($q, $confirmation = '') {
+        if (!class_exists('LISUN_Chat_NL_Judge')) return false;
+        $verdict = LISUN_Chat_NL_Judge::classify('confirmation', (string) $q,
+            ['previous_assistant_message' => (string) $confirmation]);
+        return ($verdict['label'] ?? 'uncertain') === 'affirmative';
     }
 
     private static function summary_query(array $sum) {
@@ -1070,20 +1050,13 @@ class LISUN_Online_Chat_After_Sale {
         $outcome = strtolower(trim((string) ($j['outcome'] ?? '')));
 
         if ($outcome === '') {
-            // Conservative fallback (模型没给有效结果时): only an explicit
-            // "it worked / solved" counts as solved. Ambiguous replies stay
-            // unclear (we ask), and "it won't work / doesn't work" is still.
-            $ql = mb_strtolower(trim($query));
-            $neg = '/(?:\b(?:still|no luck|failed|same|nothing changed|no change|not working|not work|'
-                . 'won\'t work|wont work|won\'t|wont|doesn\'t work|does not work|didn\'t work|did not work|'
-                . 'can\'t|cannot|unable|not fixed|not solved)\b|'
-                . '没(有)?(用|好|效)|还是不行|还不行|不行|没变化|没有变化)/u';
-            $pos = '/(?:\b(?:it works|it worked|that works|that worked|it\'s working|it is working|'
-                . 'working now|works now|solved|solved it|fixed it|that fixed|all good|resolved)\b|'
-                . '好了|可以了|解决了|成功了|正常了)/u';
-            if (preg_match($neg, $ql)) $outcome = 'still';
-            elseif (preg_match($pos, $ql)) $outcome = 'solved';
-            else $outcome = 'unclear';
+            // The planner gave no valid outcome: ask the same small semantic
+            // judge layer used by the other reply gates. No solved/still words.
+            $verdict = class_exists('LISUN_Chat_NL_Judge')
+                ? LISUN_Chat_NL_Judge::classify('flow_status', (string) $query, ['previous_assistant_message' => $last])
+                : ['label' => 'uncertain'];
+            $outcome = (string) ($verdict['label'] ?? 'uncertain');
+            if (!in_array($outcome, ['solved', 'still', 'question', 'new'], true)) $outcome = 'unclear';
         }
 
         if ($outcome === 'solved') {
@@ -1633,20 +1606,9 @@ class LISUN_Online_Chat_After_Sale {
      * show nonsense references in the admin card.
      */
     public static function is_acknowledgement($query) {
-        $q = mb_strtolower(trim((string) $query));
-        $q = trim(preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', $q));
-        if ($q === '') return true;
-        $acks = ['ok','okay','ok thanks','thanks','thank you','got it','i get it','i got it','i see',
-            'no','yes','sure','bye','good','great','alright','fine','no problem','noted',
-            'understood','gotcha','cool','nice','thank you very much','ok got it',
-            '好了','好的','谢谢','谢谢你','明白了','知道了','懂了','行','好','嗯','没有','没问题'];
-        if (in_array($q, $acks, true)) return true;
-        $words = preg_split('/\s+/', $q);
-        if (count($words) > 4) return false;
-        $ack_words = ['ok','okay','thanks','thank','you','got','it','i','get','see','no','yes','sure',
-            'bye','good','great','alright','fine','noted','understood','gotcha','cool','nice'];
-        foreach ($words as $w) { if (!in_array($w, $ack_words, true)) return false; }
-        return true;
+        if (!class_exists('LISUN_Chat_NL_Judge')) return false;
+        $verdict = LISUN_Chat_NL_Judge::classify('acknowledgement', (string) $query);
+        return ($verdict['label'] ?? 'uncertain') === 'acknowledgement';
     }
 
     /** Last non-ack user message before the current one (for a follow-up lookup). */

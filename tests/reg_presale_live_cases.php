@@ -2,6 +2,12 @@
 require_once __DIR__ . '/_bootstrap.php';
 define('LISUN_ONLINE_CHAT_DIR', dirname(__DIR__) . '/');
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-engine.php';
+LISUN_Chat_NL_Judge::$classifier = static function ($task, $text, $context) {
+    if ($task === 'trivial_query') return ['label' => 'substantive'];
+    if ($task === 'profile_inquiry') return ['label' => 'not_profile'];
+    if ($task === 'contact_promise') return ['label' => 'does_not_promise'];
+    return ['label' => 'uncertain'];
+};
 function get_option($key, $default = false) {
     return $key === 'lisun_online_routing_pre_sale' ? $GLOBALS['mode'] : $default;
 }

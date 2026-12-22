@@ -29,7 +29,7 @@ check('status is rendered as a normal bubble (no special status style)', strpos(
 
 echo "\n[3] cache-busting version for the chat script\n";
 $embed = file_get_contents($root . '/includes/class-embed.php');
-check('chat script version has .28 suffix', preg_match("/wp_enqueue_script\('lisun-online-chat'[^;]+\\\$js_ver\s*\.\s*'\.28'/", $embed) === 1);
+    check('chat script version has .29 suffix', preg_match("/wp_enqueue_script\('lisun-online-chat'[^;]+\\\$js_ver\s*\.\s*'\.29'/", $embed) === 1);
 
 $upload = file_get_contents($root . '/assets/js/lisun-upload.js');
 check('image lightbox exists (click thumb to enlarge)', strpos($upload, 'lisun-img-lightbox') !== false && strpos($upload, "classList.contains('lisun-img-thumb')") !== false);

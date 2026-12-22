@@ -1426,43 +1426,12 @@ class LISUN_Online_Chat_API {
             $score += 3;
         }
 
-        // ── 3. Gambling / adult / crypto / SEO / scam keywords ──
-        // These are never legitimate for a test-instrument inquiry.
-        $spam_patterns = [
-            // English: gambling / adult / crypto
-            '/\b(free\s*(bonus|money|spin|offer|casino|bet|porn|sex))\b/iu',
-            '/\b(crypto|bitcoin|btc|ethereum|usdt|forex|trading\s*signal)\b/iu',
-            '/\b(cheap\s*cialis|cheap\s*viagra|buy\s*cialis)\b/iu',
-            // English: SEO / backlink / "visit my site"
-            '/\b(seo\s*(service|expert|agency|backlink)|backlink|guest\s*post)\b/iu',
-            '/\b(click\s*here\s*(for|to|and)\s*(visit|check|see|get))\b/iu',
-            // English: fake income / scams
-            '/\b(earn\s*(money|cash|extra|from\s*home)|work\s*from\s*home|make\s*money\s*(online|fast))\b/iu',
-            '/\b(buy\s*(now|cheap|discount)|limited\s*offer|best\s*price)\b/iu',
-            // Russian
-            '/\b(казино|ставки|лотерея|порно|секс|бонус)\b/iu',
-            '/\b(заработок|заработать\s*онлайн|работа\s*на\s*дому)\b/iu',
-            '/\b(посмотрите\s*сайт|заходите\s*на|рекомендую\s*сайт)\b/iu',
-            // Chinese
-            '/\b(彩票|赌博|赌场|博彩|六合彩|时时彩|成人|色情|裸聊|约炮)\b/iu',
-            '/\b(兼职|日赚|日结|代理|代开|刷单)\b/iu',
-            // Arabic
-            '/\b(كازينو|مراهنة|يانصيب|قمار)\b/iu',
-        ];
-        foreach ($spam_patterns as $pattern) {
-            if (preg_match($pattern, $text)) {
-                $score += 3;
-                break;
-            }
-        }
-
         // ── 4. External URL + contact-info bait ──
         // Email / phone / messenger alone = normal lead (do NOT score).
         // But external URL + contact info in the same message = spam funnel.
         if ($has_url && !$has_own_domain) {
             $has_contact = preg_match('/@[a-z0-9.-]+\.[a-z]{2,}\b/i', $text)
-                        || preg_match('/\+?\d{7,15}/', $text)
-                        || preg_match('/\b(whatsapp|telegram|wechat|viber|skype|line)\b/iu', $text);
+                        || preg_match('/\+?\d{7,15}/', $text);
             if ($has_contact) {
                 $score += 2;
             }

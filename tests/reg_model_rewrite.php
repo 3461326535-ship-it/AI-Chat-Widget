@@ -100,10 +100,8 @@ check('不承诺报价', stripos($unknownOut, 'quot') === false, $unknownOut);
 $question = 'What is the exact shipping weight of LISUN XQ-99999-Z?';
 $out = $m->invoke(null, 'XQ-99999-Z weighs 35kg.', ['XQ-99999-Z'], $question);
 check('只引用客户提供的待核实型号', strpos($out, 'XQ-99999-Z') !== false && strpos($out, '35kg') === false);
-$format = lisun_method('LISUN_Online_Chat_Engine', 'requested_format');
-check('只给已核实型号', $format->invoke(null, 'It is ZRS-3H. More details here.', 'Just the code, please.', 'Model: ZRS-3H') === 'ZRS-3H');
-check('不能从否定句提取型号', $format->invoke(null, 'It is not ZRS-3H.', 'Just the code.', 'ZRS-3H') !== 'ZRS-3H');
-check('一句话', $format->invoke(null, 'ZRS-3H 是灼热丝试验仪。还需要什么？', '一句话就好。', '') === 'ZRS-3H 是灼热丝试验仪。');
+// requested_format (a language-keyword style/size rewrite) was removed in the
+// regex audit; normal answers are returned unchanged.
 
 echo str_repeat('-', 74), "\n";
 echo $fail === 0 ? "全部通过\n" : "失败项: {$fail}\n";
