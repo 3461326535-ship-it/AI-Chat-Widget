@@ -1,8 +1,10 @@
 <?php
+require_once __DIR__ . '/class-nl-judge.php';
 final class LISUN_Chat_Timing {
     private static $steps = null;
 
     public static function request(callable $run) {
+        if (class_exists('LISUN_Chat_NL_Judge')) LISUN_Chat_NL_Judge::begin_request();
         self::$steps = [];
         try {
             return self::measure('total', $run);
@@ -11,6 +13,7 @@ final class LISUN_Chat_Timing {
             self::$steps = null;
             if (defined('WP_DEBUG_LOG') && WP_DEBUG_LOG) error_log('[LISUN Chat] ms ' . json_encode($steps));
             if (function_exists('do_action')) do_action('lisun_chat_timing_ms', $steps);
+            if (class_exists('LISUN_Chat_NL_Judge')) LISUN_Chat_NL_Judge::end_request();
         }
     }
 
@@ -20,7 +23,11 @@ final class LISUN_Chat_Timing {
         try {
             return $run();
         } finally {
-            self::$steps[$step] = (self::$steps[$step] ?? 0) + (int) round((microtime(true) - $start) * 1000);
+            $ms = (int) round((microtime(true) - $start) * 1000);
+            self::$steps[$step] = (self::$steps[$step] ?? 0) + $ms;
+            if ($step !== 'total' && class_exists('LISUN_Chat_Trace', false)) {
+                LISUN_Chat_Trace::event('timing', ['name' => (string) $step, 'ms' => $ms]);
+            }
         }
     }
 }
@@ -224,15 +231,14 @@ final class LISUN_Chat_Reply {
     // A generated reply cannot guarantee what the mail worker or staff will do.
     // Keep unrelated technical sentences intact. No session or delivery changes.
     public static function without_contact_promises($text) {
-        $pattern = '/(?:不会|不再|已停止|已取消|不會)(?:再|主动|主動|给您|给你|向您|通过邮件或电话|\s)*(?:打扰|打擾|联系|聯繫|跟进|跟進|致电|打电话|发邮件|发送邮件)'
-            . '|\b(?:won[’\x27]t|will not|will never|no longer|will stop|have stopped)\s+(?:(?:be|actively|proactively|further)\s+)*(?:reach(?:ing)? out|contact(?:ing|ed)?|follow(?:ing)? up|call(?:ing)?|email(?:ing)?|bother(?:ing)?|disturb(?:ing)?)\b'
-            . '|\b(?:no (?:more|further) (?:emails?|calls?|contact|follow[- ]?ups?)|you (?:have been|are) unsubscribed)\b/iu';
-        if (!preg_match($pattern, $text)) return $text;
-        $sentences = preg_split('/(?<=[。！？])|(?<=[.!?])\s+|\n+/u', $text);
-        $kept = array_filter($sentences, static fn($s) => !preg_match($pattern, $s));
-        return trim(implode(' ', $kept)) ?: (preg_match('/\p{Han}/u', $text) ? '好的，感谢您的留言。' : 'Thank you for your message.');
+        $text = (string) $text;
+        if (trim($text) === '' || !class_exists('LISUN_Chat_NL_Judge')) return $text;
+        $whole = LISUN_Chat_NL_Judge::classify('contact_promise', $text);
+        if (($whole['label'] ?? 'uncertain') === 'does_not_promise') return $text;
+        // One judge call per reply, never one per sentence. If the verdict is
+        // uncertain, oversized or a promise, send only a safe acknowledgement.
+        return preg_match('/\p{Han}/u', $text) ? '好的，感谢您的留言。' : 'Thank you for your message.';
     }
-
     private const COPY = [
         'widget_close_msg' => ['222b50d7788c791ceec31cfa3fc948e2b872e47d21d4c1949b24da384e5edd38', 'Thanks for getting in touch. You can start a new chat whenever you need us.'],
         'widget_close_msg_aftersale' => ['d1e314f21f69f10974cde82639d81466d49f94995a529beb2fe8659accf367ff', 'Thanks for getting in touch. You can start a new chat whenever you need us.'],

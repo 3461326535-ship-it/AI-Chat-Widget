@@ -19,6 +19,13 @@ if (!defined('LISUN_ONLINE_CHAT_DIR')) define('LISUN_ONLINE_CHAT_DIR', $root . '
 require_once $root . '/includes/class-llm.php';
 require_once $root . '/includes/class-stage-analyzer.php';
 require_once $root . '/includes/class-engine.php';
+LISUN_Chat_NL_Judge::$classifier = static function ($task, $text, $context) {
+    if ($task !== 'stage_collected') return ['label' => 'uncertain'];
+    $t = (string) $text;
+    if (str_contains($t, 'temperature humidity')) return ['fields' => ['EUT', 'parameters']];
+    if (str_contains($t, '30kV ESD simulator')) return ['fields' => ['parameters']];
+    return ['fields' => []];
+};
 $failed = 0;
 function check($label, $ok, $detail = '') {
     global $failed;

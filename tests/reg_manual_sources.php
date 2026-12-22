@@ -8,6 +8,12 @@
  */
 require_once dirname(__DIR__) . '/includes/class-email.php';
 require_once dirname(__DIR__) . '/includes/class-after-sale.php';
+LISUN_Chat_NL_Judge::$classifier = static function ($task, $text, $context) {
+    if ($task !== 'acknowledgement') return ['label' => 'uncertain'];
+    $t = strtolower(trim(preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', (string) $text)));
+    $acks = ['ok', 'ok i get it', 'thanks', 'thank you', 'no', '明白了', '好的'];
+    return ['label' => in_array($t, $acks, true) ? 'acknowledgement' : 'substantive'];
+};
 
 $fail = 0;
 function check($l, $ok, $d = '') { global $fail; if (!$ok) $fail++; printf("  %s %s%s\n", $ok ? '✅' : '❌', $l, $d !== '' ? " — {$d}" : ''); }

@@ -133,8 +133,12 @@ require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-attribution.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-session.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-bridge.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-settings.php';
+require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-trace.php';
+require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-nl-judge.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-conversation.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-engine.php';
+require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-tool-loop.php';
+require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-after-sale-tool-loop.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-email.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-chat-api.php';
 require_once LISUN_ONLINE_CHAT_DIR . 'includes/class-wpforms.php';
@@ -311,7 +315,7 @@ function lisun_online_chat_activate() {
         // DeepSeek
         'lisun_online_deepseek_enabled'     => '1',
         'lisun_online_deepseek_api_key'     => '',
-        'lisun_online_deepseek_model'       => 'deepseek-chat',
+        'lisun_online_deepseek_model'       => 'deepseek-flash',
         'lisun_online_deepseek_temperature' => '0.3',
         'lisun_online_deepseek_max_tokens'  => '1536',
 

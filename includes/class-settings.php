@@ -95,6 +95,14 @@ class LISUN_Online_Chat_Settings {
         self::add_field('lisun_online_reply_style', '回复详略', 'routing', 'select', [
             'options' => ['balanced' => '按问题需要', 'brief' => '尽量简短'], 'default' => 'balanced',
             'description' => '适用于新流程的模型回答。']);
+        self::add_field('lisun_online_presale_tool_loop', '售前工具调用原型（实验）', 'routing', 'select', [
+            'options' => ['off' => '关闭（沿用现有流程）', 'active' => '启用（模型自行调用工具）'],
+            'default' => 'off',
+            'description' => '仅影响售前纯文本对话；模型可自行调用产品检索、详情和知识库工具。图片/文档仍走旧流程，关闭即可回退。']);
+        self::add_field('lisun_online_aftersale_tool_loop', '售后工具调用原型（实验）', 'routing', 'select', [
+            'options' => ['off' => '关闭（沿用旧状态机）', 'active' => '启用（agent 工具调用）'],
+            'default' => 'off',
+            'description' => '开启后售后纯文本对话由模型调用工具处理：未核验时仅暴露公开 PI 指引 get_pi_guidance，通过 PI 验证后才可用订单设备、保修、手册和下载工具。图片/文档或失败时回旧流程。']);
         self::add_field('lisun_online_public_email', '公开联系邮箱', 'agent', 'text', [
             'default' => 'Sales@Lisungroup.com', 'description' => '客户可见。与内部线索收件人相互独立。']);
         // 客服身份
@@ -157,7 +165,7 @@ class LISUN_Online_Chat_Settings {
         }, 'lisun-online-chat');
         self::add_field('lisun_online_deepseek_enabled', '启用', 'deepseek', 'checkbox', ['description' => '取消勾选可在故障切换时跳过此供应商']);
         self::add_field('lisun_online_deepseek_api_key', 'API Key', 'deepseek', 'password', ['description' => '从 platform.deepseek.com → API Keys 获取']);
-        self::add_field('lisun_online_deepseek_model', '模型', 'deepseek', 'text', ['description' => '例如 deepseek-chat, deepseek-reasoner']);
+        self::add_field('lisun_online_deepseek_model', '模型', 'deepseek', 'text', ['description' => '例如 deepseek-flash（默认，不思考）、deepseek-v4-pro。旧名 deepseek-chat 现在也会指向 flash。']);
         self::add_field('lisun_online_deepseek_temperature', 'Temperature (0-2)', 'deepseek', 'number', ['step' => '0.1', 'min' => '0', 'max' => '2', 'description' => '越低越稳定，越高越有创意。默认 0.3']);
         self::add_field('lisun_online_deepseek_max_tokens', '最大 Token 数', 'deepseek', 'number', ['min' => '1', 'max' => '131072', 'description' => '回复最大长度。默认 1536']);
         self::add_field('lisun_online_deepseek_timeout', '超时 (秒)', 'deepseek', 'number', ['min' => '5', 'max' => '120', 'description' => '超过此时长未响应则判定失败，触发 failover。默认 30']);
@@ -1276,6 +1284,10 @@ class LISUN_Online_Chat_Settings {
                 var firstEnabled = document.querySelector('#providerList .provider-item[data-enabled="true"]');
                 var slug = firstEnabled ? firstEnabled.dataset.slug : 'deepseek';
                 var body = 'action=lisun_test_' + slug + '&_ajax_nonce=' + lisunNonce;
+                if (slug === 'deepseek') {
+                    var overviewModel = document.getElementById('lisun_online_deepseek_model');
+                    if (overviewModel) body += '&model=' + encodeURIComponent(overviewModel.value.trim());
+                }
                 fetch(ajaxurl, { method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:body })
                 .then(function(r){ return r.json(); })
                 .then(function(d){
@@ -1294,6 +1306,10 @@ class LISUN_Online_Chat_Settings {
                 btn.disabled=true; btn.textContent='测试中...'; result.textContent=''; result.style.color='';
                 var body='action=lisun_test_'+id+'&_ajax_nonce='+lisunNonce;
                 if(id==='email') body+='&test_recipient='+encodeURIComponent(document.getElementById('lisun_online_smtp_test_email').value);
+                if(id==='deepseek'){
+                    var modelField=document.getElementById('lisun_online_deepseek_model');
+                    if(modelField) body+='&model='+encodeURIComponent(modelField.value.trim());
+                }
                 fetch(ajaxurl,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body})
                 .then(function(r){return r.json()})
                 .then(function(d){result.textContent=d.success?(d.data||'连接成功！'):('错误：'+(d.data||'未知错误'));result.style.color=d.success?'green':'red'})
@@ -1444,7 +1460,9 @@ class LISUN_Online_Chat_Settings {
         $api_key = get_option('lisun_online_deepseek_api_key', '');
         if (empty($api_key)) wp_send_json_error('DeepSeek API Key 未配置。');
 
-        $model = get_option('lisun_online_deepseek_model', 'deepseek-chat');
+        $posted_model = isset($_POST['model']) ? sanitize_text_field(wp_unslash($_POST['model'])) : '';
+        $model = ($posted_model !== '' && preg_match('/^[A-Za-z0-9._-]{1,80}$/', $posted_model))
+            ? $posted_model : get_option('lisun_online_deepseek_model', 'deepseek-flash');
         $response = wp_remote_post('https://api.deepseek.com/chat/completions', [
             'timeout' => 15,
             'headers' => ['Content-Type' => 'application/json', 'Authorization' => "Bearer {$api_key}"],
@@ -1461,7 +1479,10 @@ class LISUN_Online_Chat_Settings {
         if (empty($body['choices'][0]['message']['content'])) wp_send_json_error('DeepSeek 返回格式异常。');
 
         $reply = trim($body['choices'][0]['message']['content']);
-        wp_send_json_success("连接成功！模型: {$model}。回复: \"{$reply}\"");
+        $returned = trim((string) ($body['model'] ?? ''));
+        $model_label = $returned !== '' ? "请求模型: {$model}；API 返回: {$returned}" : "模型: {$model}";
+        if ($returned !== '' && $returned !== $model) $model_label .= '（该名称为别名）';
+        wp_send_json_success("连接成功！{$model_label}。回复: \"{$reply}\"");
     }
 
     private static function _test_provider($provider) {

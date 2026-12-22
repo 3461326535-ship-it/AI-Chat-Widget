@@ -16,6 +16,15 @@ function set_test_option($name, $value) { $GLOBALS['__options'][$name] = $value;
 
 $root = dirname(__DIR__);
 require_once $root . '/includes/class-stage-analyzer.php';
+LISUN_Chat_NL_Judge::$classifier = static function ($task, $text, $context) {
+    if ($task !== 'stage_collected') return ['label' => 'uncertain'];
+    $GLOBALS['stage_seen_text'] = (string) $text;
+    $t = (string) $text;
+    $fields = [];
+    if (str_starts_with($t, 'country:') || str_contains($t, 'We are in Germany')) $fields[] = 'country';
+    if (str_contains($t, 'LED luminaires') && str_contains($t, 'IEC 60598')) $fields = ['EUT', 'parameters', 'standards'];
+    return ['fields' => $fields];
+};
 
 $fail = 0;
 function check($label, $ok, $detail = '') {
@@ -78,6 +87,13 @@ $caseB = LISUN_Online_Chat_Stage_Analyzer::analyze(
 echo "  stageQuestionsAsked=1, max=1, pending=[parameters]\n";
 echo "  → locked=" . ($caseB['locked'] ? 'yes' : 'no') . " pending=" . json_encode($caseB['pending']) . "\n";
 check('配额耗尽时不应继续排队提问', $caseB['locked'] === true || empty($caseB['pending']));
+
+// ── 备注 ──
+$long_history = str_repeat('General conversation about requirements. ', 200) . "\nWe are in Germany";
+$long_fields = LISUN_Chat_NL_Judge::stage_collected($long_history);
+$seen = (string) ($GLOBALS['stage_seen_text'] ?? '');
+check('long history preserves recent country answer', in_array('country', $long_fields, true));
+check('stage judge input keeps both head and tail', str_contains($seen, 'middle omitted') && str_contains($seen, 'We are in Germany'));
 
 // ── 备注 ──
 // 早期版本此处误将"联系方式重复询问"登记为缺陷。

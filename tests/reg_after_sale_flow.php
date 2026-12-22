@@ -2,6 +2,40 @@
 // After-sale state machine (v1): describe → confirm → guide → handoff.
 require_once dirname(__DIR__) . '/includes/class-after-sale.php';
 require_once dirname(__DIR__) . '/includes/class-erp.php';
+require_once dirname(__DIR__) . '/includes/class-after-sale-tool-loop.php';
+require_once dirname(__DIR__) . '/includes/class-nl-judge.php';
+require_once __DIR__ . '/_reflect.php';
+$GLOBALS['judge_labels'] = [
+    'manual_reply_without_evidence' => 'clarification',
+    'after_sale_reply_with_nonmanual_evidence' => 'supported',
+    'unverified_pi_answer' => 'ok',
+    'security_review' => 'safe',
+    'acknowledgement' => 'substantive',
+    'confirmation' => 'not_affirmative',
+    'flow_status' => 'unclear',
+    'form_description' => 'description',
+    'contact_promise' => 'does_not_promise',
+    'trivial_query' => 'substantive',
+    'profile_inquiry' => 'not_profile',
+];
+LISUN_Chat_NL_Judge::$classifier = static function ($task, $text, $context) {
+    if ($task === 'device_choice') {
+        $t = strtolower((string) $text);
+        if (str_contains($t, 'second one')) return ['code' => 'AA-12'];
+        if (str_contains($t, 'first one')) return ['code' => 'AA-1'];
+        return ['code' => null];
+    }
+    if (!empty($GLOBALS['judge_sequences'][$task])) {
+        return ['label' => array_shift($GLOBALS['judge_sequences'][$task])];
+    }
+    return ['label' => $GLOBALS['judge_labels'][$task] ?? 'uncertain'];
+};
+function judge_label($label, $task = 'manual_reply_without_evidence') {
+    $GLOBALS['judge_labels'][$task] = $label;
+}
+function judge_sequence($task, array $labels) {
+    $GLOBALS['judge_sequences'][$task] = $labels;
+}
 define('ARRAY_A', 'ARRAY_A');
 define('LISUN_ONLINE_CHAT_DIR', dirname(__DIR__) . '/');
 $GLOBALS['as_options'] = [
@@ -14,7 +48,7 @@ function get_option($key, $default = '') {
 }
 function current_time($type) { return gmdate('Y-m-d H:i:s'); }
 function wp_json_encode($v) { return json_encode($v); }
-function get_transient($key) { return $GLOBALS['lookup']; }
+function get_transient($key) { $GLOBALS['get_transient_calls'] = ($GLOBALS['get_transient_calls'] ?? 0) + 1; return $GLOBALS['lookup']; }
 function esc_attr($s) { return htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8'); }
 function verify_step($value, $name) {
     if (!$value) throw new RuntimeException($name);
@@ -45,6 +79,15 @@ class LISUN_Online_Chat_Manual_Index {
 class LISUN_Online_Chat_LLM_Failover {
     public static $lastImages = [], $lastUser = '';
     public static $plan = [], $calls = 0;
+    public static $toolTurns = [], $lastToolMessages = [], $lastToolPrompt = '', $lastToolDefinitions = [];
+    public function has_tool_providers() { return !empty(self::$toolTurns); }
+    public function generate_tool_turn($system, $messages, $tools, $images = []) {
+        self::$lastToolMessages = $messages;
+        self::$lastToolPrompt = $system;
+        self::$lastToolDefinitions = $tools;
+        if (empty(self::$toolTurns)) return null;
+        return array_shift(self::$toolTurns);
+    }
     public function generate_plan($system, $messages, $images) {
         self::$calls++;
         self::$lastUser = $messages[0]['content'];
@@ -70,9 +113,6 @@ class LISUN_Online_Chat_LLM_Failover {
         }
         if (strpos($system, 'explicitly asked for a technical specialist') !== false) {
             return ['response' => 'I have passed your request to our technical team. Our specialists usually work by email or phone, so they may follow up that way.'];
-        }
-        if (strpos($system, 'extract a proforma-invoice/order number') !== false) {
-            return ['response' => str_contains($latest, 'xk778899') ? '{"pi":"XK778899"}' : '{"pi":""}'];
         }
         if (strpos($system, '"ready"') !== false) {
             if (strpos($latest, 'vague') !== false) {
@@ -111,6 +151,8 @@ class LISUN_Online_Chat_Engine {
     public static $n = 0, $lastImages = [], $lastDocs = [], $lastManual = null, $manualRequery = 0, $mentioned = [];
     public static $nextResponse = '';
     static function mentioned_product_codes($text) { return self::$mentioned; }
+    public static function system_prompt_for($type = 'after_sale') { return 'You are a LISUN after-sale engineer.'; }
+    public static function guard_tool_answer($answer, $context, $query) { return ['response' => (string) $answer, 'rejected' => false]; }
     public static function generate_response($q, $h, $ctx, $type = '', $images = [], $docs = [], $profile = [], $stage = null, $manual = null) {
         self::$n++;
         self::$lastImages = $images;
@@ -324,7 +366,9 @@ LISUN_Online_Chat_Manual_Index::$hits = [[
     'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
 ]];
 turn('PILS111111'); turn('2'); turn('It does not start'); turn('yes');   // guide, attempts=1
+judge_label('still', 'flow_status');
 $r = turn("It won't work.");
+judge_label('unclear', 'flow_status');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide' && (int) $as::get_state('test')['flow']['attempts'] === 2, 'fallback "won\'t work" → still, next manual step (not solved)');
 verify_step(stripos($r['response'], 'glad that sorted') === false, 'ambiguous negative is not answered with solved text');
 
@@ -471,6 +515,7 @@ verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'guide', 'clarif
 
 // Review: PI-only boilerplate must fall back to the form description.
 $wpdb->row = null; $profile = ['application' => 'display is black']; $lookup = $one;
+judge_sequence('form_description', ['no_description', 'description']);
 $r = turn('Here is my PI number: PILS333333');
 verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'display is black') !== false, 'PI-only boilerplate falls back to form description');
 verify_step(strpos(LISUN_Online_Chat_LLM_Failover::$lastUser, 'Here is my') === false, 'boilerplate leftover not used as the symptom');
@@ -594,6 +639,7 @@ verify_step(strpos($r['response'], 'first time you have calibrated') !== false, 
 $wpdb->row = null; $profile = []; $lookup = $valid;
 turn('PILS111111');                           // initial verified → choose_device (two items)
 $two = $valid; $two['order']['code'] = 'PILS20210314'; $lookup = $two;
+judge_sequence('form_description', ['no_description']);
 $r = turn('PILS20210314 and PILS20250297');
 verify_step((string) ($as::get_state('test')['pi_number'] ?? '') === 'PILS20210314', 'replacement PI verified from the two-PI message');
 verify_step(empty($as::get_state('test')['flow']['form_pending']), 'secondary PI is stripped and not stored as a symptom');
@@ -760,6 +806,13 @@ $planner::$plan = ['action'=>'get_download_links'];
 LISUN_Online_Chat_Manual_Index::$software = ['- LMS-6000: https://example.test/lms-software'];
 $r = $as::handle('zhlink', '我要下载链接', $profile, 'after_sale');
 verify_step(preg_match('/\p{Han}/u', $r['response']) === 1, 'fixed download text is localized for a Chinese customer');
+$zh_bubbles = $r['messages'] ?? [];
+$bubbles_zh = !empty($zh_bubbles);
+foreach ($zh_bubbles as $bubble) {
+    if (!preg_match('/\p{Han}/u', (string) ($bubble['content'] ?? ''))) $bubbles_zh = false;
+}
+verify_step($bubbles_zh && count($zh_bubbles) === 1 && $zh_bubbles[0]['content'] === $r['response'],
+    'Chinese download reply: messages[] bubbles are localized too, not only response');
 LISUN_Online_Chat_Manual_Index::$software = [];
 
 // The planner may resolve "the first one"/"actually the X" to an order code.
@@ -796,8 +849,23 @@ $r = turn('We bought an LMS-6000 but the software cannot find it. Can you send m
 verify_step(!$as::get_state('test') && !str_contains($r['response'], 'PI number (LMS-6000)'), 'model LMS-6000 is not sent to order lookup');
 $r = turn('LMS-6000 is the model, not the invoice. I lost my warranty card. What can I do?');
 verify_step(!$as::get_state('test') && !str_contains($r['response'], 'PI number (LMS-6000)'), 'correcting model-vs-PI does not trigger an order lookup');
+// Simulate the live screenshot: no PILS token anywhere in the message, so no
+// PI exists to look up — no model recognition / LLM extraction is involved.
+$GLOBALS['get_transient_calls'] = 0;
+$r = turn("LSG-1800A. but i can't find pi number");
+verify_step(!$as::get_state('test') && $GLOBALS['get_transient_calls'] === 0
+    && str_contains($r['response'], 'requires a verified order')
+    && !str_contains($r['response'], "couldn't find an order with that PI number"),
+    'a message without PILS supplies no PI and is never sent to order lookup');
+$r = turn('LSG-1800A，我找不到 PI 号');
+verify_step(!$as::get_state('test') && str_contains($r['response'], '需要先核实订单')
+    && !str_contains($r['response'], "couldn't find an order"),
+    'without PILS the Chinese message also does not trigger an order lookup');
 $r = turn('My PI is XK778899');
-verify_step(!empty($as::get_state('test')['verified']), 'model-extracted customer-supplied PI still verifies');
+verify_step(!$as::get_state('test') && $GLOBALS['get_transient_calls'] === 0,
+    'a PI-labelled token without PILS is still not treated as a PI');
+$r = turn('PILS111111');
+verify_step(!empty($as::get_state('test')['verified']), 'a real PILS number still verifies the order');
 
 // Unsafe OS-security instructions from a manual reply require a human review.
 $wpdb->row = null; $profile = []; $lookup = $one;
@@ -808,6 +876,691 @@ LISUN_Online_Chat_Manual_Index::$hits = [[
     'codes'=>['AA-12'],'manual_url'=>'','score'=>0.9,
 ]];
 LISUN_Online_Chat_Engine::$nextResponse = 'Install the driver from the software folder, then disable Windows driver signature enforcement.';
+judge_label('needs_review', 'security_review');
 $r = turn('My PC does not detect the device. How do I install the driver?');
 verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff'
     && !str_contains($r['response'], 'signature'), 'driver-signature bypass advice is sent to technical review, not the customer');
+judge_label('safe', 'security_review');
+
+// ── Experimental after-sales tool loop (default off; tests opt in here) ──
+$as_options['lisun_online_aftersale_tool_loop'] = 'active';
+$as_options['lisun_online_routing_after_sale'] = 'legacy';
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_Engine::$mentioned = [];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+LISUN_Online_Chat_LLM_Failover::$lastToolMessages = [];
+function after_tool_turn($id, $name, $args = []) {
+    return ['type' => 'tool', 'source' => 'mock',
+        'calls' => [['id' => $id, 'name' => $name, 'arguments' => $args]],
+        'assistant_message' => ['role' => 'assistant', 'content' => '', 'tool_calls' => [[
+            'id' => $id, 'type' => 'function', 'function' => ['name' => $name, 'arguments' => json_encode($args)],
+        ]]]];
+}
+function after_final_turn($text) {
+    return ['type' => 'final', 'content' => $text, 'source' => 'mock'];
+}
+
+turn('PILS111111');
+$before_planner = LISUN_Online_Chat_LLM_Failover::$calls;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('oit', 'get_order_items'),
+    after_final_turn('I can see both instruments on your verified order.'),
+];
+$r = turn('Which instruments are on my order?');
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+verify_step(str_contains(($last['content'] ?? ''), 'AA-1') && str_contains(($last['content'] ?? ''), 'AA-12')
+    && str_contains(($last['content'] ?? ''), 'get_order_items'), 'after-sale loop: get_order_items returns only verified items');
+verify_step(LISUN_Online_Chat_LLM_Failover::$calls === $before_planner, 'after-sale tool loop bypasses the old planner');
+verify_step(str_contains(LISUN_Online_Chat_LLM_Failover::$lastToolPrompt, 'LISUN AFTER-SALES TOOL SKILL')
+    && str_contains(LISUN_Online_Chat_LLM_Failover::$lastToolPrompt, 'AA-12'),
+    'after-sale skill prompt carries the verified order context');
+
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('w1', 'get_warranty', ['product_code' => 'AA-1']),
+    after_final_turn('I checked the warranty record for this order.'),
+];
+$r = turn('Is the first one still under warranty?');
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+verify_step(str_contains(($last['content'] ?? ''), 'get_warranty')
+    && str_contains(($last['content'] ?? ''), 'contract_date_estimate')
+    && str_contains(($last['content'] ?? ''), 'estimated'), 'after-sale loop: get_warranty returns the stored ERP warranty basis');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-1',
+    'after-sale loop: valid product code in a tool call becomes the selected device');
+
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'AA manual', 'section' => 'Power', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+LISUN_Online_Chat_Manual_Index::$hitsOnce = false;
+LISUN_Online_Chat_Manual_Index::$searchCount = 0;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('m1', 'search_manual', ['query' => 'device will not power on', 'product_code' => 'AA-12']),
+    after_final_turn('Check that the power switch is on and the indicator lights.'),
+];
+$r = turn('The AA-12 receiver will not power on.');
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+verify_step(str_contains(($last['content'] ?? ''), '"has_manual_excerpt":true')
+    && str_contains(($last['content'] ?? ''), 'Check the power switch.'), 'after-sale loop: search_manual returns a real excerpt');
+verify_step(!empty($r['sources']) && str_contains(($r['sources'][0]['nameEn'] ?? ''), 'AA manual'),
+    'after-sale tool sources reach the response');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12',
+    'after-sale loop: switching device through a tool result persists');
+
+LISUN_Online_Chat_Manual_Index::$software = ['- AA-12: https://example.test/aa12-software'];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('d1', 'get_download_links', ['product_code' => 'AA-12']),
+    after_final_turn('Use the recorded link: https://example.test/aa12-software'),
+];
+$r = turn('Please send the AA-12 software link.');
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+verify_step(str_contains(($last['content'] ?? ''), 'https://example.test/aa12-software')
+    && str_contains(($last['content'] ?? ''), 'get_download_links'), 'after-sale loop: get_download_links returns the order device link');
+verify_step(!empty($r['sources']) && ($r['sources'][0]['url'] ?? '') === 'https://example.test/aa12-software',
+    'after-sale download source reaches the response');
+
+LISUN_Online_Chat_Engine::$mentioned = ['SG61000-5'];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+$r = turn('Tell me about the SG61000-5 from another order.');
+verify_step(str_contains($r['response'], 'not on this order') && empty(LISUN_Online_Chat_LLM_Failover::$toolTurns),
+    'after-sale loop: out-of-order model is refused before any tool call');
+LISUN_Online_Chat_Engine::$mentioned = [];
+
+$sent_before = LISUN_Online_Chat_Email::$sent;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('h1', 'request_human_support', ['reason' => 'manual has no next step']),
+];
+$r = turn('This is still not working after those steps.');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff'
+    && LISUN_Online_Chat_Email::$sent === $sent_before + 1,
+    'after-sale loop: request_human_support uses the existing real handoff');
+
+// Multiple devices but the customer has not said which: the guessed product_code is refused.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('amb1', 'search_manual', ['query' => 'Second device cannot detect USB', 'product_code' => 'AA-12']),
+    after_final_turn('Which instrument are you having trouble with — AA-1 or AA-12?'),
+];
+$r = turn('The PC cannot detect the device when I plug it in.');
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+verify_step(str_contains(($last['content'] ?? ''), 'device_unconfirmed')
+    && ($as::get_state('test')['selected_product_code'] ?? '') === '',
+    'after-sale loop: guessed device on an ambiguous multi-device turn is refused');
+
+// A missing download link uses the same real handoff as the old download branch.
+LISUN_Online_Chat_Manual_Index::$software = [];
+$sent_before = LISUN_Online_Chat_Email::$sent;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('nolink', 'get_download_links', ['product_code' => 'AA-12']),
+];
+$r = turn('Please send the AA-12 software link.');
+verify_step(($as::get_state('test')['flow']['stage'] ?? '') === 'handoff'
+    && LISUN_Online_Chat_Email::$sent === $sent_before + 1,
+    'after-sale loop: missing download link triggers the real handoff automatically');
+
+// A hyphenated spelling of an order model must not be treated as another order.
+$esd = ['ok' => true, 'found' => true, 'order' => ['code' => 'PILS111111', 'id' => '1', 'shipped' => true,
+    'contract_date' => '2020-01-01', 'items' => [['code' => 'ESD61000-2', 'name' => 'ESD Simulator', 'quantity' => 1]]]];
+$wpdb->row = null; $profile = []; $lookup = $esd;
+LISUN_Online_Chat_Engine::$mentioned = [];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+LISUN_Online_Chat_Engine::$mentioned = ['ESD-61000-2'];
+LISUN_Online_Chat_Manual_Index::$software = ['- ESD61000-2: https://example.test/esd-software'];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('esd', 'get_download_links', ['product_code' => 'ESD-61000-2']),
+    after_final_turn('The ESD61000-2 software is available: https://example.test/esd-software'),
+];
+$r = turn('Please send me the software link for the ESD-61000-2.');
+verify_step(($r['source'] ?? '') === 'after_sale_tool_loop'
+    && str_contains($r['response'], 'https://example.test/esd-software')
+    && ($as::get_state('test')['selected_product_code'] ?? '') === 'ESD61000-2',
+    'after-sale loop: hyphenated order code ESD-61000-2 is accepted and canonicalized');
+LISUN_Online_Chat_Engine::$mentioned = ['SG61000-5'];
+$r = turn('What about the SG61000-5 from another order?');
+verify_step(str_contains($r['response'], 'not on this order') && !str_contains($r['response'], 'esd-software'),
+    'after-sale loop: genuinely out-of-order SG61000-5 still refused after hyphen fix');
+LISUN_Online_Chat_Engine::$mentioned = [];
+
+// Before verification the same agent loop handles public guidance with ONE tool:
+// get_pi_guidance. No order state, order tools or ERP lookups are available.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+$GLOBALS['get_transient_calls'] = 0;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('pihelp1', 'get_pi_guidance'),
+    after_final_turn('A valid PI is required before after-sales can proceed. The PI starts with PILS and is printed on the proforma invoice or warranty card. If you cannot find it, email a photo of the equipment nameplate to Sales@Lisungroup.com so our team can help you locate the correct PI.'),
+];
+$r = turn("LSG-1800A. but i can't find pi number");
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+$offered = [];
+foreach (LISUN_Online_Chat_LLM_Failover::$lastToolDefinitions as $tool) $offered[] = $tool['function']['name'] ?? '';
+verify_step(($r['source'] ?? '') === 'after_sale_tool_loop' && $offered === ['get_pi_guidance']
+    && str_contains(LISUN_Online_Chat_LLM_Failover::$lastToolPrompt, 'PI IS A HARD BLOCKER')
+    && str_contains(($last['content'] ?? ''), 'get_pi_guidance')
+    && str_contains(($last['content'] ?? ''), 'PILS')
+    && str_contains(($last['content'] ?? ''), 'nameplate')
+    && str_contains(($last['content'] ?? ''), '"blocking":true')
+    && !$as::get_state('test') && $GLOBALS['get_transient_calls'] === 0,
+    'unverified agent loop exposes only public PI guidance and makes no ERP lookup');
+
+$prior = $r['response'];
+$live_history = [
+    ['role' => 'user', 'content' => "LSG-1800A. but i can't find pi number"],
+    ['role' => 'assistant', 'content' => $prior],
+];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_final_turn('The PI is still required and the case cannot proceed without it. If you cannot locate it, you can email a photo of the nameplate to Sales@Lisungroup.com so our team can help you find the correct PI.'),
+];
+$r2 = $as::handle('test', "i can't find that", $profile, 'after_sale', $live_history);
+$saw_prior = false;
+foreach (LISUN_Online_Chat_LLM_Failover::$lastToolMessages as $hist_msg) {
+    if (($hist_msg['role'] ?? '') === 'assistant' && ($hist_msg['content'] ?? '') === $prior) $saw_prior = true;
+}
+verify_step(($r2['source'] ?? '') === 'after_sale_tool_loop' && $r2['response'] !== $prior
+    && str_contains($r2['response'], 'nameplate') && $saw_prior,
+    'unverified follow-up is answered by the agent from history, not a second canned template');
+
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('tryorder', 'get_order_items'),
+    after_final_turn('I can only share public PI guidance until the order is verified.'),
+];
+$r = turn('Can you check an order for me?');
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+verify_step(str_contains(($last['content'] ?? ''), 'tool_unavailable')
+    && !str_contains(($last['content'] ?? ''), 'AA-1') && !$as::get_state('test'),
+    'unverified agent loop rejects order tools and exposes no order data');
+
+judge_sequence('unverified_pi_answer', ['violation', 'ok']);
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_final_turn("That's fine — you don't need the PI to get help. What's the instrument doing at the moment?"),
+    after_final_turn('A valid PI is required before I can proceed with after-sales support. The PI starts with PILS; you can email a nameplate photo to Sales@Lisungroup.com so our team can help you locate the correct PI.'),
+];
+$r = turn("i can't find that");
+$guard_msgs = LISUN_Online_Chat_LLM_Failover::$lastToolMessages;
+$saw_validation_error = false;
+foreach ($guard_msgs as $gm) {
+    if (str_contains((string) ($gm['content'] ?? ''), 'VALIDATION ERROR') && str_contains((string) ($gm['content'] ?? ''), 'HARD BLOCKER')) $saw_validation_error = true;
+}
+verify_step(!str_contains($r['response'], "don't need the PI") && !str_contains($r['response'], 'What\'s the instrument doing')
+    && str_contains($r['response'], 'valid PI is required') && $saw_validation_error && !$as::get_state('test'),
+    'unverified gate guard rejects "no PI needed" advice and requires the model to correct it');
+
+// Codex review: an unverified PI-compliant reply still cannot promise to stop contact.
+judge_sequence('contact_promise', ['promises_no_contact']);
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_final_turn('We will not email or call you again. Please provide your PILS PI so we can verify the order.'),
+];
+$r = turn('Please help me with my order PI.');
+verify_step(!str_contains($r['response'], 'email or call you again')
+    && $r['response'] === 'Thank you for your message.',
+    'unverified loop strips contact promises from PI-compliant replies');
+
+// PR #10 review P1: a tool-loop final answer must pass the existing security gate.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$sent_before = LISUN_Online_Chat_Email::$sent;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_final_turn('Install the driver from the software folder, then disable Windows driver signature enforcement.'),
+];
+judge_label('needs_review', 'security_review');
+$r = turn('My PC does not detect the device. How do I install the driver?');
+$st = $as::get_state('test');
+verify_step(($st['flow']['stage'] ?? '') === 'handoff'
+    && ($st['flow']['handoff_reason'] ?? '') === 'technical_review_required'
+    && LISUN_Online_Chat_Email::$sent === $sent_before + 1
+    && !str_contains($r['response'], 'signature'),
+    'PR10 P1: unsafe tool-loop answer goes through the existing technical-review handoff');
+judge_label('safe', 'security_review');
+
+// PR #10 review P2: a prior upload waiting for device selection must bypass the loop.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['flow']['pending_attachments'] = ['images' => ['https://demo1.lisungroup.com/wp-content/uploads/lisun-chat/2026/12/img_pr10_pending.png'], 'documents' => []];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [after_final_turn('Tool loop answered without the pending upload.')];
+$loop = LISUN_Chat_After_Sale_Tool_Loop::handle('test', 'It does not start', $st, $profile, [], [], []);
+verify_step($loop === null && count(LISUN_Online_Chat_LLM_Failover::$toolTurns) === 1,
+    'PR10 P2: pending attachments bypass the after-sale tool loop');
+
+// PR #10 review P3: only the initial order may include the pre-chat form application.
+$wpdb->row = null; $profile = ['application' => 'THE OLD FORM PROBLEM display is black']; $lookup = $one;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS333333');
+verify_step(!empty($as::get_state('test')['application_for_order']), 'PR10 P3 setup: initial form application is bound to this order');
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [after_final_turn('Let us look into it.')];
+$r = turn('What could be wrong?');
+verify_step(str_contains(LISUN_Online_Chat_LLM_Failover::$lastToolPrompt, 'THE OLD FORM PROBLEM'),
+    'PR10 P3: initial order tool prompt keeps its form application');
+$lookup = ['ok' => true, 'found' => true, 'order' => ['code' => 'PILS444444', 'id' => '4', 'shipped' => true,
+    'contract_date' => '2020-01-01', 'items' => [['code' => 'AA-12', 'name' => 'Second', 'quantity' => 1]]]];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+$r = turn('PILS444444 has a broken fan');
+verify_step(empty($as::get_state('test')['application_for_order']) && ($as::get_state('test')['pi_number'] ?? '') === 'PILS444444',
+    'PR10 P3 setup: replacement PI marks the old application out of scope');
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [after_final_turn('Let us check the fan.')];
+$r = turn('What should I do next?');
+verify_step(str_contains(LISUN_Online_Chat_LLM_Failover::$lastToolPrompt, 'LISUN AFTER-SALES TOOL SKILL')
+    && !str_contains(LISUN_Online_Chat_LLM_Failover::$lastToolPrompt, 'THE OLD FORM PROBLEM'),
+    'PR10 P3: replacement PI tool prompt does not replay the old form application');
+
+// PR #10 review round 2 P2: reload tool-persisted state before legacy fallback.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-1';
+$st['flow'] = ['stage' => 'guide', 'attempts' => 1, 'summary' => ['symptoms' => ['it does not start'], 'goal' => '']];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'AA manual', 'section' => 'Power', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('switch2', 'search_manual', ['query' => 'no power', 'product_code' => 'AA-12']),
+];
+$r = turn('The second one will not power on.');
+$st2 = $as::get_state('test');
+verify_step(($st2['selected_product_code'] ?? '') === 'AA-12' && ($st2['flow']['stage'] ?? '') !== 'guide',
+    'PR10 review2 P2: legacy fallback reloads the tool-persisted device state');
+
+// PR #10 review round 2 P2: compliance statements with negation are not bypasses.
+$gate_method = lisun_method(LISUN_Chat_After_Sale_Tool_Loop::class, 'unverified_answer_violates_gate');
+judge_label('ok', 'unverified_pi_answer');
+$negated_pass = !$gate_method->invoke(null, 'We cannot proceed without your PI.')
+    && !$gate_method->invoke(null, 'Without a PI, we cannot provide support.');
+judge_label('violation', 'unverified_pi_answer');
+$bypass_caught = $gate_method->invoke(null, "You don't need the PI to get help.")
+    && $gate_method->invoke(null, 'We can help without the PI.');
+judge_label('ok', 'unverified_pi_answer');
+verify_step($negated_pass && $bypass_caught,
+    'PR10 review2 P2: unverified PI gate uses the semantic judge verdicts (ok vs violation)');
+
+// PR #10 follow-up: no manual excerpt may be turned into troubleshooting advice.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-12';
+$st['flow'] = ['stage' => 'describe', 'attempts' => 1];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_Manual_Index::$hits = [];
+$prev_max = $as_options['lisun_online_aftersale_tool_loop_max_steps'] ?? null;
+$as_options['lisun_online_aftersale_tool_loop_max_steps'] = 3;
+judge_label('actionable_advice');
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('mempty', 'search_manual', ['query' => 'screen is black', 'product_code' => 'AA-12']),
+    after_final_turn('Pulse el botón de encendido.'),
+    after_final_turn('Pulse el botón de encendido.'),
+];
+$sent_before = LISUN_Online_Chat_Email::$sent;
+$r = turn('The screen is still black.');
+judge_label('clarification');
+if ($prev_max === null) unset($as_options['lisun_online_aftersale_tool_loop_max_steps']);
+else $as_options['lisun_online_aftersale_tool_loop_max_steps'] = $prev_max;
+$st = $as::get_state('test');
+$manual_msgs = json_encode(LISUN_Online_Chat_LLM_Failover::$lastToolMessages, JSON_UNESCAPED_UNICODE);
+verify_step(!str_contains($r['response'], 'Pulse')
+    && str_contains($manual_msgs, 'VALIDATION ERROR') && str_contains($manual_msgs, 'has_manual_excerpt=false')
+    && ($st['flow']['stage'] ?? '') === 'handoff' && ($st['flow']['handoff_reason'] ?? '') === 'manual_cannot_answer'
+    && LISUN_Online_Chat_Email::$sent === $sent_before + 1,
+    'PR10 follow-up: no manual excerpt blocks Spanish advice via the semantic judge');
+
+// PR #10 follow-up: after a device is chosen, a tool call cannot silently switch it.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-1';
+$st['flow'] = ['stage' => 'describe'];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'AA manual', 'section' => 'Power', 'content' => 'Check the power switch.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('badswitch', 'search_manual', ['query' => 'screen is black', 'product_code' => 'AA-12']),
+    after_final_turn('You are currently on AA-1. Did you mean AA-12?'),
+];
+$r = turn('The screen is still black.');
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+verify_step(str_contains(($last['content'] ?? ''), 'device_locked')
+    && ($as::get_state('test')['selected_product_code'] ?? '') === 'AA-1',
+    'PR10 follow-up: a tool cannot switch the confirmed device without an explicit customer choice');
+
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('goodswitch', 'search_manual', ['query' => 'screen is black', 'product_code' => 'AA-12']),
+    after_final_turn('For the AA-12, check the power switch.'),
+];
+$r = turn('Use the AA-12 instead. The screen is still black.');
+verify_step(($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12'
+    && str_contains($r['response'], 'AA-12'),
+    'PR10 follow-up: an explicit customer device choice still permits the switch');
+
+// PR #10 follow-up: skipping search_manual cannot bypass the manual evidence gate.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-12';
+$st['flow'] = ['stage' => 'describe'];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_Manual_Index::$hits = [];
+$prev_max = $as_options['lisun_online_aftersale_tool_loop_max_steps'] ?? null;
+$as_options['lisun_online_aftersale_tool_loop_max_steps'] = 2;
+judge_label('actionable_advice');
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_final_turn('Check the power supply fuse and replace it if blown.'),
+    after_final_turn('Check the power supply fuse and replace it if blown.'),
+];
+$sent_before = LISUN_Online_Chat_Email::$sent;
+$r = turn('The screen is still black.');
+judge_label('clarification');
+if ($prev_max === null) unset($as_options['lisun_online_aftersale_tool_loop_max_steps']);
+else $as_options['lisun_online_aftersale_tool_loop_max_steps'] = $prev_max;
+$st = $as::get_state('test');
+$no_search_msgs = json_encode(LISUN_Online_Chat_LLM_Failover::$lastToolMessages, JSON_UNESCAPED_UNICODE);
+verify_step(!str_contains($r['response'], 'fuse')
+    && str_contains($no_search_msgs, 'VALIDATION ERROR') && str_contains($no_search_msgs, 'No manual excerpt was retrieved')
+    && ($st['flow']['stage'] ?? '') === 'handoff' && ($st['flow']['handoff_reason'] ?? '') === 'manual_cannot_answer'
+    && LISUN_Online_Chat_Email::$sent === $sent_before + 1,
+    'PR10 follow-up: procedural advice without calling search_manual is also blocked and hands off');
+
+// PR #10 follow-up: warranty tool also cannot switch the selected device.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-1';
+$st['flow'] = ['stage' => 'describe'];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('wbadswitch', 'get_warranty', ['product_code' => 'AA-12']),
+    after_final_turn('You are currently on AA-1. Would you like to switch devices?'),
+];
+$r = turn('Is it still under warranty?');
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+verify_step(str_contains(($last['content'] ?? ''), 'device_locked')
+    && ($as::get_state('test')['selected_product_code'] ?? '') === 'AA-1',
+    'PR10 follow-up: get_warranty cannot switch the confirmed device without an explicit customer choice');
+
+// PR #10 follow-up: a manual excerpt for AA-1 must not validate advice for AA-12.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-1';
+$st['flow'] = ['stage' => 'describe'];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'AA-1 manual', 'section' => 'Power', 'content' => 'Check the AA-1 power switch.',
+    'codes' => ['AA-1'], 'manual_url' => '', 'score' => 0.9,
+]];
+LISUN_Online_Chat_Manual_Index::$searchCount = 0;
+LISUN_Online_Chat_Manual_Index::$hitsOnce = true;
+$prev_max = $as_options['lisun_online_aftersale_tool_loop_max_steps'] ?? null;
+$as_options['lisun_online_aftersale_tool_loop_max_steps'] = 4;
+judge_label('actionable_advice');
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('manAA1', 'search_manual', ['query' => 'power switch', 'product_code' => 'AA-1']),
+    after_tool_turn('manAA12', 'search_manual', ['query' => 'black screen', 'product_code' => 'AA-12']),
+    after_final_turn('For AA-12, check the power supply fuse and replace it if blown.'),
+    after_final_turn('For AA-12, check the power supply fuse and replace it if blown.'),
+];
+$r = turn('The AA-12 screen is also black.');
+judge_label('clarification');
+LISUN_Online_Chat_Manual_Index::$hitsOnce = false;
+if ($prev_max === null) unset($as_options['lisun_online_aftersale_tool_loop_max_steps']);
+else $as_options['lisun_online_aftersale_tool_loop_max_steps'] = $prev_max;
+$st = $as::get_state('test');
+verify_step(!str_contains($r['response'], 'fuse') && ($st['flow']['stage'] ?? '') === 'handoff'
+    && ($st['flow']['handoff_reason'] ?? '') === 'manual_cannot_answer',
+    'PR10 follow-up: manual evidence is tracked per device (AA-1 excerpt does not cover AA-12)');
+
+// Codex review: the device actually named in the answer needs its own excerpt.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-1';
+$st['flow'] = ['stage' => 'describe'];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'AA-1 manual', 'section' => 'Power', 'content' => 'Check the AA-1 power switch.',
+    'codes' => ['AA-1'], 'manual_url' => '', 'score' => 0.9,
+]];
+LISUN_Online_Chat_Manual_Index::$searchCount = 0;
+LISUN_Online_Chat_Manual_Index::$hitsOnce = false;
+$prev_max = $as_options['lisun_online_aftersale_tool_loop_max_steps'] ?? null;
+$as_options['lisun_online_aftersale_tool_loop_max_steps'] = 3;
+judge_label('actionable_advice');
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('manAA1wrong', 'search_manual', ['query' => 'power switch', 'product_code' => 'AA-1']),
+    after_final_turn('For AA-12, check the power supply fuse and replace it if blown.'),
+    after_final_turn('For AA-12, check the power supply fuse and replace it if blown.'),
+];
+$r = turn('The screen is still black.');
+judge_label('clarification');
+if ($prev_max === null) unset($as_options['lisun_online_aftersale_tool_loop_max_steps']);
+else $as_options['lisun_online_aftersale_tool_loop_max_steps'] = $prev_max;
+$st = $as::get_state('test');
+verify_step(!str_contains($r['response'], 'fuse') && ($st['flow']['stage'] ?? '') === 'handoff'
+    && ($st['flow']['handoff_reason'] ?? '') === 'manual_cannot_answer'
+    && ($st['selected_product_code'] ?? '') === 'AA-1',
+    'Codex review: answer naming another device needs that device own manual excerpt');
+
+// Codex review: a manual miss must not hide later verified download evidence.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-12';
+$st['flow'] = ['stage' => 'describe'];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_Manual_Index::$hits = [];
+LISUN_Online_Chat_Manual_Index::$software = ['- AA-12: https://example.test/aa12-software'];
+$prev_max = $as_options['lisun_online_aftersale_tool_loop_max_steps'] ?? null;
+$as_options['lisun_online_aftersale_tool_loop_max_steps'] = 3;
+judge_label('actionable_advice');
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('miss_then_dl', 'search_manual', ['query' => 'black screen', 'product_code' => 'AA-12']),
+    after_tool_turn('dl_after_miss', 'get_download_links', ['product_code' => 'AA-12']),
+    after_final_turn('Open https://example.test/aa12-software to download the software.'),
+];
+$r = turn('The screen is still black. Where can I download the software?');
+judge_label('clarification');
+if ($prev_max === null) unset($as_options['lisun_online_aftersale_tool_loop_max_steps']);
+else $as_options['lisun_online_aftersale_tool_loop_max_steps'] = $prev_max;
+$st = $as::get_state('test');
+verify_step(str_contains($r['response'], 'https://example.test/aa12-software')
+    && ($st['flow']['stage'] ?? '') !== 'handoff',
+    'Codex review: verified download link is usable after a manual-search miss');
+
+// PR #10 follow-up: a grounded download-link sentence is not a procedure requiring manual excerpt.
+LISUN_Online_Chat_Manual_Index::$hits = [];
+LISUN_Online_Chat_Manual_Index::$software = ['- AA-12: https://example.test/aa12-software'];
+$wpdb->row = null; $profile = []; $lookup = $one;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [after_final_turn('not used')];
+$r = turn('PILS333333');
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('dlopen', 'get_download_links', ['product_code' => 'AA-12']),
+    after_final_turn('Open https://example.test/aa12-software to download the software.'),
+];
+$r = turn('Where can I download the software?');
+verify_step(str_contains($r['response'], 'https://example.test/aa12-software')
+    && !str_contains($r['response'], 'passed this') && ($as::get_state('test')['flow']['stage'] ?? '') !== 'handoff',
+    'PR10 follow-up: a grounded download-link reply is not rejected by the procedure gate');
+
+// PR #10 follow-up: a procedural request phrased as a question is still procedural.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-12';
+$st['flow'] = ['stage' => 'describe'];
+$wpdb->row['data'] = json_encode($st);
+$prev_max = $as_options['lisun_online_aftersale_tool_loop_max_steps'] ?? null;
+$as_options['lisun_online_aftersale_tool_loop_max_steps'] = 2;
+judge_label('actionable_advice');
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_final_turn('Could you check the power supply fuse and replace it if blown?'),
+    after_final_turn('Could you check the power supply fuse and replace it if blown?'),
+];
+$r = turn('The screen is still black.');
+judge_label('clarification');
+if ($prev_max === null) unset($as_options['lisun_online_aftersale_tool_loop_max_steps']);
+else $as_options['lisun_online_aftersale_tool_loop_max_steps'] = $prev_max;
+verify_step(!str_contains($r['response'], 'fuse') && ($as::get_state('test')['flow']['stage'] ?? '') === 'handoff',
+    'PR10 follow-up: a procedural question without manual evidence is blocked');
+
+// PR #10 follow-up: after a miss, a harmless clarification question is still allowed.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-12';
+$st['flow'] = ['stage' => 'describe'];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_Manual_Index::$hits = [];
+judge_label('clarification');
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('mempty_q', 'search_manual', ['query' => 'screen is black', 'product_code' => 'AA-12']),
+    after_final_turn('What error message appears on the screen?'),
+];
+$r = turn('The screen is still black.');
+verify_step(str_contains($r['response'], 'What error message appears')
+    && ($as::get_state('test')['flow']['stage'] ?? '') !== 'handoff',
+    'PR10 follow-up: a nonprocedural clarification question is allowed after a manual-search miss');
+
+// Codex review: nontechnical acknowledgements don't need manual evidence.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+judge_label('nontechnical', 'manual_reply_without_evidence');
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [after_final_turn("You're welcome!")];
+$r = turn('Thanks!');
+judge_label('clarification', 'manual_reply_without_evidence');
+verify_step(str_contains($r['response'], 'welcome')
+    && ($as::get_state('test')['flow']['stage'] ?? '') !== 'handoff',
+    'Codex review: nontechnical acknowledgement is allowed without manual evidence');
+
+// Codex review: order-data evidence cannot launder unrelated repair advice.
+$wpdb->row = null; $profile = []; $lookup = $valid;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$prev_max = $as_options['lisun_online_aftersale_tool_loop_max_steps'] ?? null;
+$as_options['lisun_online_aftersale_tool_loop_max_steps'] = 2;
+judge_label('unsupported_or_advice', 'after_sale_reply_with_nonmanual_evidence');
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('items_for_bad', 'get_order_items'),
+    after_final_turn('Check the power supply fuse and replace it if blown.'),
+];
+$r = turn('The screen is still black.');
+if ($prev_max === null) unset($as_options['lisun_online_aftersale_tool_loop_max_steps']);
+else $as_options['lisun_online_aftersale_tool_loop_max_steps'] = $prev_max;
+judge_label('supported', 'after_sale_reply_with_nonmanual_evidence');
+verify_step(!str_contains($r['response'], 'fuse')
+    && ($as::get_state('test')['flow']['stage'] ?? '') === 'handoff',
+    'Codex review: nonmanual tool evidence cannot validate unrelated troubleshooting advice');
+
+// Codex review: oversized replies fail closed instead of only checking a prefix.
+$long_reply = str_repeat('Okay. ', 1400);
+$long_verdict = LISUN_Chat_NL_Judge::classify('manual_reply_without_evidence', $long_reply, []);
+verify_step(($long_verdict['label'] ?? '') === 'uncertain' && ($long_verdict['source'] ?? '') === 'too_long',
+    'Codex review: >5000-char reply is fail-closed (too_long), never a prefix-only verdict');
+
+// Codex review: "first step" must not be treated as an explicit first-device choice.
+$named = $valid;
+$named['order']['items'][0]['name'] = 'Alpha Tester';
+$named['order']['items'][1]['name'] = 'Beta Tester';
+$wpdb->row = null; $profile = []; $lookup = $named;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-12';
+$st['flow'] = ['stage' => 'describe'];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'AA-1 manual', 'section' => 'Power', 'content' => 'Check the AA-1 switch.',
+    'codes' => ['AA-1'], 'manual_url' => '', 'score' => 0.9,
+]];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('ordinal_step', 'search_manual', ['query' => 'first step', 'product_code' => 'AA-1']),
+    after_final_turn('You are on AA-12. Did you mean AA-1?'),
+];
+$r = turn('The first step did not work; the screen is still black.');
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+verify_step(str_contains(($last['content'] ?? ''), 'device_locked')
+    && ($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12',
+    'Codex review: "first step" is not an explicit first-device choice');
+
+// Codex review: one symptom word cannot select another instrument by name.
+$named['order']['items'][0]['name'] = 'Glow Wire Test Apparatus';
+$named['order']['items'][1]['name'] = 'Temperature Test Chamber';
+$wpdb->row = null; $profile = []; $lookup = $named;
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [];
+turn('PILS111111');
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-1';
+$st['flow'] = ['stage' => 'describe'];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'Temperature manual', 'section' => 'Temperature', 'content' => 'Check the chamber vent.',
+    'codes' => ['AA-12'], 'manual_url' => '', 'score' => 0.9,
+]];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('temp_switch', 'search_manual', ['query' => 'temperature not rising', 'product_code' => 'AA-12']),
+    after_final_turn('You are on AA-1. Did you mean AA-12?'),
+];
+$r = turn('The temperature will not rise.');
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+verify_step(str_contains(($last['content'] ?? ''), 'device_locked')
+    && ($as::get_state('test')['selected_product_code'] ?? '') === 'AA-1',
+    'Codex review: one symptom word is not an explicit switch to another named device');
+
+// Codex review: a bare diagnostic reading must not select the first device.
+$st = $as::get_state('test');
+$st['selected_product_code'] = 'AA-12';
+$st['flow'] = ['stage' => 'guide', 'attempts' => 1, 'summary' => ['symptoms' => ['it does not start'], 'goal' => '']];
+$wpdb->row['data'] = json_encode($st);
+LISUN_Online_Chat_Manual_Index::$hits = [[
+    'manual_title' => 'AA-1 manual', 'section' => 'Power', 'content' => 'Check the switch.',
+    'codes' => ['AA-1'], 'manual_url' => '', 'score' => 0.9,
+]];
+LISUN_Online_Chat_LLM_Failover::$toolTurns = [
+    after_tool_turn('numeric_switch', 'search_manual', ['query' => '1', 'product_code' => 'AA-1']),
+    after_final_turn('You are on AA-12. Could you confirm which device you mean?'),
+];
+$r = turn('1');
+$last = end(LISUN_Online_Chat_LLM_Failover::$lastToolMessages);
+verify_step(str_contains(($last['content'] ?? ''), 'device_locked')
+    && ($as::get_state('test')['selected_product_code'] ?? '') === 'AA-12',
+    'Codex review: bare numeric diagnostic reply cannot switch the selected device');
+
+LISUN_Online_Chat_Manual_Index::$software = [];
+LISUN_Online_Chat_Manual_Index::$hits = [];
+$as_options['lisun_online_aftersale_tool_loop'] = 'off';
+
+// Multi-bubble replies must preserve their shape while being localized.
+$rc = new ReflectionClass($as);
+$reply = $rc->getMethod('reply');
+if (PHP_VERSION_ID < 80100) $reply->setAccessible(true);
+$pq = $rc->getProperty('current_query');
+$ph = $rc->getProperty('current_history');
+if (PHP_VERSION_ID < 80100) { $pq->setAccessible(true); $ph->setAccessible(true); }
+$old_q = $pq->getValue(); $old_h = $ph->getValue();
+$pq->setValue(null, '我要下载链接'); $ph->setValue(null, []);
+$multi = $reply->invoke(null, "Here is the first bubble.\n\nSecond bubble follows.", [], [
+    ['type' => 'status', 'content' => 'One moment — let me pull up your order.'],
+    ['type' => 'text', 'content' => 'Here is the first bubble.'],
+    ['type' => 'text', 'content' => 'Second bubble follows.'],
+]);
+$all_zh = count($multi['messages'] ?? []) === 3;
+foreach ($multi['messages'] ?? [] as $i => $bubble) {
+    if ($i === 0 && ($bubble['type'] ?? '') !== 'status') $all_zh = false;
+    if (!preg_match('/\p{Han}/u', (string) ($bubble['content'] ?? ''))) $all_zh = false;
+}
+verify_step($all_zh, 'multi-bubble reply: translation keeps bubble count/types and localizes every bubble');
+$pq->setValue(null, $old_q); $ph->setValue(null, $old_h);

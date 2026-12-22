@@ -1,9 +1,8 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { processMessage, generateId } from '@/lib/chatEngine';
+import { generateId } from '@/lib/chatEngine';
 import { sendChatMessage, closeChatSession, submitLeadForm } from '@/lib/api';
 import type { LeadFormData } from '@/lib/api';
 import type { ChatMessage } from '@/lib/chatEngine';
-import ChatSuggestions from '@/sections/ChatSuggestions';
 
 /* ── LISUN Chat Widget — FAB-expandable panel style ── */
 
@@ -387,31 +386,14 @@ export default function IMessageChat({ onMinimize, onNewAgentMessage }: Props) {
         onNewAgentMessage();
         // Reset inactivity timer after AI responds
         resetInactivityTimer();
-      } catch (err) {
-        console.warn('DeepSeek API unreachable, falling back to regex engine:', err);
-        const regexResult = processMessage(trimmed);
-
-        const chunks = splitResponse(regexResult.response);
-
-        for (let i = 0; i < chunks.length; i++) {
-          const isFirst = i === 0;
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: generateId(),
-              role: 'ai' as const,
-              content: chunks[i],
-              pattern: isFirst && regexResult.patternName ? `regex:${regexResult.patternName}` : undefined,
-              timestamp: new Date(),
-            },
-          ]);
-
-          if (i < chunks.length - 1) {
-            await new Promise((r) => setTimeout(r, delayBetweenChunks(chunks[i + 1].length)));
-          }
-        }
-
-        onNewAgentMessage();
+      } catch {
+        console.warn('Chat API unreachable');
+        setMessages((prev) => [...prev, {
+          id: generateId(),
+          role: 'ai' as const,
+          content: 'Sorry, I am having a temporary connection issue. Please try again in a moment.',
+          timestamp: new Date(),
+        }]);
         resetInactivityTimer();
       } finally {
         setIsTyping(false);
@@ -423,34 +405,6 @@ export default function IMessageChat({ onMinimize, onNewAgentMessage }: Props) {
   const onSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     sendMessage(input);
-  };
-
-  const handleCloseChat = async () => {
-    if (conversationEndedRef.current) return;
-    conversationEndedRef.current = true;
-    clearTimers();
-    try {
-      const result = await closeChatSession();
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: generateId(),
-          role: 'ai',
-          content: result.response,
-          timestamp: new Date(),
-        },
-      ]);
-    } catch {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: generateId(),
-          role: 'ai',
-          content: 'Your inquiry has been submitted! Our sales team will reach out within 24 hours. If you have urgent questions, email Sales@Lisungroup.com. Have a great day!',
-          timestamp: new Date(),
-        },
-      ]);
-    }
   };
 
   const updateLeadField = (field: keyof LeadFormData, value: string) => {
@@ -518,8 +472,6 @@ export default function IMessageChat({ onMinimize, onNewAgentMessage }: Props) {
     }
   };
 
-  const lastAiMessage = [...messages].reverse().find((m) => m.role === 'ai');
-  const userHasSentMessage = messages.some((m) => m.role === 'user');
 
   const getShowAvatar = (index: number) => {
     if (index === 0) return true;
@@ -729,15 +681,6 @@ export default function IMessageChat({ onMinimize, onNewAgentMessage }: Props) {
               <div ref={messagesEndRef} />
             </div>
 
-            {/* Context-sensitive suggestions */}
-            <ChatSuggestions
-              botLastMessage={lastAiMessage?.content || ''}
-              onSendMessage={sendMessage}
-              onCloseChat={handleCloseChat}
-              isTyping={isTyping}
-              userHasSentMessage={userHasSentMessage}
-              visible={true}
-            />
 
             {/* Scroll-to-bottom button */}
             {showScrollBtn && (

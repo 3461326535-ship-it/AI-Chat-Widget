@@ -341,7 +341,18 @@ class LISUN_Online_Chat_API {
     }
 
     public static function handle_chat($request) {
-        return LISUN_Chat_Timing::request(static fn() => self::run_chat($request));
+        $trace = class_exists('LISUN_Chat_Trace');
+        if ($trace) LISUN_Chat_Trace::begin('chat');
+        try {
+            $result = LISUN_Chat_Timing::request(static fn() => self::run_chat($request));
+            if ($trace) LISUN_Chat_Trace::outcome($result);
+            return $result;
+        } catch (Throwable $e) {
+            if ($trace) LISUN_Chat_Trace::error($e);
+            throw $e;
+        } finally {
+            if ($trace) LISUN_Chat_Trace::finish();
+        }
     }
 
     private static function run_chat($request) {
@@ -352,6 +363,15 @@ class LISUN_Online_Chat_API {
         $images = self::sanitize_image_urls($params['images'] ?? [], $sid);
         $documents = $params['documents'] ?? [];
         $consult_type = sanitize_text_field($params['consultType'] ?? '');
+        if (class_exists('LISUN_Chat_Trace')) {
+            LISUN_Chat_Trace::context([
+                'session_hash' => substr(hash('sha256', (string) $sid), 0, 12),
+                'consult_type' => $consult_type,
+                'message_chars' => mb_strlen($query),
+                'has_images' => !empty($images),
+                'has_documents' => !empty($documents),
+            ]);
+        }
 
         // Store consultType in session profile if provided
         if ($consult_type && in_array($consult_type, ['pre_sale', 'after_sale'], true)) {
@@ -437,6 +457,7 @@ class LISUN_Online_Chat_API {
         if (empty($consult_type) && $profile && !empty($profile['consultationType'])) {
             $consult_type = $profile['consultationType'];
         }
+        if (class_exists('LISUN_Chat_Trace')) LISUN_Chat_Trace::context(['consult_type' => $consult_type]);
 
         // ── After-sales gate: PI must be verified against ERP before any
         // troubleshooting. This runs before the LLM; when it returns a response
@@ -479,6 +500,27 @@ class LISUN_Online_Chat_API {
             $query, $history, current_time('mysql'), (int) get_option('lisun_online_message_buffer_ms', 8000)
         );
         $effective_query = $merged_query;
+
+        // Experimental pre-sale tool loop. Progressively gives the model the
+        // choice of read-only tools and lets it see their results before
+        // answering. It is opt-in; any miss falls through to the existing path.
+        if ($consult_type !== 'after_sale' && class_exists('LISUN_Chat_Tool_Loop')
+            && LISUN_Chat_Tool_Loop::enabled()) {
+            $tool_reply = LISUN_Chat_Tool_Loop::handle_pre_sale(
+                $effective_query, $history, $profile_ctx, $images, $documents, $profile
+            );
+            if (is_array($tool_reply)) {
+                LISUN_Online_Chat_Session::add_message($sid, 'assistant',
+                    $tool_reply['response'], $tool_reply['sources'] ?? []);
+                LISUN_Online_Chat_Session::touch_session($sid);
+                return new WP_REST_Response([
+                    'response' => $tool_reply['response'],
+                    'source' => $tool_reply['source'] ?? 'tool_loop',
+                    'sources' => $tool_reply['sources'] ?? [],
+                ], 200);
+            }
+        }
+
         $plan = null;
         if ($consult_type !== 'after_sale' && LISUN_Chat_Orchestrator::mode('pre_sale') !== 'legacy') {
             $context = LISUN_Chat_Context::turn($effective_query, $history, []);
@@ -1384,43 +1426,12 @@ class LISUN_Online_Chat_API {
             $score += 3;
         }
 
-        // ── 3. Gambling / adult / crypto / SEO / scam keywords ──
-        // These are never legitimate for a test-instrument inquiry.
-        $spam_patterns = [
-            // English: gambling / adult / crypto
-            '/\b(free\s*(bonus|money|spin|offer|casino|bet|porn|sex))\b/iu',
-            '/\b(crypto|bitcoin|btc|ethereum|usdt|forex|trading\s*signal)\b/iu',
-            '/\b(cheap\s*cialis|cheap\s*viagra|buy\s*cialis)\b/iu',
-            // English: SEO / backlink / "visit my site"
-            '/\b(seo\s*(service|expert|agency|backlink)|backlink|guest\s*post)\b/iu',
-            '/\b(click\s*here\s*(for|to|and)\s*(visit|check|see|get))\b/iu',
-            // English: fake income / scams
-            '/\b(earn\s*(money|cash|extra|from\s*home)|work\s*from\s*home|make\s*money\s*(online|fast))\b/iu',
-            '/\b(buy\s*(now|cheap|discount)|limited\s*offer|best\s*price)\b/iu',
-            // Russian
-            '/\b(казино|ставки|лотерея|порно|секс|бонус)\b/iu',
-            '/\b(заработок|заработать\s*онлайн|работа\s*на\s*дому)\b/iu',
-            '/\b(посмотрите\s*сайт|заходите\s*на|рекомендую\s*сайт)\b/iu',
-            // Chinese
-            '/\b(彩票|赌博|赌场|博彩|六合彩|时时彩|成人|色情|裸聊|约炮)\b/iu',
-            '/\b(兼职|日赚|日结|代理|代开|刷单)\b/iu',
-            // Arabic
-            '/\b(كازينو|مراهنة|يانصيب|قمار)\b/iu',
-        ];
-        foreach ($spam_patterns as $pattern) {
-            if (preg_match($pattern, $text)) {
-                $score += 3;
-                break;
-            }
-        }
-
         // ── 4. External URL + contact-info bait ──
         // Email / phone / messenger alone = normal lead (do NOT score).
         // But external URL + contact info in the same message = spam funnel.
         if ($has_url && !$has_own_domain) {
             $has_contact = preg_match('/@[a-z0-9.-]+\.[a-z]{2,}\b/i', $text)
-                        || preg_match('/\+?\d{7,15}/', $text)
-                        || preg_match('/\b(whatsapp|telegram|wechat|viber|skype|line)\b/iu', $text);
+                        || preg_match('/\+?\d{7,15}/', $text);
             if ($has_contact) {
                 $score += 2;
             }

@@ -34,7 +34,7 @@ class LISUN_Online_Chat_Bridge {
             "site_url" => get_site_url(), "rest_url" => rest_url("lisun/v1"),
             "deepseek" => [
                 "api_key" => get_option("lisun_online_deepseek_api_key", ""),
-                "model" => get_option("lisun_online_deepseek_model", "deepseek-chat"),
+        "model" => get_option("lisun_online_deepseek_model", "deepseek-flash"),
                 "temperature" => (float) get_option("lisun_online_deepseek_temperature", 0.3),
                 "max_tokens" => (int) get_option("lisun_online_deepseek_max_tokens", 1536),
             ],
@@ -42,7 +42,7 @@ class LISUN_Online_Chat_Bridge {
                 "order" => get_option("lisun_online_provider_order", "deepseek,openai,anthropic,gemini,grok"),
                 "deepseek" => [
                     "enabled"     => get_option("lisun_online_deepseek_enabled", "1"),
-                    "model"       => get_option("lisun_online_deepseek_model", "deepseek-chat"),
+        "model"       => get_option("lisun_online_deepseek_model", "deepseek-flash"),
                     "temperature" => (float) get_option("lisun_online_deepseek_temperature", 0.3),
                     "max_tokens"  => (int) get_option("lisun_online_deepseek_max_tokens", 1536),
                 ],

@@ -13,6 +13,8 @@
  */
 
 require_once __DIR__ . '/class-conversation.php';
+require_once __DIR__ . '/class-nl-judge.php';
+require_once __DIR__ . '/class-model-tokens.php';
 
 class LISUN_Online_Chat_After_Sale {
 
@@ -184,8 +186,7 @@ class LISUN_Online_Chat_After_Sale {
         self::$current_history = $history;
         $form_used_before = $verified || self::form_description_used($sid);
 
-        $pi = self::extract_pi($query, false);
-        if ($pi === '' && !$verified) $pi = self::llm_extract_pi($query, $history);
+        $pi = self::extract_pi($query);
         if ($pi !== '' && (!$verified || strcasecmp($state['pi_number'], $pi) !== 0)) {
             // Once a replacement PI is requested, never silently resume the old one.
             if ($verified && self::invalidate_verification($sid) === false) {
@@ -229,6 +230,11 @@ class LISUN_Online_Chat_After_Sale {
                 // was never consumed by an earlier verified order.
                 $form = $msg_desc !== '' ? $msg_desc : ($form_used_before ? '' : self::form_problem_text($profile));
             }
+            // The state is replaced for a new order. Record whether this order
+            // actually used the pre-chat form application, so the tool prompt can
+            // never replay the old order's application after a replacement PI.
+            $state['application_for_order'] = (!$verified && $msg_desc === '' && !$form_used_before && $form !== '') ? 1 : 0;
+            self::persist_state($sid, $state);
             if ($form !== '') {
                 $followup = self::start_from_form_text($sid, $state, $profile, $history, $form);
                 if ($followup !== null) return self::merge_verified_followup($state, $followup);
@@ -241,6 +247,11 @@ class LISUN_Online_Chat_After_Sale {
             // of "where do I find PI", "I don't have it" and download requests
             // without keyword-detecting the customer's intent. No order-specific
             // troubleshooting, warranty, downloads or RAG before verification.
+            if (class_exists('LISUN_Chat_After_Sale_Tool_Loop') && LISUN_Chat_After_Sale_Tool_Loop::enabled()) {
+                $loop_reply = LISUN_Chat_After_Sale_Tool_Loop::handle_unverified($sid, $query, $profile, $history,
+                    self::$attachments['images'] ?? [], self::$attachments['documents'] ?? []);
+                if (is_array($loop_reply)) return $loop_reply;
+            }
             $email = LISUN_Chat_Reply::public_email();
             return self::reply(preg_match('/\p{Han}/u', $query)
                 ? "订单相关的支持或设备专用下载链接需要先核实订单。PI 号可以在形式发票或保修卡上查找；找不到时，请将设备铭牌照片和故障描述发到 {$email}，请技术人员协助。"
@@ -259,6 +270,31 @@ class LISUN_Online_Chat_After_Sale {
             // Previous email delivery failed (or cron is still trying): retry now.
             $profile['piData'] = $state;
             return self::attempt_handoff_delivery($sid, $state, $profile);
+        }
+
+        // Experimental after-sales tool loop: after PI verification and the
+        // terminal handoff states, let the model call order-bound tools directly.
+        // A null result falls back to the established stage machine below.
+        if (class_exists('LISUN_Chat_After_Sale_Tool_Loop') && LISUN_Chat_After_Sale_Tool_Loop::enabled()) {
+            $profile['piData'] = $state;
+            $loop_reply = LISUN_Chat_After_Sale_Tool_Loop::handle($sid, $query, $state, $profile, $history,
+                self::$attachments['images'] ?? [], self::$attachments['documents'] ?? []);
+            if (is_array($loop_reply)) return $loop_reply;
+            // The loop gets $state by value. A successful tool call can persist
+            // a device/flow change (select_product_for_tool), then a later model
+            // failure returns null. Reload before the legacy flow resumes so it
+            // does not answer for, and write back, the old device.
+            $fresh_state = self::get_state($sid);
+            if (is_array($fresh_state) && !empty($fresh_state['verified'])) {
+                $state = self::ensure_flow($fresh_state);
+                $stage = $state['flow']['stage'] ?? 'describe';
+                $items = $state['order']['items'] ?? $items;
+                $profile['piData'] = $state;
+                $history = self::history_for_order($history, $state);
+                self::$current_history = $history;
+                if ($stage === 'handoff') return self::reply(self::handoff_text());
+                if ($stage === 'handoff_pending') return self::attempt_handoff_delivery($sid, $state, $profile);
+            }
         }
 
         // Once a device is chosen, only an explicit model code or a multi-word
@@ -404,7 +440,7 @@ class LISUN_Online_Chat_After_Sale {
         if ($device_hint !== '') {
             foreach ($order_items as $it) {
                 $code = (string) ($it['code'] ?? '');
-                if ($code !== '' && (strcasecmp($code, $device_hint) === 0
+                if ($code !== '' && (LISUN_Online_Chat_Model_Tokens::normalise($code) === LISUN_Online_Chat_Model_Tokens::normalise($device_hint)
                     || strcasecmp((string) ($it['name'] ?? ''), $device_hint) === 0)) {
                     $device_code = $code;
                     break;
@@ -415,10 +451,10 @@ class LISUN_Online_Chat_After_Sale {
             }
         }
         if (method_exists('LISUN_Online_Chat_Engine', 'mentioned_product_codes')) {
-            $on_order = array_map('strtoupper', array_column($order_items, 'code'));
+            $on_order = array_map(static fn($code) => LISUN_Online_Chat_Model_Tokens::normalise($code), array_column($order_items, 'code'));
             $mentioned = LISUN_Online_Chat_Engine::mentioned_product_codes($query);
             foreach ($mentioned as $mention) {
-                if (!in_array(strtoupper($mention), $on_order, true)) return self::outside_order_reply($mention);
+                if (!in_array(LISUN_Online_Chat_Model_Tokens::normalise($mention), $on_order, true)) return self::outside_order_reply($mention);
             }
         }
         $device_changed = $device_code !== '' && $device_code !== ($state['selected_product_code'] ?? '');
@@ -479,9 +515,23 @@ class LISUN_Online_Chat_After_Sale {
         return null;
     }
 
-    private static function outside_order_reply($model) {
+    public static function outside_order_reply($model) {
         $email = LISUN_Chat_Reply::public_email();
         return self::reply("I can only provide downloads and support for the products on the order verified by this PI. {$model} is not on this order. Please use the PI from its own order, or contact {$email}.");
+    }
+
+    /** Record a device explicitly resolved through an after-sales tool call. */
+    public static function select_product_for_tool($sid, array &$state, $code) {
+        foreach (($state['order']['items'] ?? []) as $it) {
+            if (LISUN_Online_Chat_Model_Tokens::normalise((string) ($it['code'] ?? '')) !== LISUN_Online_Chat_Model_Tokens::normalise($code)) continue;
+            $canonical = (string) $it['code'];
+            if (($state['selected_product_code'] ?? '') === $canonical) return true;
+            $state['selected_product_code'] = $canonical;
+            $state = self::reset_flow_keeping_boundary($state, 'describe');
+            self::persist_state($sid, $state);
+            return true;
+        }
+        return false;
     }
 
     /* ── use the pre-chat form's message as the first description ── */
@@ -492,7 +542,10 @@ class LISUN_Online_Chat_After_Sale {
         if ($form === '') return '';
         $norm = mb_strtolower(trim(preg_replace('/\s+/u', ' ', preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', $form))));
         if ($norm === '' || mb_strlen($norm) < 3) return '';
-        if (preg_match('/^(hi|hello|hey|hi there|hello there|good (morning|afternoon|evening)|dear\b.{0,20}|你好|您好|在吗)[ !.,]*$/u', $norm)) return '';
+        $verdict = class_exists('LISUN_Chat_NL_Judge')
+            ? LISUN_Chat_NL_Judge::classify('form_description', $form)
+            : ['label' => 'uncertain'];
+        if (($verdict['label'] ?? 'uncertain') === 'no_description') return '';
         return $form;
     }
 
@@ -504,31 +557,7 @@ class LISUN_Online_Chat_After_Sale {
         $q = preg_replace('/\bPILS[A-Z0-9-]{3,30}\b/i', ' ', $q);
         $q = preg_replace('/\b(?:P\.?\s*I\.?)(?:\s*(?:NO\.?|NUMBER|#))?\s*[:#-]?\s*/i', ' ', $q);
         $q = trim(preg_replace('/\s+/u', ' ', $q));
-        $q = preg_replace('/^(?:and|also|but|plus)\b[\s,;:\-–—]*/iu', '', $q);
-        if (self::is_pi_boilerplate($q)) return '';
         return self::form_problem_text(['application' => $q]);
-    }
-
-    /** True when the leftover text is just PI/order intro filler, not a symptom. */
-    private static function is_pi_boilerplate($q) {
-        $q = trim(mb_strtolower((string) $q));
-        if ($q === '') return true;
-        if (preg_match('/\p{Han}/u', $q)) {
-            $zh = preg_replace('/[^\p{Han}]/u', '', $q);
-            $free = str_replace(['这是我的', '我的', '这个', '就是', '订单', '发票', '保修卡', '号码', '编号', '请', '帮我', '查一下', '看一下', '是', '的', '号'], '', $zh);
-            return $free === '';
-        }
-        $tokens = preg_split('/[^a-z0-9]+/i', $q, -1, PREG_SPLIT_NO_EMPTY);
-        $boiler = ['here','is','are','was','this','that','it','its','my','the','a','an','of','for','to','on','in','from','at','with','and','or',
-            'pi','p','i','number','no','order','invoice','warranty','card','please','see','find','check','look','below','attached',
-            'photo','picture','screenshot','thanks','thank','you','hi','hello','im','can','could','help','your','me','mine','have','has',
-            'got','sent','send','note','as','about','regarding','am','new','old'];
-        $content = 0;
-        foreach ($tokens as $t) {
-            if (in_array($t, $boiler, true)) continue;
-            if (strlen($t) >= 2) $content++;
-        }
-        return $content === 0;
     }
 
     /** Feed the form message into the normal planner path straight after PI verification. */
@@ -845,7 +874,7 @@ class LISUN_Online_Chat_After_Sale {
             self::$attachments['images']);
 
         if (!$j) {
-            if (self::looks_affirmative($query)) {
+            if (self::looks_affirmative($query, (string) ($flow['confirmation'] ?? ''))) {
                 return self::answer_confirmed_issue($sid, $state, $profile, $history);
             }
             $profile['piData'] = $state;
@@ -893,11 +922,11 @@ class LISUN_Online_Chat_After_Sale {
         return self::reply($msg);
     }
 
-    private static function looks_affirmative($q) {
-        $q = mb_strtolower(trim((string) $q));
-        if ($q === '') return false;
-        return (bool) preg_match('/^(yes|yeah|yep|yup|correct|right|confirmed|sure|ok|okay|对的?|是的?|嗯|没错|正确|对|是这样|好的|可以)$/u', $q)
-            || (bool) preg_match('/(is correct|that\'s right|that is right|说得对|没错|完全正确|就是这样)/u', $q);
+    private static function looks_affirmative($q, $confirmation = '') {
+        if (!class_exists('LISUN_Chat_NL_Judge')) return false;
+        $verdict = LISUN_Chat_NL_Judge::classify('confirmation', (string) $q,
+            ['previous_assistant_message' => (string) $confirmation]);
+        return ($verdict['label'] ?? 'uncertain') === 'affirmative';
     }
 
     private static function summary_query(array $sum) {
@@ -999,7 +1028,9 @@ class LISUN_Online_Chat_After_Sale {
     }
 
     private static function needs_security_review($text) {
-        return (bool) preg_match('/\b(?:disable|turn\s+off|deactivate|bypass)\b.{0,50}\b(?:driver.{0,20}signature|signature\s+enforcement)\b|(?:禁用|关闭|绕过|取消).{0,12}(?:驱动.{0,6}签名|签名强制)/iu', (string) $text);
+        if (!class_exists('LISUN_Chat_NL_Judge')) return true;
+        $verdict = LISUN_Chat_NL_Judge::classify('security_review', (string) $text);
+        return ($verdict['label'] ?? 'uncertain') !== 'safe';
     }
 
     /** guide → 客户说还没好就继续按手册下一步；手册步骤走完仍不行 → 人工。 */
@@ -1019,20 +1050,13 @@ class LISUN_Online_Chat_After_Sale {
         $outcome = strtolower(trim((string) ($j['outcome'] ?? '')));
 
         if ($outcome === '') {
-            // Conservative fallback (模型没给有效结果时): only an explicit
-            // "it worked / solved" counts as solved. Ambiguous replies stay
-            // unclear (we ask), and "it won't work / doesn't work" is still.
-            $ql = mb_strtolower(trim($query));
-            $neg = '/(?:\b(?:still|no luck|failed|same|nothing changed|no change|not working|not work|'
-                . 'won\'t work|wont work|won\'t|wont|doesn\'t work|does not work|didn\'t work|did not work|'
-                . 'can\'t|cannot|unable|not fixed|not solved)\b|'
-                . '没(有)?(用|好|效)|还是不行|还不行|不行|没变化|没有变化)/u';
-            $pos = '/(?:\b(?:it works|it worked|that works|that worked|it\'s working|it is working|'
-                . 'working now|works now|solved|solved it|fixed it|that fixed|all good|resolved)\b|'
-                . '好了|可以了|解决了|成功了|正常了)/u';
-            if (preg_match($neg, $ql)) $outcome = 'still';
-            elseif (preg_match($pos, $ql)) $outcome = 'solved';
-            else $outcome = 'unclear';
+            // The planner gave no valid outcome: ask the same small semantic
+            // judge layer used by the other reply gates. No solved/still words.
+            $verdict = class_exists('LISUN_Chat_NL_Judge')
+                ? LISUN_Chat_NL_Judge::classify('flow_status', (string) $query, ['previous_assistant_message' => $last])
+                : ['label' => 'uncertain'];
+            $outcome = (string) ($verdict['label'] ?? 'uncertain');
+            if (!in_array($outcome, ['solved', 'still', 'question', 'new'], true)) $outcome = 'unclear';
         }
 
         if ($outcome === 'solved') {
@@ -1129,6 +1153,22 @@ class LISUN_Online_Chat_After_Sale {
         return self::reply($text);
     }
 
+    /** Public bridge for the experimental after-sales tool loop. */
+    public static function request_support_for_tool($sid, array $state, &$profile, $history, $query) {
+        return self::request_support($sid, $state, $profile, $history, $query);
+    }
+
+    /** Apply the original engine_answer security gate to an after-sale tool-loop final answer. */
+    public static function security_review_handoff_for_tool($sid, array $state, &$profile, $history, $query, $text) {
+        if (!self::needs_security_review($text)) return null;
+        return self::handoff($sid, $state, $profile, 'technical_review_required');
+    }
+
+    /** Manual lookup without an actual excerpt uses the existing hard handoff. */
+    public static function manual_cannot_answer_handoff_for_tool($sid, array $state, &$profile, $history, $query) {
+        return self::handoff($sid, $state, $profile, 'manual_cannot_answer');
+    }
+
     public static function handoff_pending_text() {
         return LISUN_Chat_Reply::message('aftersale_handoff_pending_text');
     }
@@ -1208,8 +1248,28 @@ class LISUN_Online_Chat_After_Sale {
     }
 
     private static function reply($text, $sources = [], $messages = null) {
+        $original = (string) $text;
         $text = self::enforce_reply_language($text, self::$current_history, self::$current_query, $text);
-        if ($messages === null) $messages = self::text_to_messages($text);
+        if ($messages === null) {
+            $messages = self::text_to_messages($text);
+        } elseif (is_array($messages) && $text !== $original) {
+            if (count($messages) === 1 && ($messages[0]['type'] ?? 'text') === 'text') {
+                // A single bubble (e.g. the download-link reply) is exactly the
+                // translated text; no second translation call is needed.
+                $messages[0]['content'] = $text;
+            } else {
+                // Multi-bubble replies (verified order, ack + followup, ...)
+                // must keep their types, order and bubble count while showing
+                // the same language as the full response.
+                foreach ($messages as $i => $m) {
+                    if (!is_array($m) || !array_key_exists('content', $m)) continue;
+                    $content = (string) $m['content'];
+                    if ($content === '') continue;
+                    $translated = self::enforce_reply_language($content, self::$current_history, self::$current_query, $content);
+                    if ($translated !== '') $messages[$i]['content'] = $translated;
+                }
+            }
+        }
         return ['response' => $text, 'source' => 'after_sale', 'sources' => $sources, 'messages' => $messages];
     }
 
@@ -1400,48 +1460,14 @@ class LISUN_Online_Chat_After_Sale {
     /**
      * Find a PI number in a free-text message.
      *
-     * @param string $text
-     * @param bool   $scan_generic  also accept a PI-like token (letters+digits)
-     *                              when no PILS/“PI …” pattern is present
-     * @return string
+     * Every LISUN PI/order number starts with PILS. If the message contains
+     * no PILS token it supplied no PI: model names, arbitrary codes and dates
+     * are never guesses for a PI. No LLM or model whitelist is involved.
      */
-    public static function extract_pi($text, $scan_generic = true) {
+    public static function extract_pi($text) {
         $up = strtoupper((string) $text);
         if (preg_match('/\b(PILS[A-Z0-9-]{3,30})\b/', $up, $m)) return $m[1];
-        if (preg_match('/\bPI\b\s*(?:NUMBER|NO\.?|#)?\s*[:#：-]?\s*(?:IS\s+)?([A-Z0-9][A-Z0-9-]{4,30})\b/', $up, $m)
-            && preg_match('/\d/', $m[1])) return $m[1];
-        if (!$scan_generic) return '';
-        if (preg_match_all('/\b[A-Z0-9][A-Z0-9-]{4,30}\b/', $up, $mm)) {
-            foreach ($mm[0] as $cand) {
-                if (preg_match('/\d/', $cand) && preg_match('/[A-Z]/', $cand)) return $cand;
-            }
-        }
         return '';
-    }
-
-    /**
-     * Infer an order number supplied by the customer. Product model codes look
-     * similar to order numbers, so this semantic distinction belongs to the
-     * model, not to a generic letters+digits regex. Only a candidate that the
-     * server accepts as identifier-shaped is returned.
-     */
-    private static function llm_extract_pi($query, array $history) {
-        $sys = 'You extract a proforma-invoice/order number only when the customer is supplying one for order verification. '
-             . 'A product model code such as LMS-6000 or ESD61000-2 is a model, NOT a PI/order number. '
-             . 'Questions about where to find the PI, or statements that the customer does not have it, have no PI. '
-             . 'Return only JSON: {"pi":"the supplied identifier or empty string"}. Never invent an identifier.';
-        $user = "Conversation:\n" . self::planner_history($history, 4)
-              . "\n\nCustomer's latest message: {$query}";
-        $j = self::llm_json($sys, $user);
-        $pi = is_array($j) && is_string($j['pi'] ?? null) ? strtoupper(trim($j['pi'])) : '';
-        if ($pi === '' || !preg_match('/^[A-Z0-9][A-Z0-9-]{3,39}$/', $pi)
-            || !preg_match('/\d/', $pi) || !preg_match('/[A-Z]/', $pi)) return '';
-        if (class_exists('LISUN_Online_Chat_Engine') && method_exists('LISUN_Online_Chat_Engine', 'get_all_products')) {
-            foreach (LISUN_Online_Chat_Engine::get_all_products() as $product) {
-                if (strcasecmp((string) ($product['code'] ?? ''), $pi) === 0) return '';
-            }
-        }
-        return $pi;
     }
 
     /* ── manual context for the engine ──────────────────────── */
@@ -1580,20 +1606,9 @@ class LISUN_Online_Chat_After_Sale {
      * show nonsense references in the admin card.
      */
     public static function is_acknowledgement($query) {
-        $q = mb_strtolower(trim((string) $query));
-        $q = trim(preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', $q));
-        if ($q === '') return true;
-        $acks = ['ok','okay','ok thanks','thanks','thank you','got it','i get it','i got it','i see',
-            'no','yes','sure','bye','good','great','alright','fine','no problem','noted',
-            'understood','gotcha','cool','nice','thank you very much','ok got it',
-            '好了','好的','谢谢','谢谢你','明白了','知道了','懂了','行','好','嗯','没有','没问题'];
-        if (in_array($q, $acks, true)) return true;
-        $words = preg_split('/\s+/', $q);
-        if (count($words) > 4) return false;
-        $ack_words = ['ok','okay','thanks','thank','you','got','it','i','get','see','no','yes','sure',
-            'bye','good','great','alright','fine','noted','understood','gotcha','cool','nice'];
-        foreach ($words as $w) { if (!in_array($w, $ack_words, true)) return false; }
-        return true;
+        if (!class_exists('LISUN_Chat_NL_Judge')) return false;
+        $verdict = LISUN_Chat_NL_Judge::classify('acknowledgement', (string) $query);
+        return ($verdict['label'] ?? 'uncertain') === 'acknowledgement';
     }
 
     /** Last non-ack user message before the current one (for a follow-up lookup). */
